@@ -39,9 +39,7 @@ def run(e, fixtures):
             try:
                 native("print", printed, timeout=180)
             except Exception:
-                native("key", "escape")  # an open menu, then the modal print dialog: either would block the close
-                native("key", "escape")
-                task.join(10)
+                time.sleep(2)
                 raise
             task.join(10)
             e.require(printed.exists() and printed.stat().st_size > 0, "Đường in sinh tệp PDF")

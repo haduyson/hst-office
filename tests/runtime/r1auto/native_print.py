@@ -54,6 +54,8 @@ def windows_print(target):
         shown = [(w.window_text(), w.class_name(), w.process_id()) for w in windows()]
         target.with_name("print-timeout.log").write_text(repr(shown), encoding="utf-8")
         raise RuntimeError("Không thấy hộp thoại In sau 60 giây (print-timeout.png, print-timeout.log)")
+    screenshot(target.with_name("probe-dialog-open.png"))
+    raise RuntimeError("probe: the print dialog stays open while the document is closed")
     try:
         # An actual Windows virtual printer: never assume printer index zero.
         # (the UI Automation ComboBoxWrapper of pywinauto 0.6.9 lists its items with texts(), not item_texts())
