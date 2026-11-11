@@ -1,0 +1,7 @@
+WINDOWS_RUN=42963726516
+WINDOWS_BASELINE_RUN=42929299711
+MACOS_RUN=
+LINUX_RUN=
+VARIANTS=hst,trace,noext,lo,scale150,scan
+STARTS=fresh,warm,warm,warm,cold
+OVERLAY=false

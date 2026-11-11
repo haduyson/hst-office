@@ -6,36 +6,8 @@ name: Startup timing
 # precompiled Python, real-time scanning, stock LibreOffice) and the splash at 150 % on Windows.
 # scripts/perf/startup-timing-*.sh. Evidence only: it fails only when an installer cannot be installed.
 on:
-  workflow_dispatch:
-    inputs:
-      windows_run_id:
-        description: 'Desktop Windows run whose MSI is timed (empty: skip Windows)'
-        type: string
-        default: ''
-      windows_baseline_run_id:
-        description: 'Optional earlier Desktop Windows run whose MSI is timed on the same runner first, for a before/after'
-        type: string
-        default: ''
-      macos_run_id:
-        description: 'Desktop macOS run whose arm64 dmg is timed, the signed one when the run has it (empty: skip macOS)'
-        type: string
-        default: ''
-      linux_run_id:
-        description: 'Desktop Linux run whose .deb is timed (empty: skip Linux)'
-        type: string
-        default: ''
-      variants:
-        description: 'Comma list of variants (empty: all of the OS; see scripts/perf/startup-timing-*.sh)'
-        type: string
-        default: ''
-      starts:
-        description: 'Start sequence of each variant (empty: fresh,warm,warm,warm,cold; see scripts/perf/startup-timing.py)'
-        type: string
-        default: ''
-      overlay_extension:
-        description: 'Replace the bundled HST extension with one built from this commit before timing'
-        type: boolean
-        default: false
+  push:
+    branches: [probe/startup-timing]
 permissions:
   contents: read
 concurrency:
@@ -87,6 +59,7 @@ jobs:
           OVERLAY: ${{ inputs.overlay_extension }}
         run: |
           set -euo pipefail
+          . .github/probe-inputs.sh
           out="$RUNNER_TEMP/startup"
           mkdir -p "$out"
           case "$OS" in windows) run="$WINDOWS_RUN" ;; macos) run="$MACOS_RUN" ;; *) run="$LINUX_RUN" ;; esac
