@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Linux collector for ribbon_mockup_geometry: the showing nodes of the ribbon band through AT-SPI (gtk3, Xvfb).
+"""Linux collector for ribbon_mockup_geometry: showing ribbon nodes through AT-SPI (gtk3, Xvfb).
 
-Run as the build user under dbus-run-session with pyatspi available (see check-ribbon-mockup.py).
+AT-SPI extents are retained as logical screen pixels; no mockup dimensions are injected. Run as the build user
+under dbus-run-session with pyatspi available (see check-ribbon-mockup.py).
 """
 import pyatspi
 
 import ribbon_tabs_gui as gui
 
-SKIP_ROLES = ("document text", "table", "ruler", "status bar", "menu bar")
+SKIP_ROLES = ("document text", "document spreadsheet", "document presentation", "table", "ruler",
+              "status bar", "menu bar")
 BAND_BOTTOM = 230  # the ribbon band of the window: tab row, group captions and buttons
 MAX_DEPTH = 16
 

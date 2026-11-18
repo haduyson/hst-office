@@ -68,29 +68,31 @@ License: these upstream files remain under their original license (MPL-2.0).
  }
  }
  
--OUString GetTooltipDescription(std::u16string_view rModule, std::u16string_view rCommand)
 +namespace
 +{
 +// the entry of rTable for rCommand in the module rModule: for the exact call first (".uno:StyleApply?Style:string=..."),
 +// then for the command
 +template <size_t N>
 +OUString Lookup(const HstRibbonTip (&rTable)[N], std::u16string_view rModule, std::u16string_view rCommand)
- {
-     const sal_uInt8 nApp = AppBit(rModule);
--    const HstRibbonTip* pTip = Find(rCommand, nApp);
--    // ".uno:StyleApply?Style:string=..." etc.: a sentence for the exact call first, then for the command
++{
++    const sal_uInt8 nApp = AppBit(rModule);
 +    const HstRibbonTip* pTip = Find(rTable, rCommand, nApp);
-     const size_t nArgs = rCommand.find(u'?');
-     if (pTip == nullptr && nArgs != std::u16string_view::npos)
--        pTip = Find(rCommand.substr(0, nArgs), nApp);
--    return pTip ? SfxResId(pTip->aText) : OUString();
++    const size_t nArgs = rCommand.find(u'?');
++    if (pTip == nullptr && nArgs != std::u16string_view::npos)
 +        pTip = Find(rTable, rCommand.substr(0, nArgs), nApp);
 +    return pTip && pTip->aText ? SfxResId(pTip->aText) : OUString();
 +}
 +}
 +
-+OUString GetTooltipDescription(std::u16string_view rModule, std::u16string_view rCommand)
-+{
+ OUString GetTooltipDescription(std::u16string_view rModule, std::u16string_view rCommand)
+ {
+-    const sal_uInt8 nApp = AppBit(rModule);
+-    const HstRibbonTip* pTip = Find(rCommand, nApp);
+-    // ".uno:StyleApply?Style:string=..." etc.: a sentence for the exact call first, then for the command
+-    const size_t nArgs = rCommand.find(u'?');
+-    if (pTip == nullptr && nArgs != std::u16string_view::npos)
+-        pTip = Find(rCommand.substr(0, nArgs), nApp);
+-    return pTip ? SfxResId(pTip->aText) : OUString();
 +    return Lookup(aHstRibbonTips, rModule, rCommand);
 +}
 +
@@ -138,7 +140,7 @@ License: these upstream files remain under their original license (MPL-2.0).
                                         rToolBox.OutputToScreenPixel(aItemRect.BottomRight()));
 --- a/vcl/source/app/help.cxx
 +++ b/vcl/source/app/help.cxx
-@@ -30,19 +30,25 @@
+@@ -30,25 +30,117 @@
  #include <vcl/wrkwin.hxx>
  #include <vcl/help.hxx>
  #include <vcl/settings.hxx>
@@ -158,20 +160,21 @@ License: these upstream files remain under their original license (MPL-2.0).
 -// HST Office: a ribbon tip (RichTitle) in a dark theme takes the theme's menu colours instead of the system tooltip
 -// look, which stays light on Windows
 -static bool ImplIsRichDark(QuickHelpFlags nStyle, const StyleSettings& rStyleSettings)
+-{
+-    return (nStyle & QuickHelpFlags::RichTitle) && rStyleSettings.GetFaceColor().IsDark();
 +// HST Office: a ribbon tip (RichTitle) takes the theme's menu colours (the reference design: a light card with a grey
 +// border, dark in a dark theme) instead of the system tooltip look, whose text colour does not always match the
 +// native tooltip background VCL draws (gtk3)
 +static bool ImplIsRichDark(QuickHelpFlags nStyle, const StyleSettings& /*rStyleSettings*/)
- {
--    return (nStyle & QuickHelpFlags::RichTitle) && rStyleSettings.GetFaceColor().IsDark();
++{
 +    return bool(nStyle & QuickHelpFlags::RichTitle);
  }
  
  #define HELPTEXTMARGIN_QUICK    3
-@@ -50,6 +56,92 @@
+ #define HELPTEXTMARGIN_BALLOON  6
  
  #define HELPTEXTMAXLEN        100
- 
++
 +namespace
 +{
 +// HST Office: where a ribbon tip goes (the reference design: under the ribbon, not next to the pointer over the
@@ -257,11 +260,10 @@ License: these upstream files remain under their original license (MPL-2.0).
 +           && ImplRibbonTipPlace(pParent, rArea, aPlace);
 +}
 +}
-+
+ 
  static void ImplShowHelpWindow(vcl::Window* pParent, HelpWinStyle eHelpWinStyle,
                                 QuickHelpFlags nStyle, const OUString& rHelpText,
-                                const Point& rScreenPos, const tools::Rectangle& rHelpArea);
-@@ -187,6 +279,8 @@
+@@ -187,11 +279,23 @@
                            const OUString& rHelpText,
                            QuickHelpFlags nStyle )
  {
@@ -270,7 +272,23 @@ License: these upstream files remain under their original license (MPL-2.0).
      HelpWinStyle eHelpWinStyle = (nStyle & QuickHelpFlags::TipStyleBalloon) ? HelpWinStyle::Balloon : HelpWinStyle::Quick;
      Point aScreenPos = nStyle & QuickHelpFlags::NoAutoPos
                             ? Point()
-@@ -427,12 +521,15 @@
+                            : pParent->OutputToScreenPixel(pParent->GetPointerPosPixel());
+-    ImplShowHelpWindow(pParent, eHelpWinStyle, nStyle, rHelpText, aScreenPos, rScreenRect);
++    OUString aText = rHelpText;
++    RibbonTipPlace aRibbonPlace;
++    if (!aText.isEmpty() && (nStyle & QuickHelpFlags::RichTitle)
++        && ImplRibbonTipPlace(pParent, rScreenRect, aRibbonPlace))
++    {
++        // Search is the single discovery hint; command shortcuts on the title line stay intact.
++        const OUString aHint = Application::GetSettings().GetUILanguageTag().getLanguage() == "vi"
++                                   ? u"Alt+Q, gõ tên lệnh"_ustr : u"Alt+Q, type a command name"_ustr;
++        aText += "\n" + aHint;
++    }
++    ImplShowHelpWindow(pParent, eHelpWinStyle, nStyle, aText, aScreenPos, rScreenRect);
+ }
+ 
+ void Help::HideBalloonAndQuickHelp()
+@@ -427,12 +531,15 @@
          const tools::Long nOneLine = rDev.GetTextWidth(OUString::Concat(RepeatedUChar('x', 60)));
          // one line when short, or when the title is nearly as wide (two lines would leave an orphan word)
          const bool bOneLine = nBodyWidth <= nOneLine || nBodyWidth <= nTitleWidth * 5 / 4;
@@ -289,7 +307,7 @@ License: these upstream files remain under their original license (MPL-2.0).
                  break;
          }
          mnRichTitleHeight = nTitleHeight + nTitleHeight / 3;
-@@ -581,10 +678,16 @@
+@@ -581,10 +688,16 @@
                                 QuickHelpFlags nStyle, const OUString& rHelpText,
                                 const Point& rScreenPos, const tools::Rectangle& rHelpArea)
  {
@@ -310,7 +328,7 @@ License: these upstream files remain under their original license (MPL-2.0).
      if (bNative)
      {
          //tooltips are handled natively, return early
-@@ -601,8 +704,11 @@
+@@ -601,8 +714,11 @@
      {
          SAL_WARN_IF( pHelpWin == pParent, "vcl", "HelpInHelp ?!" );
  
@@ -323,7 +341,7 @@ License: these upstream files remain under their original license (MPL-2.0).
                              && aHelpData.mbRequestingHelp;
  
          if (!bRemoveHelp && pHelpWin->GetParent() == pParent)
-@@ -688,6 +794,27 @@
+@@ -688,6 +804,27 @@
      // get mouse screen coords
      AbsoluteScreenPixelPoint aMousePos(pWindow->OutputToAbsoluteScreenPixel(pWindow->GetPointerPosPixel()));
  

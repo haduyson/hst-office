@@ -5,8 +5,8 @@
 Usage: scripts/patches/check-ribbon-layout.py --tree DIR      (a tree with the whole series applied)
        scripts/patches/check-ribbon-layout.py --shots DIR     (ribbon screenshots [win-]<app>-w<width>-<tab>.png)
 
---tree checks the Tabbed notebookbar.ui of Writer, Sheets, Slides and Draw against ribbon_layout_rules.py (few
-commands as large buttons, no lone or staggered small button, 2 or 3 rows). --shots measures every screenshot: a
+--tree checks generated v3 groups against data/ribbon/ribbon-layout.json. Older trees without generated groups keep
+the legacy ribbon_layout_rules.py checks. --shots measures every screenshot: a
 body of --body px (default 106), the groups' caption line at one height (+-1 px) in every shot, separators 1 px
 wide from 6 px under the body's top to 6 px over its bottom, the banner at least --min-banner px wide (default 200;
 260 logical px, a little less where its artwork is white), and warns where --warn-room px (default 150) stay empty
@@ -14,9 +14,12 @@ right of the groups (a folded group there breaks the regrow rule, tests/unit/tes
 Exit code 0 when everything holds, 1 otherwise, 2 on a usage or read error.
 """
 import argparse
+import collections
+import json
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ribbon_layout_rules as R  # noqa: E402
@@ -24,15 +27,69 @@ import ribbon_layout_rules as R  # noqa: E402
 SHOT = re.compile(r"^(?:win-)?(?P<app>[a-z]+)-w(?P<width>\d+)-.+\.png$")  # win-: shots taken on Windows
 BAND = (62, 146)  # rows of the ribbon's group area in a screenshot of the window's top (tab row above)
 SEPARATOR_INSET = 6  # px between a separator and the top or bottom of the body (mockup geometry_px)
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LAYOUT = os.path.join(ROOT, "data", "ribbon", "ribbon-layout.json")
+APP_IDS = {"Writer": "writer", "Sheets": "sheets", "Slides": "slides", "Draw": "draw"}
+
+
+def _prop(obj, name):
+    found = obj.find(f"property[@name='{name}']")
+    return None if found is None else found.text
+
+
+def generated_failures(full, app, manifest):
+    """Static v3 contract failures; manifest supplies structure, never measured geometry."""
+    root = ET.parse(full).getroot()
+    objects = [obj for obj in root.iter("object") if obj.get("id")]
+    by_id = collections.defaultdict(list)
+    for obj in objects:
+        by_id[obj.get("id")].append(obj)
+    failures = [f"duplicate object id {ident} ({len(found)} occurrences)"
+                for ident, found in sorted(by_id.items()) if len(found) != 1]
+    for relation in root.iter("relation"):
+        target = relation.get("target")
+        if target and target not in by_id:
+            failures.append(f"relation target {target} does not exist")
+    expected = [group for tab in manifest[app]["tabs"] for group in tab["groups"]]
+    for group in expected:
+        found = by_id.get(group["id"], [])
+        if len(found) != 1:
+            failures.append(f"manifest group {group['id']} has {len(found)} matching grids")
+            continue
+        grid = found[0]
+        if grid.get("class") != "GtkGrid":
+            failures.append(f"manifest group {group['id']} is {grid.get('class')}, expected GtkGrid")
+        required = {"row-spacing": "2", "column-spacing": "4", "margin-top": "6",
+                    "margin-bottom": "2", "valign": "fill"}
+        for name, value in required.items():
+            if _prop(grid, name) != value:
+                failures.append(f"{group['id']} {name}={_prop(grid, name)!r}, expected {value!r}")
+        row_ids = {obj.get("id") for obj in grid.findall("child/object")
+                   if obj.get("id", "").startswith(f"bxHstLayout{group['id']}Row")}
+        wanted_rows = {f"bxHstLayout{group['id']}Row{row}" for row in range(3)}
+        if row_ids != wanted_rows:
+            failures.append(f"{group['id']} generated row boxes {sorted(row_ids)}, expected {sorted(wanted_rows)}")
+    return failures
 
 
 def check_tree(tree):
     failures = 0
+    with open(LAYOUT, encoding="utf-8") as handle:
+        data = json.load(handle)
+    manifest = {app["id"]: app for app in data["apps"]}
     for app, path in R.RIBBONS.items():
         full = os.path.join(tree, path)
-        for group, rule, items, text in R.check_file(full):
-            failures += 1
-            print(f"{app} {group.tab} {group.id}: {rule}: {text} ({', '.join(item.id for item in items)})")
+        root = ET.parse(full).getroot()
+        generated = any(obj.get("id", "").startswith("bxHstLayout") for obj in root.iter("object"))
+        if generated:
+            broken = generated_failures(full, APP_IDS[app], manifest)
+            failures += len(broken)
+            for text in broken:
+                print(f"{app}: v3: {text}")
+        else:
+            for group, rule, items, text in R.check_root(root):
+                failures += 1
+                print(f"{app} {group.tab} {group.id}: {rule}: {text} ({', '.join(item.id for item in items)})")
     print(f"ribbon layout: {failures} broken rule(s) in {len(R.RIBBONS)} ribbons")
     return failures
 

@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""hst-ribbon-equal-height.patch: one ribbon height in Writer, Sheets, Slides and Draw (gap list G06); since
-hst-ribbon-mockup-frame.patch a fixed 106 px body (tab row + 3 + 106 + 3 = 147 px) in every tab."""
+"""Ribbon height keeps the design minimum and accommodates native controls and captions."""
 import os
 import unittest
 
@@ -25,11 +24,11 @@ TABS = "sfx2/source/notebookbar/NotebookbarTabControl.cxx"
 
 
 class MockupFrame(unittest.TestCase):
-    def test_body_is_fixed_at_106_px(self):
+    def test_body_preserves_the_content_requisition(self):
         code = added(FRAME, TABS)
-        # exactly the tab row, the two 3 px insets and 106 logical px rounded once: content never makes it taller
-        self.assertIn("aSize.setHeight(HstHeaderHeight() + HST_PAGE_INSETS + "
-                      "hst::banner::scaled(hst::banner::RIBBON_BODY_HEIGHT, fDpi));", code)
+        # Native fonts and controls can require more than the logical design height.
+        self.assertIn("aSize.setHeight(std::max(aSize.Height(), HstHeaderHeight() + HST_PAGE_INSETS", code)
+        self.assertIn("+ hst::banner::scaled(hst::banner::RIBBON_BODY_HEIGHT, fDpi)))", code)
         self.assertIn("constexpr tools::Long HST_PAGE_INSETS = 2 * 3;", code)
         # only the ribbon with the banner; other notebookbar files keep the old minimum
         self.assertIn("if (m_pHstBanner && HstHeaderHeight() > 0)", code)

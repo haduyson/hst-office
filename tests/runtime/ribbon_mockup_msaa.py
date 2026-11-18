@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Windows collector for ribbon_mockup_geometry: parses the TSV of windows-ribbon-nodes.ps1 (MSAA through oleacc).
 
-Each line is: index, parent index, depth, MSAA role, MSAA state, x, y, w, h, name. The boxes are made relative to the
-window root (the first node of the dump), so the ribbon band is the same whatever the window's screen position.
+Each line is: index, parent index, depth, MSAA role, MSAA state, x, y, w, h, name. At the harness-required 100 %
+Windows display scaling these are logical pixels. Boxes are made relative to the window root (the first node of the
+dump), so the ribbon band is the same whatever the window's screen position.
 """
 MSAA_ROLES = {37: "page tab", 43: "push button", 44: "toggle button", 56: "push button menu", 57: "menu button",
               41: "label", 30: "link", 16: "panel", 15: "document text", 42: "text", 22: "tool bar",
-              21: "separator", 23: "status bar", 2: "menu bar", 24: "table", 33: "list", 34: "list item"}
+              21: "separator", 23: "status bar", 2: "menu bar", 24: "table", 33: "list", 34: "list item",
+              46: "combo box", 51: "slider", 52: "spin button"}
 INVISIBLE, OFFSCREEN = 0x8000, 0x10000
 BAND_BOTTOM = 230
 SKIP_ROLES = ("document text", "table", "status bar", "menu bar")

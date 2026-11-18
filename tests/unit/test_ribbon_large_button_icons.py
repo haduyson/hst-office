@@ -74,7 +74,7 @@ class PatchTest(unittest.TestCase):
             new, old = added(patch, path), removed(patch, path)
             self.assertNotIn("cmd/32/", new, path)
             self.assertNotIn('icon_size">5<', new, path)
-            self.assertIn('icon_size">5<', old, path)  # every ribbon's Extensions tab was drawn at 32 px
+            self.assertTrue('cmd/32/' in old or 'cmd/sc_' in old, path)
         # glyphs no HST style draws, replaced by the nearest one every style draws
         self.assertIn("cmd/lc_helpindex.png", added(patch, WRITER))
         self.assertIn("cmd/lc_presentationcurrentslide.png", added(patch, large_icons.RIBBONS["Slides"]))

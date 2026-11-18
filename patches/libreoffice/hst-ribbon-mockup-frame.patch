@@ -25,7 +25,7 @@ HST Office: the 1.0.2 ribbon mockup's frame: a 106 px body, the banner 8 px from
 
 --- a/include/vcl/HstBannerGeometry.hxx
 +++ b/include/vcl/HstBannerGeometry.hxx
-@@ -105,26 +105,42 @@
+@@ -105,24 +105,40 @@
      return eMode == Mode::Wide ? ART_WIDTH : eMode == Mode::Compact ? COMPACT_ART_WIDTH : 0;
  }
  
@@ -38,15 +38,16 @@ HST Office: the 1.0.2 ribbon mockup's frame: a 106 px body, the banner 8 px from
      nArtWidth logical px wide: the largest rectangle with the artwork's ratio that fits the page
 -    height (minus margins) and the artwork's logical size, centred vertically on the page. */
 -inline Rect slotFor(const Rect& rPage, double fDpi, long nArtWidth = ART_WIDTH, long nMaxWidth = 0)
+-{
+-    const long nVMargin = scaled(2, fDpi);
+-    const long nRightMargin = scaled(4, fDpi);
+-    const long nRoom = std::max(0L, rPage.h - 2 * nVMargin);
 +    height and the artwork's logical size (nMaxWidth > 0: at most that wide), centred vertically on
 +    the page. Its right edge is nRight (pixels; < 0: 4 logical px inside the page's right end). There
 +    are no fixed vertical margins: in the 106 px body the 360 px slot is 360 x 104, 1 px from the top
 +    and the bottom, and the 260 px slot 260 x 75 (heights rounded to the nearest pixel). */
 +inline Rect slotFor(const Rect& rPage, double fDpi, long nArtWidth = ART_WIDTH, long nMaxWidth = 0, long nRight = -1)
- {
--    const long nVMargin = scaled(2, fDpi);
--    const long nRightMargin = scaled(4, fDpi);
--    const long nRoom = std::max(0L, rPage.h - 2 * nVMargin);
++{
 +    if (nRight < 0)
 +        nRight = rPage.x + rPage.w - scaled(4, fDpi);
 +    const long nRoom = std::max(0L, rPage.h);
@@ -65,19 +66,17 @@ HST Office: the 1.0.2 ribbon mockup's frame: a 106 px body, the banner 8 px from
 +    aSlot.x = nRight - aSlot.w;
 +    aSlot.y = rPage.y + (SLOT_CENTRED ? (nRoom - aSlot.h) / 2 : 0);
      return aSlot;
- }
- 
++}
++
 +/** HST Office (1.0.2 ribbon mockup): the banner of the compact ribbon, MIN_WIDE_ART_WIDTH wide with the
 +    artwork's ratio (260 x 75 logical px) at every window width. */
 +inline StripSlot compactSlot(double fDpi)
 +{
 +    const long nW = scaled(MIN_WIDE_ART_WIDTH, fDpi);
 +    return StripSlot{ nW, (nW * ART_HEIGHT + ART_WIDTH / 2) / ART_WIDTH };
-+}
-+
+ }
+ 
  /** Width left to the groups of the page when the banner occupies rSlot. */
- inline long pageWidthBeside(const Rect& rPage, const Rect& rSlot, double fDpi)
- {
 --- a/vcl/source/control/tabctrl.cxx
 +++ b/vcl/source/control/tabctrl.cxx
 @@ -2633,7 +2633,10 @@
@@ -240,7 +239,7 @@ HST Office: the 1.0.2 ribbon mockup's frame: a 106 px body, the banner 8 px from
          || (pWindow->GetFrameWindow() != GetFrameWindow() && !IsWindowOrChild(pWindow, true)))
          return false;
      HstSetCompact(!m_pHstCompact->IsCompact());
-@@ -1067,16 +1099,24 @@
+@@ -1067,16 +1099,23 @@
      }
  }
  
@@ -259,18 +258,17 @@ HST Office: the 1.0.2 ribbon mockup's frame: a 106 px body, the banner 8 px from
 -    // its own height
 -    aSize.setHeight(std::max<tools::Long>(aSize.Height(), std::lround(HST_RIBBON_HEIGHT * GetDPIScaleFactor())));
 +    const double fDpi = GetDPIScaleFactor();
-+    // HST Office (1.0.2 ribbon mockup): the ribbon of Writer, Sheets, Slides and Draw (the one with the banner) is the
-+    // tab row, 3 px, a body of exactly 106 logical px (rounded once) and 3 px in every tab: never taller for a page
-+    // whose content asks for more (a .ui to fix) nor lower for a shorter one. The compact ribbon below sets its own
-+    // height.
++    // The body must contain its controls and caption at the current font and DPI. The design height is a
++    // minimum; replacing the natural requisition clips the last line of group captions on Windows.
 +    if (m_pHstBanner && HstHeaderHeight() > 0)
-+        aSize.setHeight(HstHeaderHeight() + HST_PAGE_INSETS + hst::banner::scaled(hst::banner::RIBBON_BODY_HEIGHT, fDpi));
++        aSize.setHeight(std::max(aSize.Height(), HstHeaderHeight() + HST_PAGE_INSETS
++                                              + hst::banner::scaled(hst::banner::RIBBON_BODY_HEIGHT, fDpi)));
 +    else
 +        aSize.setHeight(std::max<tools::Long>(aSize.Height(), std::lround(HST_RIBBON_HEIGHT * fDpi)));
  
      for (int i = 0; i < GetPageCount(); i++)
      {
-@@ -1094,7 +1134,7 @@
+@@ -1094,7 +1133,7 @@
      if (aSize.Width() < 400)
          aSize.setWidth( 400 );
      if (m_pHstCompact && m_pHstCompact->IsCompact()) // the tab row and the quick row
@@ -368,10 +366,12 @@ HST Office: the 1.0.2 ribbon mockup's frame: a 106 px body, the banner 8 px from
  /// The document tab strip of the window (framework DocumentTabBar, id "hst-document-tabs") when it shows.
  const vcl::Window* lcl_findDocumentTabs(const vcl::Window& rParent)
  {
-@@ -789,6 +812,257 @@
+@@ -787,6 +810,257 @@
+     }
+     return nullptr;
  }
- }
- 
++}
++
 +/** HST Office (1.0.2 ribbon mockup): the File page's title band. While the panel is open it covers the ribbon's body
 +    left of the banner (the banner stays): a round back button, the greeting and "File · <document>". The panel itself
 +    starts below the document tab strip, which stays where it is (owner, 14/11/2026). A click on the button closes the
@@ -621,11 +621,9 @@ HST Office: the 1.0.2 ribbon mockup's frame: a 106 px body, the banner 8 px from
 +    m_xTitleBand->SetZOrder(nullptr, ZOrderFlags::First); // above the tab page and the ribbon's other children
 +    m_xTitleBand->Show();
 +    m_xGreeting->set_visible(false); // the greeting is in the band now
-+}
-+
+ }
+ 
  bool BackstageWindow::GetPlacement(tools::Rectangle& rAnchor, Size& rSize) const
- {
-     vcl::Window* pContainer = VCLUnoHelper::GetWindow(m_xFrame->getContainerWindow());
 @@ -803,8 +1077,7 @@
      NotebookBar* pRibbon = pSysWin ? pSysWin->GetNotebookBar().get() : nullptr;
      const TabControl* pTabs = nullptr;

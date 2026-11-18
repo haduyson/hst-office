@@ -97,7 +97,7 @@ class InvalidateStaleTranslationsTest(unittest.TestCase):
     def run_rule(self, script, var, lo):
         fn = shell_function(script, "invalidate_stale_translations")
         snippet = f'log() {{ echo "$*"; }}\n{var}="{lo}"\n{fn}\ninvalidate_stale_translations\n'
-        return subprocess.run(["bash", "-c", snippet], capture_output=True, text=True, check=True)
+        return subprocess.run(["bash", "-o", "pipefail", "-c", snippet], capture_output=True, text=True, check=True)
 
     def check_script(self, script, var):
         with tempfile.TemporaryDirectory() as root:
@@ -117,6 +117,19 @@ class InvalidateStaleTranslationsTest(unittest.TestCase):
 
     def test_linux_local_build(self):
         self.check_script("scripts/linux/local-build.sh", "SRC")
+
+    def test_linux_rule_consumes_all_sorted_catalogues_under_pipefail(self):
+        with tempfile.TemporaryDirectory() as root:
+            lo = self.make_tree(root, po_newer=False)
+            target = lo / "workdir/MoTarget"
+            timestamp = time.time()
+            for index in range(2048):
+                catalogue = target / f"module-{index:04d}-with-a-long-catalogue-name-vi.mo"
+                catalogue.write_text("x")
+                os.utime(catalogue, (timestamp, timestamp))
+            done = self.run_rule("scripts/linux/local-build.sh", "SRC", lo)
+            self.assertEqual(done.returncode, 0)
+            self.assertEqual(len(list(target.iterdir())), 2050)
 
 
 if __name__ == "__main__":

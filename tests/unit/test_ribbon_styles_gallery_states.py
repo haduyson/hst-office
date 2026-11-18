@@ -23,7 +23,7 @@ GALLERY = "svx/source/tbxctrls/StylesPreviewWindow.cxx"
 
 
 class MockupGallery(unittest.TestCase):
-    """The approved 1.0.2 mockup: one-line previews of 96 px, 6/4/3 of them, never stretched, short names."""
+    """The approved vertical list keeps three fitted, single-line style previews."""
 
     def test_height_survives_the_width_request(self):
         # set_size_request(width, -1) dropped the .ui's height-request on gtk3: a 2 px view, a blank gallery
@@ -38,9 +38,12 @@ class MockupGallery(unittest.TestCase):
 
     def test_fixed_tiles_not_the_view_width(self):
         code = added(MOCKUP, GALLERY)
-        self.assertIn("constexpr int HST_PREVIEWS[] = { 6, 4, 3 };", after(MOCKUP, GALLERY))
-        self.assertIn("constexpr tools::Long HST_TILE_WIDTH = 96;", code)
-        self.assertIn("constexpr tools::Long HST_TILE_HEIGHT = 74;", code)
+        self.assertIn("constexpr int HST_PREVIEWS[] = { 3, 3, 3 };", after(MOCKUP, GALLERY))
+        self.assertIn("constexpr tools::Long HST_TILE_WIDTH = 132;", code)
+        self.assertIn("constexpr tools::Long HST_TILE_HEIGHT = 24;", code)
+        self.assertIn('lcl_HstModuleIs(u"scalc") ? 104 : HST_TILE_WIDTH', code)
+        self.assertIn('m_xMoreButton->set_visible(!bCalc);', code)
+        self.assertIn('m_xStylesView->set_visible(!bButton);', code)
         self.assertIn("return std::max<size_t>(1, m_nHstTiles); }", code)
         self.assertIn("connect_size_allocate", removed(MOCKUP, GALLERY))
         # the item window's preferred size is its content's cached requisition: invalidated before measuring,
@@ -61,8 +64,10 @@ class MockupGallery(unittest.TestCase):
 
     def test_one_line_name(self):
         code = added(MOCKUP, GALLERY)
-        self.assertIn("DrawTextFlags::Center | DrawTextFlags::VCenter | DrawTextFlags::EndEllipsis);", code)
+        self.assertIn("DrawTextFlags::Left | DrawTextFlags::VCenter | DrawTextFlags::EndEllipsis);", code)
         self.assertNotIn("DrawTextFlags::MultiLine", code)
+        self.assertIn('rRenderContext.GetTextHeight() > nTextRoom', code)
+        self.assertIn('aFontSize.AdjustHeight(-1);', code)
 
     def test_short_names(self):
         hrc = added(MOCKUP, "svx/inc/hststylesshortnames.hrc")
@@ -169,7 +174,10 @@ class CalcCellStylesGallery(unittest.TestCase):
         # Calc's font heights are twips; the shell's unit (1/100 mm) made the previews a third of their size
         self.assertIn("pItemSet->GetPool()->GetMetric(pFontHeightItem->Which())", code)
         # Writer's and Calc's "Heading 1" are different previews
-        self.assertIn('(lcl_HstModuleIs(u"scalc") ? u"scalc:"_ustr : OUString()) + rStyle.translatedName;', code)
+        self.assertIn('(lcl_HstModuleIs(u"scalc") ? u"scalc:"_ustr : u"swriter:"_ustr)', code)
+        self.assertIn('OUString::number(aPreviewSize.Width())', code)
+        self.assertIn('OUString::number(aPreviewSize.Height())', code)
+        self.assertIn('+ u":" + rStyle.translatedName;', code)
 
 
 class CompactPixelsOnWindows(unittest.TestCase):

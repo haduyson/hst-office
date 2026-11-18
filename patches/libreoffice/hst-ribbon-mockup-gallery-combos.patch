@@ -30,7 +30,6 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
 "12" or "12 pt" still works, and dialogs, the sidebar and toolbars keep the unit.
 
 --- /dev/null
---- /dev/null
 +++ b/svx/source/inc/HstRibbonCombos.hxx
 @@ -0,0 +1,109 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
@@ -421,7 +420,7 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
  
  #include <editeng/editids.hrc>
  #include <editeng/fontitem.hxx>
-@@ -94,6 +98,32 @@
+@@ -94,6 +98,34 @@
  
  #include <vcl/commandevent.hxx>
  
@@ -432,14 +431,16 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
 +// HST Office: a preview of the ribbon gallery is a 96 x 74 tile: its image and the icon view's room around it,
 +// the item padding 2 on each side in gtk (92 x 70) or vcl's own 5 px (86 x 64; vcl's builder makes the
 +// icon view its own scrolled window, so "stylesscroll" does not exist there)
-+constexpr tools::Long HST_TILE_WIDTH = 96;
-+constexpr tools::Long HST_TILE_HEIGHT = 74;
++constexpr tools::Long HST_TILE_WIDTH = 132;
++constexpr tools::Long HST_TILE_HEIGHT = 24;
 +bool g_bHstVclIconView = false;
++
++bool lcl_HstModuleIs(std::u16string_view aModule);
 +
 +Size lcl_HstPreviewImageSize(double fScale)
 +{
 +    const tools::Long nRoom = g_bHstVclIconView ? 10 : 4;
-+    return Size(std::lround(HST_TILE_WIDTH * fScale) - nRoom, std::lround(HST_TILE_HEIGHT * fScale) - nRoom);
++    return Size(std::lround((lcl_HstModuleIs(u"scalc") ? 104 : HST_TILE_WIDTH) * fScale) - nRoom, std::lround(HST_TILE_HEIGHT * fScale) - nRoom);
 +}
 +
 +// HST Office: the module of the current document ("swriter", "scalc"...): Writer's gallery shows paragraph
@@ -454,7 +455,7 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
  namespace
  {
  class StylePreviewCache
-@@ -370,7 +400,11 @@
+@@ -370,7 +402,11 @@
      if (pFontItem && pFontHeightItem)
      {
          Size aFontSize(0, pFontHeightItem->GetHeight());
@@ -467,10 +468,21 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
          // HST Office: a long name takes two lines of the preview; big headings are capped so two fit
          if (aPixelSize.Height() > MAX_PREVIEW_FONT_HEIGHT)
              aPixelSize.setHeight(MAX_PREVIEW_FONT_HEIGHT);
-@@ -402,6 +436,17 @@
+@@ -402,6 +438,28 @@
          }
      }
  
++    // A style preview must fit its cell even when the document style uses a very large font.
++    const tools::Long nTextRoom = std::max<tools::Long>(1, aSize.Height() - 2);
++    while (rRenderContext.GetTextHeight() > nTextRoom && rRenderContext.GetFont().GetFontSize().Height() > 1)
++    {
++        vcl::Font aFont(rRenderContext.GetFont());
++        Size aFontSize(aFont.GetFontSize());
++        aFontSize.AdjustHeight(-1);
++        aFont.SetFontSize(aFontSize);
++        rRenderContext.SetFont(aFont);
++    }
++
 +    // HST Office: a cell style looks like a cell (Sheets mockup): its fill, or white, in a light grey frame
 +    // 4 px inside the preview (6 px inside the 96 x 74 tile)
 +    if (lcl_HstModuleIs(u"scalc"))
@@ -485,13 +497,21 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
      if (aFontHighlight != COL_AUTO)
          DrawHighlight(rRenderContext, aFontHighlight);
  
-@@ -420,53 +465,32 @@
+@@ -420,53 +478,32 @@
      rRenderContext.DrawRect(rContentRect);
  }
  
--void StyleItemController::DrawHighlight(vcl::RenderContext& rRenderContext, Color aFontBack)
 +tools::Rectangle StyleItemController::HstTextRect(vcl::RenderContext& rRenderContext,
 +                                                 const OUString& rLabel) const
++{
++    const Size aOut(rRenderContext.GetOutputSizePixel());
++    const tools::Long nInner = aOut.Width() - 2 * LEFT_MARGIN;
++    const Size aText(std::min(nInner, rRenderContext.GetTextWidth(rLabel)), rRenderContext.GetTextHeight());
++    return tools::Rectangle(Point((aOut.Width() - aText.Width()) / 2, (aOut.Height() - aText.Height()) / 2),
++                            aText);
++}
++
+ void StyleItemController::DrawHighlight(vcl::RenderContext& rRenderContext, Color aFontBack)
  {
 -    tools::Rectangle aTextRect;
 -    rRenderContext.GetTextBoundRect(aTextRect, m_aStyleName.translatedName);
@@ -504,22 +524,16 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
 -    aPos.AdjustX(LEFT_MARGIN);
 -    aPos.AdjustY((rRenderContext.GetOutputHeightPixel() - aTextRect.Bottom()) / 2);
 -    aTextRect.SetPos(aPos);
-+    const Size aOut(rRenderContext.GetOutputSizePixel());
-+    const tools::Long nInner = aOut.Width() - 2 * LEFT_MARGIN;
-+    const Size aText(std::min(nInner, rRenderContext.GetTextWidth(rLabel)), rRenderContext.GetTextHeight());
-+    return tools::Rectangle(Point((aOut.Width() - aText.Width()) / 2, (aOut.Height() - aText.Height()) / 2),
-+                            aText);
-+}
- 
-+void StyleItemController::DrawHighlight(vcl::RenderContext& rRenderContext, Color aFontBack)
-+{
+-
      rRenderContext.SetLineColor(aFontBack);
      rRenderContext.SetFillColor(aFontBack);
 -
 -    rRenderContext.DrawRect(aTextRect);
+-}
+-
 +    rRenderContext.DrawRect(HstTextRect(rRenderContext, StylesPreviewWindow_Base::HstTileLabel(m_aStyleName)));
- }
- 
++}
++
 +// HST Office: the name is one centred line in the style's font (Office's gallery); a name wider than
 +// the preview ends with "…". The gallery shows the short name of a common style (HstTileLabel).
  void StyleItemController::DrawText(vcl::RenderContext& rRenderContext)
@@ -553,11 +567,11 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
 +    const Size aOut(rRenderContext.GetOutputSizePixel());
 +    const tools::Rectangle aRect(Point(LEFT_MARGIN, 0), Size(aOut.Width() - 2 * LEFT_MARGIN, aOut.Height()));
 +    rRenderContext.DrawText(aRect, aLabel,
-+                            DrawTextFlags::Center | DrawTextFlags::VCenter | DrawTextFlags::EndEllipsis);
++                            DrawTextFlags::Left | DrawTextFlags::VCenter | DrawTextFlags::EndEllipsis);
  }
  
  StylesPreviewWindow_Base::StylesPreviewWindow_Base(
-@@ -489,7 +513,6 @@
+@@ -489,7 +526,6 @@
      m_xStylesView->connect_item_activated(LINK(this, StylesPreviewWindow_Base, DoubleClick));
      m_xStylesView->connect_key_press(LINK(this, StylesPreviewWindow_Base, HstKeyPressHdl));
      m_xStylesView->connect_command(LINK(this, StylesPreviewWindow_Base, DoCommand));
@@ -565,34 +579,31 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
      m_xPrevButton->connect_clicked(LINK(this, StylesPreviewWindow_Base, PageHdl));
      m_xNextButton->connect_clicked(LINK(this, StylesPreviewWindow_Base, PageHdl));
      m_xMoreButton->connect_clicked(LINK(this, StylesPreviewWindow_Base, MoreHdl));
-@@ -935,28 +958,45 @@
+@@ -935,28 +971,45 @@
      return Command(rPos);
  }
  
 -// HST Office: one row per page, sized from the view width, so no row is ever cut off.
 -size_t StylesPreviewWindow_Base::CalcPageSize() const
-+// HST Office: one row per page, as many previews as the ribbon state keeps (HstSetTiles). The page
-+// no longer follows the view width: a wide ribbon stretched the view and left it without previews.
-+size_t StylesPreviewWindow_Base::CalcPageSize() const { return std::max<size_t>(1, m_nHstTiles); }
-+
-+void StylesPreviewWindow_Base::HstSetTiles(size_t nTiles)
- {
+-{
 -    // An item is the preview plus the icon view's item padding on both sides.
 -    constexpr tools::Long nItemWidth = 100 + 2 * 3;
 -    if (m_nViewWidth <= 0)
 -        return 1;
 -    return std::max<size_t>(1, m_nViewWidth / nItemWidth);
-+    if (nTiles == m_nHstTiles)
-+        return;
-+    m_nHstTiles = nTiles;
-+    RequestStylesListUpdate(); // refill after the size allocation, not while the view is allocated
- }
- 
+-}
+-
 -IMPL_LINK(StylesPreviewWindow_Base, ViewSizeHdl, const Size&, rSize, void)
-+namespace
- {
+-{
 -    if (rSize.Width() == m_nViewWidth)
--        return;
++// HST Office: one row per page, as many previews as the ribbon state keeps (HstSetTiles). The page
++// no longer follows the view width: a wide ribbon stretched the view and left it without previews.
++size_t StylesPreviewWindow_Base::CalcPageSize() const { return std::max<size_t>(1, m_nHstTiles); }
++
++void StylesPreviewWindow_Base::HstSetTiles(size_t nTiles)
++{
++    if (nTiles == m_nHstTiles)
+         return;
 -    m_nViewWidth = rSize.Width();
 -    if (CalcPageSize() != m_nPageSize)
 -    {
@@ -601,6 +612,12 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
 -        // allocated left it empty when the ribbon grew from one preview to several.
 -        RequestStylesListUpdate();
 -    }
++    m_nHstTiles = nTiles;
++    RequestStylesListUpdate(); // refill after the size allocation, not while the view is allocated
++}
++
++namespace
++{
 +// HST Office: the short names the gallery shows for the common Writer styles, in the order of the gallery
 +// (Office's Normal, Body Text, Heading 1, Heading 2, Title, Quote); keyed by the programmatic name.
 +struct HstShortName
@@ -629,13 +646,16 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
  }
  
  // HST Office: on a narrow ribbon the view holds one preview; it is the current style's, so the
-@@ -1099,21 +1139,23 @@
+@@ -1099,21 +1152,26 @@
  
  Bitmap StylesPreviewWindow_Base::GetCachedPreview(const StylePreviewDescriptor& rStyle)
  {
 -    auto aFound = StylePreviewCache::Get().find(rStyle.translatedName);
 +    // HST Office: Writer's "Heading 1" and Calc's are different previews of the same name
-+    const OUString aKey = (lcl_HstModuleIs(u"scalc") ? u"scalc:"_ustr : OUString()) + rStyle.translatedName;
++    const Size aPreviewSize(lcl_HstPreviewImageSize(Application::GetDefaultDevice()->GetDPIScaleFactor()));
++    const OUString aKey = (lcl_HstModuleIs(u"scalc") ? u"scalc:"_ustr : u"swriter:"_ustr)
++                         + OUString::number(aPreviewSize.Width()) + u"x" + OUString::number(aPreviewSize.Height())
++                         + u":" + rStyle.translatedName;
 +    auto aFound = StylePreviewCache::Get().find(aKey);
      if (aFound != StylePreviewCache::Get().end())
 -        return StylePreviewCache::Get()[rStyle.translatedName];
@@ -659,7 +679,7 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
  
          return aBitmap;
      }
-@@ -1242,6 +1284,12 @@
+@@ -1242,6 +1300,12 @@
              lcl_AppendParaStyles(m_aAllStyles, pStyleSheetPool,
                                   SfxStyleSearchBits::Favourite | SfxStyleSearchBits::UserDefined);
      }
@@ -672,7 +692,7 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
  
      ShowPage();
  }
-@@ -1253,22 +1301,36 @@
+@@ -1253,22 +1317,51 @@
      , StylesPreviewWindow_Base(*m_xBuilder, rDefaultStyles, xFrame)
      , m_xHstScroll(m_xBuilder->weld_scrolled_window(u"stylesscroll"_ustr))
  {
@@ -685,10 +705,10 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
  {
 -// HST Office: previews kept in the row at the large, medium and small group (one preview with the icon view's
 -// padding is 106 px, stylespreview.ui), as Office's Styles gallery narrows from 6 to 4 to 3 before it folds
-+// HST Office: previews kept in the row at the large, medium and small group, as Office's Styles gallery narrows
-+// from 6 to 4 to 3 before it folds. The group needs n x 96 + 2 (frame) + 16 (button column) px.
- constexpr int HST_PREVIEWS[] = { 6, 4, 3 };
+-constexpr int HST_PREVIEWS[] = { 6, 4, 3 };
 -constexpr tools::Long HST_PREVIEW_WIDTH = 106;
++// Three style previews form a vertical list; the smaller Writer state exposes the Styles action.
++constexpr int HST_PREVIEWS[] = { 3, 3, 3 };
 +constexpr tools::Long HST_GALLERY_HEIGHT = 76;
  }
  
@@ -696,24 +716,40 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
  {
 +    const double fScale = GetDPIScaleFactor();
 +    const int nTiles = HST_PREVIEWS[m_nHstState];
++    const bool bCalc = lcl_HstModuleIs(u"scalc");
++    const bool bButton = !bCalc && m_nHstState == 2;
++    m_xStylesView->set_visible(!bButton);
+     if (m_xHstScroll)
+-        m_xHstScroll->set_size_request(HST_PREVIEWS[m_nHstState] * HST_PREVIEW_WIDTH * GetDPIScaleFactor(), -1);
++        m_xHstScroll->set_visible(!bButton);
++    m_xPrevButton->set_visible(!bCalc && !bButton);
++    m_xNextButton->set_visible(!bCalc && !bButton);
++    m_xMoreButton->set_visible(!bCalc);
++    m_xMoreButton->set_size_request(std::lround((bButton ? 64 : 16) * fScale),
++                                   std::lround((bButton ? 76 : 26) * fScale));
++    m_xMoreButton->set_label(bButton ? m_xMoreButton->get_tooltip_text() : u"▾"_ustr);
++    if (bButton)
++        m_xMoreButton->set_from_icon_name(u"cmd/lc_designerdialog.png"_ustr);
++    else
++        m_xMoreButton->set_image(static_cast<VirtualDevice*>(nullptr));
 +    // set the height as well: -1 dropped the .ui's height-request on gtk3, the view (whose scroll bars are
 +    // external) was then 2 px tall and the gallery a blank strip. Without "stylesscroll" (vcl) the view is
 +    // the framed, scrolling widget and takes the size itself; its frame may be 2 px (vcl's 3D border), so it
 +    // gets 2 px more to keep n columns.
-+    const int nWidth = static_cast<int>(std::lround((nTiles * HST_TILE_WIDTH + (m_xHstScroll ? 2 : 4)) * fScale));
++    const int nWidth = static_cast<int>(std::lround(((lcl_HstModuleIs(u"scalc") ? 104 : HST_TILE_WIDTH)
++                                                    + (m_xHstScroll ? 2 : 4)) * fScale));
 +    const int nHeight = static_cast<int>(std::lround(HST_GALLERY_HEIGHT * fScale));
-     if (m_xHstScroll)
--        m_xHstScroll->set_size_request(HST_PREVIEWS[m_nHstState] * HST_PREVIEW_WIDTH * GetDPIScaleFactor(), -1);
++    if (m_xHstScroll)
 +        m_xHstScroll->set_size_request(nWidth, nHeight);
 +    else
 +        m_xStylesView->set_size_request(nWidth, nHeight);
-+    m_xStylesView->set_item_width(static_cast<int>(g_bHstVclIconView ? std::lround(HST_TILE_WIDTH * fScale)
++    m_xStylesView->set_item_width(static_cast<int>(g_bHstVclIconView ? std::lround((lcl_HstModuleIs(u"scalc") ? 104 : HST_TILE_WIDTH) * fScale)
 +                                                                     : lcl_HstPreviewImageSize(fScale).Width()));
 +    HstSetTiles(nTiles);
  }
  
  bool StylesPreviewWindow_Impl::set_property(const OUString& rKey, const OUString& rValue)
-@@ -1280,6 +1342,9 @@
+@@ -1280,6 +1373,9 @@
          return false; // nothing changed: the ladder need not lay the toolbox out again
      m_nHstState = nState;
      HstApplyPreviews();
@@ -868,7 +904,7 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
      <property name="spacing">6</property>
      <property name="visible">True</property>
      <child>
-@@ -27,25 +27,26 @@
+@@ -27,36 +27,37 @@
          <!-- HST Office: one row of style previews, exactly as tall as the row (no clipped
               second row, no scrollbar); the buttons on the right page through the styles
               and open the Styles deck. Rows/pages are filled by StylesPreviewWindow.cxx.
@@ -902,7 +938,11 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
                  <property name="margin">0</property>
                  <property name="model">liststore1</property>
                  <property name="pixbuf-column">0</property>
-@@ -56,7 +57,7 @@
+-                <property name="row-spacing">0</property>
++                <property name="row-spacing">2</property>
+                 <property name="visible">True</property>
+                 <property name="tooltip-column">2</property>
+               </object>
              </child>
            </object>
            <packing>
@@ -947,7 +987,14 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
                  <property name="visible">True</property>
                  <style>
                    <class name="small-button"/>
-@@ -118,8 +119,8 @@
+@@ -112,14 +113,15 @@
+             </child>
+             <child>
+               <object class="GtkButton" id="morestyles">
++                <property name="image-position">top</property>
+                 <property name="label">▾</property>
+                 <property name="can-focus">False</property>
+                 <property name="receives-default">False</property>
                  <property name="relief">none</property>
                  <property name="tooltip-text" translatable="yes" context="stylespreview|morestyles">All Styles</property>
                  <property name="valign">center</property>
@@ -958,7 +1005,7 @@ FontSizeBox::set_show_unit(false), a flag in the byte of its other flags so the 
                  <property name="visible">True</property>
                  <style>
                    <class name="small-button"/>
-@@ -140,7 +141,7 @@
+@@ -140,7 +142,7 @@
          </child>
        </object>
        <packing>

@@ -1,7 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Ribbon buttons and groups at the approved 1.0.2 mockup's geometry (hst-ribbon-mockup-geometry.patch):
+"""Ribbon buttons and groups at the legacy mockup patch geometry:
 vcl/inc/HstRibbonGeometry.hxx (new) and vcl/inc/HstRibbonGrid.hxx (as hst-ribbon-adaptive-grid.patch creates it,
-then this patch) compiled with a driver, and the wiring into ToolBox, the ladder and the ribbon paint."""
+then this patch) compiled with a driver, and the wiring into ToolBox, the ladder and the ribbon paint.
+
+These patch-structure checks are not runtime evidence for the v3 acceptance rules;
+those pure rules are exercised in test_ribbon_mockup_expected.py and require real
+collector measurements before a runtime run can pass.
+"""
 import os
 import shutil
 import subprocess
@@ -27,41 +32,46 @@ int main()
     CHECK(firstLineWords({ 3 }) == 1 && firstLineWords({ 2, 3 }) == 2);
     CHECK(firstLineWords({ 3, 4, 4, 4 }) == 2 && firstLineWords({ 4, 3, 5 }) == 2);
     CHECK(firstLineWords({ 2, 3 }, true) == 1 && firstLineWords({}) == 0);
-    CHECK(LABEL_WRAP == 72);
-    // a large button: 76 high, at least 42 wide, icon in the 32 px slot 6 px down, label after PushButton's gap
+    CHECK(LABEL_WRAP == 72 && GROUP_PADDING == 6 && COLUMN_GAP == 4);
+    // a large button: at least 76 high and 52 wide; 24 px icon centred in the 32 px slot, label starts at y=34
     LargeButton l = largeButton(24, 30, 0, true, 17, 1.0);
-    CHECK(l.height == 76 && l.width == 42 && l.iconY == 10 && l.textY == 38 && l.linePitch == 17 && l.arrowWidth == 7);
+    CHECK(l.height == 76 && l.width == 52 && l.iconY == 4 && l.textY == 34 && l.linePitch == 17 && l.arrowWidth == 7);
     l = largeButton(24, 50, 56, true, 17, 1.0);
     CHECK(l.arrowWidth == 10 && l.width == 56 + 10 + 8);
     CHECK(l.textY + 2 * l.linePitch <= l.height);
     l = largeButton(36, 75, 80, false, 25, 1.5);
-    CHECK(l.height == 114 && l.iconY == 14 && l.textY == 14 + 36 + 8 && l.textY + 2 * l.linePitch <= l.height - 6);
+    CHECK(l.height == 114 && l.iconY == 6 && l.textY == 51 && l.textY + 2 * l.linePitch <= l.height - 6);
     // Paste's 32 px icon: the same label line as a 24 px icon, the icon on the same centre
     LargeButton p = largeButton(32, 30, 0, true, 17, 1.0);
-    CHECK(p.textY == 38 && p.iconY == 6);
-    // a taller font moves the icon up so that two lines keep 4 px over the bottom (PushButton's frame)
-    l = largeButton(24, 30, 40, false, 18, 1.0);
-    CHECK(l.iconY == 7 && l.textY == 7 + 24 + 5 && l.textY + 2 * 18 == 76 - 4);
-    // medium: 4 + icon + 5 + label + 4; small: 22; split: + 12
+    CHECK(p.textY == 34 && p.iconY == 0);
+    // native font height drives the cell instead of clipping the second label line
+    l = largeButton(24, 30, 40, false, 24, 1.0);
+    CHECK(l.height == 86 && l.iconY == 4 && l.textY == 34 && l.textY + 2 * 24 == l.height - 4);
+    // medium: 4 + icon + 4 + label + 4; small: 24; split: + 10
     // the icon at (4, 4) whether the button has a label or not: an icon-only button is 4 + 16 + 4
-    CHECK(smallButtonWidth(16, 40, false, 1.0) == 69 && smallButtonWidth(16, 0, false, 1.0) == 24);
-    CHECK(smallButtonWidth(16, 0, true, 1.0) == 36 && smallButtonWidth(24, 0, false, 1.5) == 36);
-    // two rows spread over the 76 px content: icons at 9 + 4 = 13 and 9 + 24 + 9 + 4 = 46 (mockup 13.3, 46.7)
-    CHECK(twoRowGap(1.0) == 9 && twoRowGap(1.5) == 14);
+    CHECK(smallButtonWidth(16, 40, false, 1.0) == 68 && smallButtonWidth(16, 0, false, 1.0) == 24);
+    CHECK(smallButtonWidth(16, 0, true, 1.0) == 34 && smallButtonWidth(24, 0, false, 1.5) == 36);
     // folded: 98 high, the name's last line 4 px over the bottom
     FoldedButton f = foldedButton(24, 20, 20, 1, 17, 1.0);
     CHECK(f.height == 98 && f.width == 48 && f.iconY == 6 && f.textY == 98 - 4 - 17 && f.arrowWidth == 11);
     CHECK(foldedButton(24, 80, 60, 2, 17, 1.0).width == 80 + 12 && foldedButton(24, 80, 60, 2, 17, 1.0).textY == 60);
-    // the 3-row grid: four items are two columns of two; five are three and two; seven are 3, 3, 1
+    // balanced 3-row grids never leave a one-item final column
     std::vector<GridItem> items(4, GridItem{ 30, 24 });
     GridLayout g = gridLayout(items, 3, 24, 2, 2, 7);
+    CHECK(GROUP_PADDING + g.cells[0].y == 6 && GROUP_PADDING + g.cells[1].y == 32);
     CHECK(g.cells[1].y == 26 && g.cells[2].x == 32 && g.cells[2].y == 0 && g.cells[3].y == 26 && g.width == 62);
     items.assign(5, GridItem{ 30, 24 });
     g = gridLayout(items, 3, 24, 2, 2, 7);
-    CHECK(g.cells[2].x == 0 && g.cells[2].y == 52 && g.cells[3].x == 32 && g.cells[4].y == 26);
+    CHECK(g.cells[2].x == 0 && GROUP_PADDING + g.cells[2].y == 58
+          && g.cells[3].x == 32 && g.cells[4].y == 26);
     items.assign(7, GridItem{ 30, 24 });
     g = gridLayout(items, 3, 24, 2, 2, 7);
-    CHECK(g.cells[6].x == 64 && g.cells[6].y == 0);
+    CHECK(g.cells[2].y == 52 && g.cells[3].x == 32 && g.cells[4].y == 26);
+    CHECK(g.cells[5].x == 64 && g.cells[5].y == 0 && g.cells[6].y == 26 && g.width == 94);
+    items.assign(10, GridItem{ 30, 24 });
+    g = gridLayout(items, 3, 24, 2, 2, 7);
+    CHECK(g.cells[2].y == 52 && g.cells[3].x == 32 && g.cells[5].y == 52);
+    CHECK(g.cells[6].x == 64 && g.cells[7].y == 26 && g.cells[8].x == 96 && g.cells[9].y == 26 && g.width == 126);
     // runs between separators are balanced on their own: 2 | 4 -> one column of 2, two of 2
     items = { { 30, 24 }, { 30, 24 }, { 0, 0, true }, { 30, 24 }, { 30, 24 }, { 30, 24 }, { 30, 24 } };
     g = gridLayout(items, 3, 24, 2, 2, 7);
@@ -75,6 +85,28 @@ int main()
     CHECK(cells[1].left == 0 && cells[2].top == 1 && cells[3].top == 2 && cells[3].left == 0);
     CHECK(cells[4].left == 1 && cells[6].top == 2 && cells[7].left == 2 && cells[7].height == 4);
     CHECK(cells[0].top == 3 && cells[0].width == 2);
+    // stackGroup uses the same balancing rule: 4=2+2, 7=3+2+2, 10=3+3+2+2
+    for (int count : { 4, 7, 10 })
+    {
+        std::vector<GroupCell> balanced;
+        balanced.push_back(GroupCell{ 0, 3, count, 1, false, true });
+        for (int i = 0; i < count; ++i)
+            balanced.push_back(GroupCell{ i, 0, 1, 3, true });
+        CHECK(stackGroup(balanced));
+        std::vector<int> columnCounts;
+        for (int i = 1; i <= count; ++i)
+        {
+            if (balanced[i].left >= static_cast<int>(columnCounts.size()))
+                columnCounts.resize(balanced[i].left + 1);
+            ++columnCounts[balanced[i].left];
+        }
+        if (count == 4)
+            CHECK(columnCounts == std::vector<int>({ 2, 2 }));
+        else if (count == 7)
+            CHECK(columnCounts == std::vector<int>({ 3, 2, 2 }));
+        else
+            CHECK(columnCounts == std::vector<int>({ 3, 3, 2, 2 }));
+    }
     std::printf("checks done, %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }
