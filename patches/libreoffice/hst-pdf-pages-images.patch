@@ -3863,7 +3863,7 @@ index 0000000..a245047
 +
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfviewercontroller.cxx b/xmlsecurity/source/hstpdf/pdfviewercontroller.cxx
-index f54d9de..9506552 100644
+index f54d9de..e4d60ca 100644
 --- a/xmlsecurity/source/hstpdf/pdfviewercontroller.cxx
 +++ b/xmlsecurity/source/hstpdf/pdfviewercontroller.cxx
 @@ -10,6 +10,7 @@
@@ -3899,7 +3899,20 @@ index f54d9de..9506552 100644
      uno::Any SAL_CALL getViewData() override { return {}; }
      void SAL_CALL restoreViewData(const uno::Any&) override {}
      uno::Reference<frame::XModel> SAL_CALL getModel() override { return {}; }
-@@ -308,6 +318,55 @@ private:
+@@ -214,7 +224,11 @@ public:
+         if (!pParent)
+             return delegate(rDescriptor, xFrame);
+         VclPtr<PdfViewerWindow> pWindow = VclPtr<PdfViewerWindow>::Create(pParent);
+-        if (!pWindow->loadDocument(aURL, std::move(aData), tStart))
++        // the open password, when the caller has it (as for the other document types)
++        const OString aPassword = OUStringToOString(
++            aDescriptor.getUnpackedValueOrDefault(utl::MediaDescriptor::PROP_PASSWORD, OUString()),
++            RTL_TEXTENCODING_UTF8);
++        if (!pWindow->loadDocument(aURL, std::move(aData), tStart, aPassword))
+         {
+             pWindow.disposeAndClear();
+             return delegate(rDescriptor, xFrame);
+@@ -308,6 +322,55 @@ private:
  }
  }
  
@@ -3956,7 +3969,7 @@ index f54d9de..9506552 100644
  org_hasontech_comp_PdfViewerFrameLoader_get_implementation(uno::XComponentContext* pContext,
                                                             uno::Sequence<uno::Any> const&)
 diff --git a/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx b/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
-index 24b913e..d53fd62 100644
+index 24b913e..704bfc6 100644
 --- a/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
 +++ b/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
 @@ -8,6 +8,8 @@
@@ -4140,7 +4153,15 @@ index 24b913e..d53fd62 100644
      m_xSign.reset();
      m_xEdit.reset();
      m_xFindNext.reset();
-@@ -483,6 +586,9 @@ bool PdfViewerWindow::loadDocument(const OUString& rURL, std::vector<sal_uInt8>&
+@@ -464,6 +567,7 @@ bool PdfViewerWindow::loadDocument(const OUString& rURL, std::vector<sal_uInt8>&
+         {
+             SfxPasswordDialog aDialog(GetFrameWeld());
+             aDialog.ShowExtras(SfxShowExtras::NONE);
++            aDialog.SetMinLen(1); // a PDF password may be short
+             if (aDialog.run() != RET_OK)
+                 return false;
+             aPassword = OUStringToOString(aDialog.GetPassword(), RTL_TEXTENCODING_UTF8);
+@@ -483,6 +587,9 @@ bool PdfViewerWindow::loadDocument(const OUString& rURL, std::vector<sal_uInt8>&
      m_aSearchText.clear();
      m_bSignaturesChecked = false;
      m_aSignatures = SignatureSummary();
@@ -4150,7 +4171,7 @@ index 24b913e..d53fd62 100644
      m_xPages->setDocument(m_xDocument.get());
      m_xThumbs->setDocument(m_xDocument.get());
      m_xPageCount->set_label(u"/ "_ustr + OUString::number(m_xDocument->getPageCount()));
-@@ -499,6 +605,7 @@ bool PdfViewerWindow::loadDocument(const OUString& rURL, std::vector<sal_uInt8>&
+@@ -499,6 +606,7 @@ bool PdfViewerWindow::loadDocument(const OUString& rURL, std::vector<sal_uInt8>&
          updateSignPanel();
      }
      startSignatureCheck();
@@ -4158,7 +4179,7 @@ index 24b913e..d53fd62 100644
      m_aTitleChangedHdl.Call(*this);
  
      INetURLObject aURL(rURL);
-@@ -554,7 +661,9 @@ void PdfViewerWindow::updateStatus()
+@@ -554,7 +662,9 @@ void PdfViewerWindow::updateStatus()
          aSign = XsResId(STR_HSTPDF_SIG_VALID).replaceFirst("%1", OUString::number(m_aSignatures.nValid));
      m_xStatusSign->set_label(aSign);
      m_xStatusSign->set_tooltip_text(m_bSignaturesChecked ? m_aSignatures.aInvalidDetails : OUString());
@@ -4169,7 +4190,7 @@ index 24b913e..d53fd62 100644
          setInfo(XsResId(STR_HSTPDF_OPEN_TIME).replaceFirst("%1", formatSeconds(m_nOpenMillis)));
  }
  
-@@ -663,7 +772,8 @@ void PdfViewerWindow::dispatch(const OUString& rCommand)
+@@ -663,7 +773,8 @@ void PdfViewerWindow::dispatch(const OUString& rCommand)
  
  void PdfViewerWindow::editInDraw()
  {
@@ -4179,7 +4200,7 @@ index 24b913e..d53fd62 100644
          return;
      const uno::Reference<frame::XFrame> xOldFrame = m_xFrame;
      try
-@@ -723,19 +833,12 @@ bool PdfViewerWindow::saveCopy(const OUString& rTargetURL)
+@@ -723,19 +834,12 @@ bool PdfViewerWindow::saveCopy(const OUString& rTargetURL)
          xBox->run();
          return false;
      }
@@ -4202,7 +4223,15 @@ index 24b913e..d53fd62 100644
      }
      if (!bSaved)
      {
-@@ -1194,6 +1297,17 @@ IMPL_LINK(PdfViewerWindow, ButtonHdl, weld::Button&, rButton, void)
+@@ -1111,6 +1215,7 @@ bool PdfViewerWindow::sign(const OUString& rTargetURL)
+             return false;
+         SfxPasswordDialog aDialog(GetFrameWeld());
+         aDialog.ShowExtras(SfxShowExtras::NONE);
++        aDialog.SetMinLen(1); // a PDF password may be short
+         if (aDialog.run() != RET_OK)
+             return false;
+         aPassword = OUStringToOString(aDialog.GetPassword(), RTL_TEXTENCODING_UTF8);
+@@ -1194,6 +1299,17 @@ IMPL_LINK(PdfViewerWindow, ButtonHdl, weld::Button&, rButton, void)
          goToRelativePage(1);
      else if (&rButton == m_xSaveCopy.get())
          saveCopy(OUString());
@@ -4220,7 +4249,7 @@ index 24b913e..d53fd62 100644
      else if (&rButton == m_xFindPrev.get())
          find(m_xSearch->get_text(), true);
      else if (&rButton == m_xFindNext.get())
-@@ -1365,9 +1479,21 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
+@@ -1365,9 +1481,21 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
                  rotate();
                  return true;
              case KEY_S:
@@ -4244,7 +4273,7 @@ index 24b913e..d53fd62 100644
                  return true;
              case KEY_PAGEUP:
                  goToRelativePage(-1);
-@@ -1389,6 +1515,11 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
+@@ -1389,6 +1517,11 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
                  break;
          }
      }
@@ -4256,7 +4285,7 @@ index 24b913e..d53fd62 100644
      if (rKey.GetCode() == KEY_F3 && !rKey.IsMod1())
      {
          find(m_xSearch->get_text(), rKey.IsShift());
-@@ -1411,6 +1542,484 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
+@@ -1411,6 +1544,485 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
      return InterimItemWindow::PreNotify(rNEvt);
  }
  
@@ -4300,6 +4329,7 @@ index 24b913e..d53fd62 100644
 +            return nullptr;
 +        SfxPasswordDialog aDialog(GetFrameWeld());
 +        aDialog.ShowExtras(SfxShowExtras::NONE);
++        aDialog.SetMinLen(1); // a PDF password may be short
 +        if (aDialog.run() != RET_OK)
 +            return nullptr;
 +        const OString aPassword = OUStringToOString(aDialog.GetPassword(), RTL_TEXTENCODING_UTF8);
@@ -4741,7 +4771,7 @@ index 24b913e..d53fd62 100644
  bool PdfViewerWindow::isCommand(std::u16string_view rCommand)
  {
      return o3tl::starts_with(rCommand, CMD_PREFIX) || rCommand == u".uno:Print"
-@@ -1454,6 +2063,25 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
+@@ -1454,6 +2066,25 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
          aInfo.emplace_back(u"CurrentMatch"_ustr, uno::Any(sal_Int32(m_nCurrentMatch + 1)));
          aInfo.emplace_back(u"MatchPage"_ustr,
                             uno::Any(sal_Int32(m_nCurrentMatch >= 0 ? m_aMatches[m_nCurrentMatch].nPage + 1 : 0)));
@@ -4767,7 +4797,7 @@ index 24b913e..d53fd62 100644
          {
              // toolbar layout check: "id x y width height preferredWidth preferredHeight" of each
              // visible control relative to the toolbar, and the toolbar's screen rectangle
-@@ -1663,6 +2291,103 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
+@@ -1663,6 +2294,103 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
          rResult <<= sign(rArgs.getUnpackedValueOrDefault(u"TargetURL"_ustr, OUString()));
          return true;
      }

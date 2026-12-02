@@ -51,7 +51,7 @@ Ngày 02/12/2026. Phạm vi do chủ dự án duyệt (plan 261202-1125, Nhóm 5
 
 ## Patch lõi
 
-Chỉ một patch mới `hst-pdf-pages-images.patch` cuối `series`: `xmlsecurity` (mã, `.ui`, chuỗi, test, makefile: thêm `pdfium` vào externals của thư viện `xmlsecurity`), `translations/source/vi/xmlsecurity/messages.po`, `xmlsecurity/util/xmlsecurity.component`. Không sửa vcl, sfx2, sd.
+Chỉ một patch mới `hst-pdf-pages-images.patch` cuối `series`: `xmlsecurity` (mã, `.ui`, chuỗi, test, makefile: thêm `pdfium` vào externals của thư viện `xmlsecurity`), `external/pdfium/Library_pdfium.mk` (build thêm `fpdfsdk/fpdf_ppo` cho `FPDF_ImportPagesByIndex`; bản LibreOffice gốc không build tệp này dù đã build các lớp xuất trang nó dùng), `translations/source/vi/xmlsecurity/messages.po`, `xmlsecurity/util/xmlsecurity.component`. Không sửa vcl, sfx2, sd.
 
 ## Rủi ro
 

@@ -10,8 +10,8 @@ written file with another reader (poppler's pdfinfo and pdftoppm; qpdf --check w
   - delete, move, rotate pages, insert a blank page and pictures (after a page, in place of a page),
     undo/redo, then Save over the file: page count, sizes and rotation as expected, no ODF anywhere;
   - extract pages to a new PDF;
-  - an AES-256 file with a user password keeps needing it after the change (pikepdf samples, skipped
-    when pikepdf is missing).
+  - an AES-256 file with a user password keeps needing it after the change (made with pikepdf, or
+    --encrypted-b64 with the sample of the signing tests; skipped when neither is there).
 
 Example:
   check-pdf-page-edit.py --instdir /opt/hst-office1.0 --workdir /tmp/pdfedit --display :71
@@ -188,22 +188,51 @@ def check_page_changes(office, workdir, checks, result):
     frame.close(True)
 
 
-def check_encrypted(office, workdir, checks):
+def check_encrypted(office, workdir, checks, b64=None):
+    """An AES-256 file with the user password "mo": after a page change and Save it still needs it."""
+    import base64
+    sample = workdir / "mat-khau.pdf"
     try:
-        import pdf_encrypted_samples
-        sample = workdir / "mat-khau.pdf"
-        pdf_encrypted_samples.make("aes256", sample)
-    except Exception as error:  # pikepdf missing
+        if b64:
+            sample.write_bytes(base64.b64decode(Path(b64).read_text()))
+        else:
+            import pdf_encrypted_samples
+            pdf_encrypted_samples.make("user-password", sample)
+    except Exception as error:  # pikepdf missing and no sample given
         checks["encrypted"] = "skipped: %s" % error
         return
-    frame, _data = open_viewer(office, sample)
+    import uno
+    from com.sun.star.beans import PropertyValue
+    props = []
+    for name, value in (("Password", pdf_encrypted_samples_user()), ("HSTPdfOpenInViewer", True)):
+        prop = PropertyValue()
+        prop.Name, prop.Value = name, value
+        props.append(prop)
+    component = office.desktop().loadComponentFromURL(uno.systemPathToFileUrl(str(sample)), "_blank", 0,
+                                                       tuple(props))
+    assert component is not None, "the encrypted sample did not open"
+    frame = component.getFrame()
     assert office.dispatch(frame, ".uno:HSTPdfInsertBlankPage", signing_props(Before=2)).Result
     assert office.dispatch(frame, ".uno:HSTPdfSave", signing_props(Overwrite=True)).Result
     frame.close(True)
-    rc, pages, _sizes, out = pdfinfo(sample)
+    rc, _pages, _sizes, _out = pdfinfo(sample)
+    assert rc != 0, "the saved file opened without its password"
+    rc, pages, _sizes, out = pdfinfo(sample, "mo")
     assert rc == 0 and pages == 2, out
-    assert "Encrypted:      yes" in out or "Encrypted: yes" in " ".join(out.split()), out
-    checks["encrypted"] = "kept"
+    assert " ".join(out.split()).find("Encrypted: yes") >= 0, out
+    qpdf_check_password(sample, checks)
+    checks["encrypted"] = "kept, user password still needed"
+
+
+def pdf_encrypted_samples_user():
+    return "mo"
+
+
+def qpdf_check_password(path, checks):
+    if shutil.which("qpdf"):
+        run = subprocess.run(["qpdf", "--password=mo", "--check", str(path)], capture_output=True, text=True)
+        assert run.returncode in (0, 3), run.stdout + run.stderr
+        checks["encrypted_qpdf"] = "ok"
 
 
 def main():
@@ -212,6 +241,8 @@ def main():
     ap.add_argument("--workdir", type=Path, required=True)
     ap.add_argument("--display", default=":97")
     ap.add_argument("--port", type=int, default=2093)
+    ap.add_argument("--encrypted-b64", help="hst-encrypted-user-password.pdf.b64 of the signing tests (instead of"
+                                            " making it with pikepdf)")
     args = ap.parse_args()
     for tool in ("pdfinfo", "pdftoppm"):
         if not shutil.which(tool):
@@ -231,7 +262,7 @@ def main():
     try:
         check_pictures(office, workdir, checks, result)
         check_page_changes(office, workdir, checks, result)
-        check_encrypted(office, workdir, checks)
+        check_encrypted(office, workdir, checks, args.encrypted_b64)
     finally:
         office.stop()
         result["checks"] = checks

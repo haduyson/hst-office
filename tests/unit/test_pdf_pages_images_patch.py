@@ -114,6 +114,15 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("draw_pdf_Export", window)
         self.assertNotIn(".odg", window)
 
+    def test_short_pdf_passwords_are_accepted(self):
+        # the office password dialog asks for 5 characters by default; a PDF password may be shorter
+        window = after(PATCH, WINDOW)
+        dialogs = window.count("SfxPasswordDialog aDialog(")
+        self.assertGreaterEqual(dialogs, 3)
+        self.assertEqual(window.count("aDialog.SetMinLen(1);"), dialogs)
+        controller = added(PATCH, "xmlsecurity/source/hstpdf/pdfviewercontroller.cxx")
+        self.assertIn("utl::MediaDescriptor::PROP_PASSWORD", controller)
+
     def test_test_commands(self):
         window = added(PATCH, WINDOW)
         for command in ("SelectPages", "DeletePages", "RotatePages", "MovePages", "InsertBlankPage", "InsertImages",
