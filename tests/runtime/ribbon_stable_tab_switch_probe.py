@@ -228,3 +228,38 @@ class Bands(threading.Thread):
 
     def views(self):
         return (self.ribbon, range(self.ribbon.count), 0), (self.document, range(self.document.count), 1)
+
+
+def film(display, rect, keys, chord, folder, seconds=0.6):
+    """Press `chord` and grab the whole rectangle as fast as the X server answers for `seconds`: the distinct
+    pictures are written as numbered PNGs (time in ms after the key press in the name), the evidence that a switch
+    shows no picture in between. Returns the number of distinct pictures."""
+    from PIL import Image
+    left, top, right, bottom = rect
+    width, height = right - left, bottom - top
+    dpy = sx.xlib.XOpenDisplay(display.encode())
+    _ignore_x_errors()
+    root = sx.xlib.XDefaultRootWindow(dpy)
+
+    def grab():
+        image = sx.xlib.XGetImage(dpy, root, left, top, width, height, 0xFFFFFFFF, sx.ZPIXMAP)
+        if not image:
+            return None
+        info = sx._XImage.from_address(image)
+        data = ctypes.string_at(info.data, info.bytes_per_line * height)
+        sx.xlib.XFree(info.data)
+        sx.xlib.XFree(image)
+        return data
+
+    frames = [(0.0, grab())]
+    start = keys.chord(*chord)
+    while time.perf_counter() - start < seconds:
+        frames.append((time.perf_counter() - start, grab()))
+    sx.xlib.XCloseDisplay(dpy)
+    os.makedirs(folder, exist_ok=True)
+    distinct = [f for i, f in enumerate(frames) if f[1] and (i == 0 or f[1] != frames[i - 1][1])]
+    for n, (when, data) in enumerate(distinct):
+        Image.frombuffer("RGBX", (width, height), data, "raw", "BGRX", 0, 1).convert("RGB").save(
+            os.path.join(folder, "%02d-%04dms.png" % (n, round(when * 1000))))
+    return len(distinct)
+

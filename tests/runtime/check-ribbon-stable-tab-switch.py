@@ -13,7 +13,7 @@ Then the HST Office window (a Start Center, documents opened from it): Writer A2
 Writer to Writer keeps the ribbon tab, Sheets shows the Sheets ribbon and Writer its own again.
 Ribbon state is read through AT-SPI (the shown window only).
 Usage: python3 tests/runtime/check-ribbon-stable-tab-switch.py --instdir DIR [--display :93] [--out DIR]
-[--switches 8] [--budget-ms 50] [--no-gdb] [--shots]. Started as root it runs itself as the build user under
+[--switches 8] [--budget-ms 50] [--no-gdb] [--shots] [--appearance light|dark] [--scale 125]. Started as root it runs itself as the build user under
 dbus-run-session (AT-SPI) and attaches gdb for it (Yama allows that only to root).
 Writes results.json and switches.jsonl to --out; exit 1 on any FAIL.
 """
@@ -234,6 +234,13 @@ def writer_window(office, args, keys, folder):
         rows += switches(office, args, keys, "writer", args.switches, judge, timing=True)
     if args.shots:
         office.screenshot(os.path.join(args.out, "writer-after-switches.png"))
+        # every distinct picture of one switch A -> B and back, from the key press on
+        pos = current(office).getContainerWindow().getPosSize()
+        rect = (max(pos.X, 0), max(pos.Y, 0), min(pos.X + pos.Width, SCREEN[0]), min(pos.Y + pos.Height, SCREEN[1]))
+        for n, chord in enumerate(CHORDS):
+            time.sleep(2)
+            pictures = probe.film(args.display, rect, keys, chord, os.path.join(args.out, "film-writer-%d" % n))
+            print("INFO  film of switch %d: %d distinct pictures of %s" % (n, pictures, rect), flush=True)
     return rows
 
 
@@ -266,7 +273,10 @@ def run(args, folder):
     rows = []
     try:
         for scenario, nodefault in ((writer_window, True), (office_window, False)):
-            office = hst_gui.Office(args.instdir, args.out, PORT, display=args.display, nodefault=nodefault)
+            appearance = ("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance",
+                          "2" if args.appearance == "dark" else "1")
+            office = hst_gui.Office(args.instdir, args.out, PORT, display=args.display, nodefault=nodefault,
+                                    config=[appearance], env={"SAL_FORCEDPI": str(96 * args.scale // 100)})
             office.start()
             try:
                 rows += scenario(office, args, keys, folder)
@@ -299,6 +309,8 @@ def main():
     parser.add_argument("--budget-ms", type=int, default=50)
     parser.add_argument("--no-gdb", action="store_true")
     parser.add_argument("--shots", action="store_true")
+    parser.add_argument("--appearance", default="light", choices=("light", "dark"))
+    parser.add_argument("--scale", type=int, default=100, help="UI scale in percent (SAL_FORCEDPI = 96 * scale / 100)")
     args = parser.parse_args()
     if os.geteuid() == 0:
         return as_build_user(args)
