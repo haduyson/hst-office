@@ -22,6 +22,7 @@ platform recorded, read at that next start (crash_signature.py parses it):
     had stopped answering and was closed by the user or Windows ("not responding"): the session ended as a hang.
 While the session runs, session_heartbeat stores in the marker the last time the office answered and the apps of its
 open documents (no names); the next start reports them, and the hang's length from that time to the hang event.
+When the main thread stops answering, hang_watch adds what it was doing (wait chain, stacks; "unresponsive").
 No document content or names; the signature passes the privacy filter like every log entry.
 """
 import json
@@ -29,6 +30,7 @@ import os
 import platform
 import stat
 import sys
+import threading
 import time
 
 from . import crash_signature, diag_log, session_end, windows_fault_note, session_facts, system_boot
@@ -37,6 +39,7 @@ MARKER = "session.json"
 STDERR_NAME = "last-session.err"
 STDERR_KEEP = 1024 * 1024  # a session's stderr beyond this is cut at the next start (only its end matters)
 STATE = {"previous": None, "stderr": None, "closed": False}
+_MARKER_LOCK = threading.Lock()  # the heartbeat (main thread) and the hang watch (its own thread) both update it
 
 
 def _path(name):
@@ -54,30 +57,32 @@ def read_marker(path):
 def update_marker(fields):
     """Merge `fields` into this session's marker (temporary file, then rename: a kill never leaves half a marker).
     False once the session closed or when the marker cannot be written."""
-    if STATE["closed"]:
-        return False
-    path = _path(MARKER)
-    marker = read_marker(path)
-    if marker is None:
-        return False  # never started (diag_crash.start failed) or already removed
-    marker.update(fields)
-    try:
-        with open(path + ".tmp", "w", encoding="utf-8") as handle:
-            json.dump(marker, handle)
-        os.replace(path + ".tmp", path)
-        return True
-    except OSError:
-        return False
+    with _MARKER_LOCK:
+        if STATE["closed"]:
+            return False
+        path = _path(MARKER)
+        marker = read_marker(path)
+        if marker is None:
+            return False  # never started (diag_crash.start failed) or already removed
+        marker.update(fields)
+        try:
+            with open(path + ".tmp", "w", encoding="utf-8") as handle:
+                json.dump(marker, handle)
+            os.replace(path + ".tmp", path)
+            return True
+        except OSError:
+            return False
 
 
 def _beat_fields(marker):
-    return {name: marker[name] for name in ("beat", "apps", "active", "modified", "loading") if name in marker}
+    return {name: marker[name] for name in ("beat", "apps", "active", "modified", "loading", "unresponsive")
+            if name in marker}
 
 
 def previous_session(system=None, marker=None, stderr_text=None, now=None, note_text=None, boot=None):
     """{"ended": "crash"|"hang"|"session end"|"not closed", "started", "signature", "hang", "session_end", "version",
     "boot", "system" (system_boot.since), and the last heartbeat's "beat", "apps", "active", "modified", "loading"
-    when recorded} of an unclosed previous session, else None."""
+    and the hang watch's "unresponsive" when recorded} of an unclosed previous session, else None."""
     system = system or platform.system()
     marker = read_marker(_path(MARKER)) if marker is None else marker
     if not marker:
@@ -189,4 +194,5 @@ def facts(previous):
         lines.append("Hang: %s" % previous["hang"]["text"])
     else:
         lines.append("Crash signature: none recorded by the office or the system")
-    return lines + session_facts.beat_facts(previous) + system_boot.facts(previous)
+    return (lines + session_facts.beat_facts(previous) + system_boot.facts(previous)
+            + session_facts.hang_facts(previous))

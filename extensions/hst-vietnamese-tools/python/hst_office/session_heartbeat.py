@@ -9,6 +9,7 @@ posts one callback to the office's main thread (never more than one waiting); th
 apps, the active one and how many are modified, and stores them with the time in the marker (diag_crash.update_marker):
 at once when they changed, otherwise every REFRESH seconds. A frozen main thread runs no callback, so the stored time
 is the last moment the office answered. No document names, titles or locations are stored, only app keys and counts.
+A callback that keeps waiting is a frozen main thread: hang_watch captures what it is doing.
 """
 import threading
 import time
@@ -16,7 +17,7 @@ import time
 import unohelper
 from com.sun.star.awt import XCallback
 
-from . import diag_crash, diag_log
+from . import diag_crash, diag_log, hang_activity, hang_watch
 from .error_report_info import app_of_module
 
 BEAT = 10
@@ -72,6 +73,8 @@ class _Beat(unohelper.Base, XCallback):
         self.ctx = ctx
 
     def notify(self, data):
+        hang_watch.answered()
+        hang_watch.note_main_thread()
         STATE["waiting"] = False
         try:
             if not STATE["stop"].is_set():
@@ -83,10 +86,19 @@ class _Beat(unohelper.Base, XCallback):
 def _run(ctx, stop):
     callback = _Beat(ctx)
     post = ctx.ServiceManager.createInstanceWithContext("com.sun.star.awt.AsyncCallback", ctx)
-    while not stop.wait(BEAT):
+    prepared = False
+    while not stop.wait(hang_watch.next_wait(BEAT, STATE["waiting"])):
+        try:
+            if not prepared:
+                prepared = True
+                hang_watch.prepare()
+            hang_watch.check(STATE["waiting"])
+        except Exception:  # noqa: BLE001 - diagnostics must never stop the heartbeat
+            diag_log.exception("hang_watch", print_too=False)
         if STATE["waiting"]:
             continue  # the main thread has not run the last one: frozen or busy; do not pile up callbacks
         STATE["waiting"] = True
+        hang_watch.posted()
         try:
             post.addCallback(callback, None)
         except Exception:  # noqa: BLE001 - office shutting down
@@ -98,6 +110,8 @@ def start(ctx):
     if STATE["stop"] is not None:
         return
     STATE["stop"] = threading.Event()
+    hang_watch.note_main_thread()  # OnStartApp runs on the main thread; every beat confirms it
+    hang_activity.start(ctx)
     threading.Thread(target=_run, args=(ctx, STATE["stop"]), name="hst-session-heartbeat", daemon=True).start()
 
 

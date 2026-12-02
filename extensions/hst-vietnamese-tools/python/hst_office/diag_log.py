@@ -52,6 +52,16 @@ def log_dir():
         return _STATE["dir"]
 
 
+def known_dir():
+    """The log directory once it is known, else None; never asks the office (safe while its main thread is frozen)."""
+    return _STATE["dir"]
+
+
+def known_secrets():
+    """The personal strings once they are known, else None; never asks the office."""
+    return _STATE["secrets"]
+
+
 def _secrets():
     """Personal strings to filter: the environment's, plus the office's user/work/home folders inside the office."""
     if _STATE["secrets"] is None:
