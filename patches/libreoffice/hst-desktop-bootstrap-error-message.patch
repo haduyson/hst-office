@@ -16,6 +16,10 @@ box (Application::ShowNativeErrorBox: MessageBoxW on Windows, the VCL plugin's n
 the office runs headless, and the process ends with EXITHELPER_FATAL_ERROR (77). Nothing on that path uses a UNO
 service or a translated resource.
 
+gtk3/gtk4 (vcl/unx/gtk3/gtksys.cxx): GtkSalSystem::ShowNativeMessageBox initialises gtk first (EnsureInit). gtk is
+only initialised after Desktop::Init (AfterAppInit), and a box shown before that ended the process with "Gtk-ERROR:
+Can't create a GtkStyleContext without a display connection" (SIGTRAP) instead of showing the message.
+
 License: modified upstream files keep their license (MPL-2.0).
 Test: tests/runtime/check-bootstrap-error-message.py (headless, URE_BOOTSTRAP to a missing file: exit 77, the
 message on stderr, the log entry; the same profile without the variable still converts a document), on Linux with
@@ -168,3 +172,15 @@ message on stderr, the log entry; the same profile without the variable still co
      }
  
      try
+--- a/vcl/unx/gtk3/gtksys.cxx
++++ b/vcl/unx/gtk3/gtksys.cxx
+@@ -299,6 +299,9 @@
+ 
+ void GtkSalSystem::ShowNativeMessageBox(const OUString& rTitle, const OUString& rMessage)
+ {
++    // HST Office: the box can be needed before gtk is initialised (AfterAppInit), for a start-up
++    // failure in Desktop::Init; without a display connection gtk ends the process (Gtk-ERROR)
++    GetGtkInstance()->EnsureInit();
+     OString aTitle (OUStringToOString (rTitle, RTL_TEXTENCODING_UTF8));
+     OString aMessage (OUStringToOString (rMessage, RTL_TEXTENCODING_UTF8));
+ 
