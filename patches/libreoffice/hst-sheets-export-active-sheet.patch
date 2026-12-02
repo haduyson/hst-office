@@ -15,10 +15,16 @@ clicking one cell. Pictures (PNG, JPG, ...) of a spreadsheet were always of the 
   spreadsheet when there is no selection to render (a sheet object: its used area, as for a cell
   cursor alone); the graphic export filter and the Export dialog's size preview set it.
   Redaction keeps rendering the whole document.
+- PDF filter: an export without options (Export Directly as PDF, the "Xuất PDF" button) of a
+  spreadsheet from its window exports the selected sheets too, as Excel's Save as PDF does. The store
+  dialog passes SelectionOnly with the view's selection; a conversion without a window
+  (soffice --convert-to pdf) passes none and still exports the whole workbook. The helper that
+  reads the selected sheets is shared with the dialog (HstActiveSheetsRange, impdialog.hxx).
 - filter.suppr: the two hidden labels that carry the spreadsheet texts, as for selectedsheets.
 
 License: these upstream files remain under their original license (MPL-2.0).
-Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfActiveSheets).
+Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfActiveSheets,
+testCalcDirectPdfExportsActiveSheet).
 ---
 --- a/filter/qa/pdf.cxx
 +++ b/filter/qa/pdf.cxx
@@ -44,18 +50,20 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
  #include <vcl/ITiledRenderable.hxx>
  #include <vcl/vectorgraphicdata.hxx>
  #include <vcl/pdf/PDFPageObjectType.hxx>
-@@ -56,6 +64,10 @@
+@@ -56,6 +64,12 @@
      std::vector<std::pair<OUString, OUString>> exportBookletSides(vcl::pdf::PDFium& rPDFium);
      void checkBookletSides(const std::vector<std::pair<OUString, OUString>>& rExpected,
                             const std::vector<std::pair<OUString, OUString>>& rActual);
 +    void fillTwoSheets();
 +    void showSheet(sal_Int32 nSheet);
 +    void storeTo(const OUString& rFilterName,
-+                 const uno::Sequence<beans::PropertyValue>& rFilterData = {});
++                 const uno::Sequence<beans::PropertyValue>& rFilterData = {},
++                 bool bSelectionOnly = false);
++    std::vector<OUString> pdfPageTexts(vcl::pdf::PDFium& rPDFium);
  };
  
  void Test::setUp()
-@@ -633,6 +645,103 @@
+@@ -633,6 +647,142 @@
                          { u"P4"_ustr, u"P5"_ustr } },
                        aSides);
  }
@@ -87,12 +95,39 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
 +}
 +
 +void Test::storeTo(const OUString& rFilterName,
-+                   const uno::Sequence<beans::PropertyValue>& rFilterData)
++                   const uno::Sequence<beans::PropertyValue>& rFilterData, bool bSelectionOnly)
 +{
 +    uno::Reference<frame::XStorable> xStorable(mxComponent, uno::UNO_QUERY_THROW);
 +    xStorable->storeToURL(maTempFile.GetURL(),
 +                          { comphelper::makePropertyValue(u"FilterName"_ustr, rFilterName),
-+                            comphelper::makePropertyValue(u"FilterData"_ustr, rFilterData) });
++                            comphelper::makePropertyValue(u"FilterData"_ustr, rFilterData),
++                            comphelper::makePropertyValue(u"SelectionOnly"_ustr, bSelectionOnly) });
++}
++
++/// The text of each page of the exported PDF (cells, page header and footer).
++std::vector<OUString> Test::pdfPageTexts(vcl::pdf::PDFium& rPDFium)
++{
++    SvFileStream aFile(maTempFile.GetURL(), StreamMode::READ);
++    SvMemoryStream aMemory;
++    aMemory.WriteStream(aFile);
++    std::unique_ptr<vcl::pdf::PDFiumDocument> pPdfDocument
++        = rPDFium.openDocument(aMemory.GetData(), aMemory.GetSize(), OString());
++    CPPUNIT_ASSERT(pPdfDocument);
++    std::vector<OUString> aTexts;
++    for (int nPage = 0; nPage < pPdfDocument->getPageCount(); ++nPage)
++    {
++        std::unique_ptr<vcl::pdf::PDFiumPage> pPdfPage = pPdfDocument->openPage(nPage);
++        std::unique_ptr<vcl::pdf::PDFiumTextPage> pTextPage = pPdfPage->getTextPage();
++        OUString aText;
++        for (int i = 0; i < pPdfPage->getObjectCount(); ++i)
++        {
++            std::unique_ptr<vcl::pdf::PDFiumPageObject> pObject = pPdfPage->getObject(i);
++            if (pObject->getType() == vcl::pdf::PDFPageObjectType::Text)
++                aText += pObject->getText(pTextPage).trim();
++        }
++        aTexts.push_back(aText);
++    }
++    return aTexts;
 +}
 +
 +CPPUNIT_TEST_FIXTURE(Test, testCalcPictureExportsCurrentSheet)
@@ -135,26 +170,38 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
 +    storeTo(u"calc_pdf_Export"_ustr,
 +            { comphelper::makePropertyValue(u"SheetRange"_ustr, u"2"_ustr) });
 +
-+    // Then only the second sheet is in the PDF.
-+    SvFileStream aFile(maTempFile.GetURL(), StreamMode::READ);
-+    SvMemoryStream aMemory;
-+    aMemory.WriteStream(aFile);
-+    std::unique_ptr<vcl::pdf::PDFiumDocument> pPdfDocument
-+        = pPDFium->openDocument(aMemory.GetData(), aMemory.GetSize(), OString());
-+    CPPUNIT_ASSERT(pPdfDocument);
-+    CPPUNIT_ASSERT_EQUAL(1, pPdfDocument->getPageCount());
-+    std::unique_ptr<vcl::pdf::PDFiumPage> pPdfPage = pPdfDocument->openPage(0);
-+    std::unique_ptr<vcl::pdf::PDFiumTextPage> pTextPage = pPdfPage->getTextPage();
-+    OUString aText;
-+    for (int i = 0; i < pPdfPage->getObjectCount(); ++i)
-+    {
-+        std::unique_ptr<vcl::pdf::PDFiumPageObject> pObject = pPdfPage->getObject(i);
-+        if (pObject->getType() == vcl::pdf::PDFPageObjectType::Text)
-+            aText += pObject->getText(pTextPage).trim();
-+    }
-+    // (the text also holds the page header and footer, so it does not start with the cells)
-+    CPPUNIT_ASSERT(aText.indexOf(u"S2") >= 0);
-+    CPPUNIT_ASSERT_EQUAL(sal_Int32(-1), aText.indexOf(u"S1"));
++    // Then only the second sheet is in the PDF (the text also holds the page header and footer).
++    std::vector<OUString> aTexts = pdfPageTexts(*pPDFium);
++    CPPUNIT_ASSERT_EQUAL(size_t(1), aTexts.size());
++    CPPUNIT_ASSERT(aTexts[0].indexOf(u"S2") >= 0);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(-1), aTexts[0].indexOf(u"S1"));
++}
++
++CPPUNIT_TEST_FIXTURE(Test, testCalcDirectPdfExportsActiveSheet)
++{
++    std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
++    if (!pPDFium)
++        return;
++
++    // Given a spreadsheet of two sheets whose second sheet is shown:
++    loadFromURL(u"private:factory/scalc"_ustr);
++    fillTwoSheets();
++    showSheet(1);
++
++    // When exporting directly from the window (no options: the store dialog passes SelectionOnly):
++    storeTo(u"calc_pdf_Export"_ustr, {}, /*bSelectionOnly=*/true);
++
++    // Then only the shown sheet is in the PDF; before, the whole workbook was.
++    std::vector<OUString> aTexts = pdfPageTexts(*pPDFium);
++    CPPUNIT_ASSERT_EQUAL(size_t(1), aTexts.size());
++    CPPUNIT_ASSERT(aTexts[0].indexOf(u"S2") >= 0);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(-1), aTexts[0].indexOf(u"S1"));
++
++    // And a conversion without a window (no SelectionOnly) still exports the whole workbook.
++    storeTo(u"calc_pdf_Export"_ustr);
++    aTexts = pdfPageTexts(*pPDFium);
++    CPPUNIT_ASSERT_EQUAL(size_t(2), aTexts.size());
++    CPPUNIT_ASSERT(aTexts[0].indexOf(u"S1") >= 0);
 +}
  }
  
@@ -182,14 +229,12 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
  #include <com/sun/star/security/DocumentDigitalSignatures.hpp>
  #include <com/sun/star/beans/XMaterialHolder.hpp>
  #include <com/sun/star/lang/XServiceInfo.hpp>
-@@ -60,6 +63,33 @@
+@@ -60,6 +63,31 @@
      They should be the same in  PDFFilter::implExport and  in PDFExport::PDFExport
   */
  static bool bDialogUsedThisSession = false;
 +
-+/// HST: the selected sheets of a spreadsheet's view as the "SheetRange" of the PDF export ("2", "1,3"),
-+/// empty when the view does not tell them.
-+static OUString lcl_ActiveSheetsRange( const Reference< XComponent >& rxDoc )
++OUString HstActiveSheetsRange( const Reference< XComponent >& rxDoc )
 +{
 +    try
 +    {
@@ -216,7 +261,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
  ImpPDFTabDialog::ImpPDFTabDialog(weld::Window* pParent, const Sequence< PropertyValue >& rFilterData,
      const Reference< XComponent >& rxDoc)
      : SfxTabDialogController(pParent, u"filter/ui/pdfoptionsdialog.ui"_ustr, u"PdfOptionsDialog"_ustr)
-@@ -122,6 +152,15 @@
+@@ -122,6 +150,15 @@
      {
      }
  
@@ -226,13 +271,13 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
 +    {
 +        if ( mbSelectionPresent && Reference< table::XCell >( maSelection, UNO_QUERY ).is() )
 +            mbSelectionPresent = false;
-+        msActiveSheets = lcl_ActiveSheetsRange( rxDoc );
++        msActiveSheets = HstActiveSheetsRange( rxDoc );
 +    }
 +
      // get the CTL (Complex Text Layout) from general options, returns sal_True if we have a CTL font on our hands.
      mbUseCTLFont = maConfigI18N.ReadBool( u"CTLFont"_ustr, false );
  
-@@ -495,6 +534,7 @@
+@@ -495,6 +532,7 @@
      , mxRbPageRange(m_xBuilder->weld_radio_button(u"pagerange"_ustr))
      , mxRbSheetRange(m_xBuilder->weld_radio_button(u"sheetrange"_ustr))
      , mxRbSelection(m_xBuilder->weld_radio_button(u"selection"_ustr))
@@ -240,7 +285,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
      , mxEdPages(m_xBuilder->weld_entry(u"pages"_ustr))
      , mxEdSheets(m_xBuilder->weld_entry(u"sheets"_ustr))
      , mxRbLosslessCompression(m_xBuilder->weld_radio_button(u"losslesscompress"_ustr))
-@@ -528,6 +568,8 @@
+@@ -528,6 +566,8 @@
      , mxEdWatermark(m_xBuilder->weld_entry(u"watermarkentry"_ustr))
      , mxSlidesFt(m_xBuilder->weld_label(u"slides"_ustr))
      , mxSheetsSelectionFt(m_xBuilder->weld_label(u"selectedsheets"_ustr))
@@ -249,7 +294,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
  {
  }
  
-@@ -718,9 +760,16 @@
+@@ -718,9 +758,16 @@
  
      if( mbIsSpreadsheet )
      {
@@ -269,7 +314,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
  
          mxRbSheetRange->show();
          mxEdSheets->show();
-@@ -735,6 +784,8 @@
+@@ -735,6 +782,8 @@
      {
          mxCbSinglePageSheets->hide();
          mxCbSinglePageSheets->set_active(false);
@@ -278,7 +323,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
          mxRbSheetRange->hide();
          mxRbSheetRange->set_active(false);
          mxEdSheets->hide();
-@@ -793,6 +844,11 @@
+@@ -793,6 +842,11 @@
          pParent->mbIsSheetRangeChecked = true;
          pParent->msSheetRange = mxEdSheets->get_text();
      }
@@ -290,7 +335,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
      else if( mxRbSelection->get_active() )
      {
          pParent->mbSelectionIsChecked = mxRbSelection->get_active();
-@@ -945,6 +1001,7 @@
+@@ -945,6 +999,7 @@
          mxRbPageRange->set_sensitive( false );
          mxRbSheetRange->set_sensitive( false );
          mxRbSelection->set_sensitive( false );
@@ -298,7 +343,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
          mxEdPages->set_sensitive( false );
          mxRbAll->set_sensitive( false );
      }
-@@ -953,7 +1010,8 @@
+@@ -953,7 +1008,8 @@
          mxRbAll->set_sensitive(true);
          mxRbPageRange->set_sensitive(true);
          mxRbSheetRange->set_sensitive(true);
@@ -308,7 +353,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
      }
  }
  
-@@ -963,7 +1021,8 @@
+@@ -963,7 +1019,8 @@
      mxRbAll->set_sensitive(!bSinglePageSheets);
      mxRbPageRange->set_sensitive(!bSinglePageSheets);
      mxRbSheetRange->set_sensitive(!bSinglePageSheets);
@@ -320,7 +365,18 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
  }
 --- a/filter/source/pdf/impdialog.hxx
 +++ b/filter/source/pdf/impdialog.hxx
-@@ -141,6 +141,8 @@
+@@ -46,6 +46,10 @@
+ using namespace ::com::sun::star::beans;
+ using namespace ::com::sun::star::lang;
+ 
++/// HST: the selected sheets of a spreadsheet's view as the "SheetRange" of the PDF export ("2", "1,3"), empty
++/// when the document is no spreadsheet or its view does not tell them: Excel's "Active sheet(s)".
++OUString HstActiveSheetsRange( const Reference< XComponent >& rxDoc );
++
+ class ImplErrorDialog : public weld::MessageDialogController
+ {
+ private:
+@@ -141,6 +145,8 @@
      OUString msPageRange = OUString(' ');
      bool mbIsSheetRangeChecked = false;
      OUString msSheetRange = OUString(' ');
@@ -329,7 +385,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
      bool mbSelectionIsChecked = false;
  
      bool mbExportRelativeFsysLinks = false;
-@@ -198,6 +200,8 @@
+@@ -198,6 +204,8 @@
      std::unique_ptr<weld::RadioButton> mxRbPageRange;
      std::unique_ptr<weld::RadioButton> mxRbSheetRange;
      std::unique_ptr<weld::RadioButton> mxRbSelection;
@@ -338,7 +394,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
      std::unique_ptr<weld::Entry> mxEdPages;
      std::unique_ptr<weld::Entry> mxEdSheets;
      std::unique_ptr<weld::RadioButton> mxRbLosslessCompression;
-@@ -231,6 +235,8 @@
+@@ -231,6 +239,8 @@
      std::unique_ptr<weld::Entry> mxEdWatermark;
      std::unique_ptr<weld::Label> mxSlidesFt;
      std::unique_ptr<weld::Label> mxSheetsSelectionFt;
@@ -347,6 +403,62 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
  
      DECL_LINK(ToggleAllHdl, weld::Toggleable&, void);
      DECL_LINK(TogglePagesHdl, weld::Toggleable&, void);
+--- a/filter/source/pdf/pdffilter.cxx
++++ b/filter/source/pdf/pdffilter.cxx
+@@ -19,6 +19,7 @@
+ 
+ #include "pdffilter.hxx"
+ #include "pdfexport.hxx"
++#include "impdialog.hxx"
+ #include <cppuhelper/supportsservice.hxx>
+ #include <vcl/svapp.hxx>
+ #include <vcl/window.hxx>
+@@ -34,6 +35,7 @@
+ #include <com/sun/star/io/XOutputStream.hpp>
+ 
+ #include <comphelper/propertysequence.hxx>
++#include <comphelper/propertyvalue.hxx>
+ #include <comphelper/sequence.hxx>
+ 
+ #include <boost/property_tree/json_parser/error.hpp>
+@@ -57,6 +59,7 @@
+     Sequence< PropertyValue >   aFilterData;
+     OUString aFilterOptions;
+     bool                        bIsRedactMode = false;
++    bool                        bSelectionOnly = false;
+     bool                    bRet = false;
+     Reference< task::XStatusIndicator > xStatusIndicator;
+     Reference< task::XInteractionHandler > xIH;
+@@ -75,6 +78,8 @@
+             rValue.Value >>= xIH;
+         else if (rValue.Name == "IsRedactMode")
+             rValue.Value >>= bIsRedactMode;
++        else if (rValue.Name == "SelectionOnly")
++            rValue.Value >>= bSelectionOnly;
+     }
+ 
+     if (!aFilterData.hasElements() && aFilterOptions.startsWith("{"))
+@@ -147,6 +152,20 @@
+         aCfgItem.ReadBool( u"IsRedactMode"_ustr, false);
+ 
+         aFilterData = aCfgItem.GetFilterData();
++
++        // HST: exporting directly from a spreadsheet's window (the store dialog passes SelectionOnly with the
++        // view's selection) gives its selected sheets, as Excel's Save as PDF gives the active sheet(s); a
++        // conversion without a window (soffice --convert-to) still gives the whole workbook
++        if (bSelectionOnly)
++        {
++            const OUString aActiveSheets = HstActiveSheetsRange(mxSrcDoc);
++            if (!aActiveSheets.isEmpty())
++            {
++                sal_Int32 nSize = aFilterData.getLength();
++                aFilterData.realloc(nSize + 1);
++                aFilterData.getArray()[nSize] = comphelper::makePropertyValue(u"SheetRange"_ustr, aActiveSheets);
++            }
++        }
+     }
+ 
+ 
 --- a/filter/uiconfig/ui/pdfgeneralpage.ui
 +++ b/filter/uiconfig/ui/pdfgeneralpage.ui
 @@ -29,7 +29,7 @@
