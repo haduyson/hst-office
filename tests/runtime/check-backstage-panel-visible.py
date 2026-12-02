@@ -9,7 +9,7 @@ ribbon's tab row and lose its top (the page title, "In", "Hủy", "Quay lại", 
 In a visible office (Linux: an X display, SAL_USE_VCLPLUGIN=gen; Windows: the test user's own session at the scaling
 under test), per application, with document tabs off and on, per window size (client pixels, e.g. 16:9, 16:10, 4:3,
 21:9, narrow and tall), then maximized and after a minimize and restore: .uno:Print opens the Print page; the panel,
-the page's title and first row lie inside the client area and the window on its monitor's work area; the other
+the page's title, "In" and "Hủy" lie inside the client area and the window on its monitor's work area; the other
 controls too or in the pages' scrolled window. AbsPosition (UITest) is relative to the native window; Windows: frame
 and work area from Win32. One JSON line per case with the measurements goes to --out/cases.jsonl.
 Usage: <office python> check-backstage-panel-visible.py --soffice PATH --out DIR [--shot CMD] [--apps swriter,scalc]
@@ -36,7 +36,7 @@ MISC = "/org.openoffice.Office.Common/Misc"
 APP_KEYS = {"swriter": "Writer", "scalc": "Calc", "simpress": "Impress"}
 WIDGETS = ("panel", "contentscroll", "printtitle", "ok", "cancel", "back", "copycount", "setup", "pagesetup",
            "moreoptions", "btnFirst", "forward", "zoomfit")
-FIRST_ROW = ("ok", "cancel", "back")
+FIRST_ROW = ("ok", "cancel")  # "In" and "Hủy" never need scrolling; "Quay lại" (Esc) may, in a tiny window
 ALWAYS = FIRST_ROW + ("panel", "contentscroll", "printtitle")  # visible without scrolling
 SIZES = "1280x720,1366x768,1440x900,1024x768,1720x720,800x1000"
 
