@@ -59,7 +59,7 @@ than the entry).
  weld::MessageDialog* SalInstance::CreateMessageDialog(weld::Widget* pParent,
 --- /dev/null
 +++ b/vcl/CppunitTest_vcl_hst_interim_builder_fill.mk
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,64 @@
 +# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
 +#
 +# SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -76,6 +76,10 @@ than the entry).
 +
 +$(eval $(call gb_CppunitTest_add_exception_objects,vcl_hst_interim_builder_fill, \
 +	vcl/qa/cppunit/hst/interim-builder-fill-test \
++))
++
++$(eval $(call gb_CppunitTest_add_defs,vcl_hst_interim_builder_fill,\
++	-DVCL_INTERNALS \
 +))
 +
 +$(eval $(call gb_CppunitTest_use_externals,vcl_hst_interim_builder_fill, \
@@ -212,9 +216,9 @@ than the entry).
 +    VclContainer::setLayoutAllocation(*xHost, Point(0, 0), aHost);
 +
 +    // the entry spans the whole host: its text, centred in the entry, is centred in the host
-+    const Point aTop = rEntry.OutputToAbsoluteScreenPixel(Point(0, 0));
-+    const Point aHostTop = xHost->OutputToAbsoluteScreenPixel(Point(0, 0));
-+    CPPUNIT_ASSERT_EQUAL(aHostTop.Y(), aTop.Y());
++    const tools::Long nTop = rEntry.OutputToAbsoluteScreenPixel(Point(0, 0)).Y();
++    const tools::Long nHostTop = xHost->OutputToAbsoluteScreenPixel(Point(0, 0)).Y();
++    CPPUNIT_ASSERT_EQUAL(nHostTop, nTop);
 +    CPPUNIT_ASSERT_EQUAL(aHost.Height(), rEntry.GetSizePixel().Height());
 +
 +    xEntry.reset();
