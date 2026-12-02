@@ -13,6 +13,9 @@ breaks the design without a build error. Per app this checks:
   the data's kinds, one caption at row 3, at most one separator;
 - the totals: tabs, groups, commands (82 / 329 / 1,607 for the 1.0.3 design with the owner's chemical formula button).
 
+The data is the v3 design (data/ribbon/ribbon-v3.json, which also drives hst-ribbon-v3-ui.patch) with the changes that
+later patches made to it (data/ribbon/ribbon-v3-later.json), such as HST Sheets' Developer tab.
+
 check_tree() returns a list of (app, tab, group, message) problems.
 """
 import json
@@ -25,6 +28,13 @@ import ribbon_v3_ui as v3
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(ROOT, "data/ribbon/ribbon-v3.json")
+# changes approved after the design was locked, made by later patches of the series (applied by later_design())
+LATER = os.path.join(ROOT, "data/ribbon/ribbon-v3-later.json")
+# tabs, groups, commands (check-ribbon-layout.py): 1,604 of 1.0.2, the owner's "Công thức hoá học" (18/11/2026) in the
+# Phông chữ group of Writer, Slides and Draw, the formula buttons, Writer's TeX toggle and the View tab's edit mode
+# switch of Writer, Sheets and Slides (82 / 334 / 1,637); then HST Sheets' Developer tab (4 groups, 12 commands) and
+# Xem > Macro, the Developer group of Phần mở rộng (11 commands) moved there (LATER)
+EXPECTED_TOTALS = [83, 338, 1639]
 SPEC = re.compile(r"^kinds=(?P<kinds>[LMSWG]+)(?:;rows=(?P<rows>[0-9.|/]+))?(?P<nofill>;nofill)?$")
 OUTSIDE = {"pmhbFile"}  # merged boxes outside the v3 design (the File tab's backstage groups)
 
@@ -138,10 +148,34 @@ def _tab_label(grid):
     return nxt.find("object").get("id") if nxt is not None else None
 
 
-def check_tree(tree, data_path=DATA):
-    """Problems (app, tab, group, message) of the tree's four ribbons, and the totals [tabs, groups, commands]."""
+def later_design(data, later):
+    """The v3 data with the later changes applied (per app: groups_drop, groups_append, tabs_after; see LATER)."""
+    for app in data["apps"]:
+        change = later.get("apps", {}).get(app["id"])
+        if not change:
+            continue
+        for tab in app["tabs"]:
+            dropped = set(change.get("groups_drop", {}).get(tab["id"], []))
+            tab["groups"] = [g for g in tab["groups"] if g["id"] not in dropped]
+            tab["groups"] += change.get("groups_append", {}).get(tab["id"], [])
+        tabs = []
+        for tab in app["tabs"]:
+            tabs.append(tab)
+            tabs += change.get("tabs_after", {}).get(tab["id"], [])
+        app["tabs"] = tabs
+    return data
+
+
+def check_tree(tree, data_path=DATA, later_path=None):
+    """Problems (app, tab, group, message) of the tree's four ribbons, and the totals [tabs, groups, commands].
+    The default data is the v3 design with the later changes (LATER); a data_path of its own takes later_path only."""
     with open(data_path, encoding="utf-8") as handle:
         data = json.load(handle)
+    if later_path is None and data_path == DATA:
+        later_path = LATER
+    if later_path:
+        with open(later_path, encoding="utf-8") as handle:
+            data = later_design(data, json.load(handle))
     problems, totals = [], [0, 0, 0]
     for app in data["apps"]:
         path = os.path.join(tree, v3.UI_FILES[app["id"]])

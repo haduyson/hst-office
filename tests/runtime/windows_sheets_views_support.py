@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: LicenseRef-HST-Proprietary
+# Copyright (C) 2026 HASON TECH
+"""Helpers of check-windows-sheets-developer-views.py (run with the office's python.exe on an interactive desktop):
+a gated right click, the dispatch state of a command, the accessible root of a document window, its ribbon tabs and
+named buttons, and the screen centre of the status bar's view buttons item."""
+import time
+
+import windows_gui as wg
+import windows_gui_guard as guard
+import windows_gui_input as wi
+
+_RIGHTDOWN, _RIGHTUP = 0x0008, 0x0010
+
+
+def role(name):
+    import uno
+    return uno.getConstantByName("com.sun.star.accessibility.AccessibleRole." + name)
+
+
+def right_click(x, y):
+    """Right click at screen pixel (x, y), only on a window of the office the check started."""
+    wi.mouse_move(x, y)
+    guard.check_point(x, y)
+    wi._send(wi._mouse(_RIGHTDOWN), wi._mouse(_RIGHTUP))  # noqa: SLF001 - the gated SendInput of windows_gui_input
+    time.sleep(1.0)
+
+
+def named_values(**values):
+    import uno
+    out = []
+    for name, value in values.items():
+        item = uno.createUnoStruct("com.sun.star.beans.NamedValue")
+        item.Name, item.Value = name, value
+        out.append(item)
+    return tuple(out)
+
+
+def command_state(office, frame, command):
+    """(enabled, state) of a command in frame, None when the frame does not offer it (a status listener's first
+    event, which the office sends while the listener is added)."""
+    import unohelper
+    from com.sun.star.frame import XStatusListener
+    from com.sun.star.util import URL
+
+    class Listener(unohelper.Base, XStatusListener):
+        def __init__(self):
+            self.seen = None
+
+        def statusChanged(self, event):
+            self.seen = (event.IsEnabled, event.State)
+
+        def disposing(self, _event):
+            pass
+
+    url = URL()
+    url.Complete = command
+    _ok, url = office.service("com.sun.star.util.URLTransformer").parseStrict(url)
+    dispatch = frame.queryDispatch(url, "", 0)
+    if dispatch is None:
+        return None
+    listener = Listener()
+    dispatch.addStatusListener(listener, url)
+    dispatch.removeStatusListener(listener, url)
+    return listener.seen
+
+
+def view_of(office, frame):
+    """"normal", "page-break" or "preview", as the dispatch states of the print preview and page break mode tell."""
+    preview = command_state(office, frame, ".uno:PrintPreview")
+    if preview and preview[0] and preview[1] is True:
+        return "preview"
+    breaks = command_state(office, frame, ".uno:PagebreakMode")
+    return "page-break" if breaks and breaks[0] and breaks[1] is True else "normal"
+
+
+def accessible_root(frame):
+    """The accessible root of the frame's window: the ribbon sits in the window's border, beside the container
+    window, so the container's accessible is followed up to the top."""
+    window = frame.getContainerWindow()
+    try:
+        node = window if window.getAccessibleContext() else None
+    except AttributeError:
+        node = window.getProperty("XAccessible")
+    while node is not None:
+        parent = node.getAccessibleContext().getAccessibleParent()
+        if parent is None:
+            return node
+        node = parent
+    return window
+
+
+def tabs(root):
+    """Names of the ribbon's page tabs that show, left to right."""
+    found = []
+    for context, _depth in wg.walk(root):
+        try:
+            if context.getAccessibleRole() == role("PAGE_TAB") and wg.showing(context) \
+                    and context.getSize().Width > 1:
+                found.append((context.getLocationOnScreen().X, context.getAccessibleName()))
+        except Exception:  # noqa: BLE001 - widgets come and go
+            continue
+    return [name for _x, name in sorted(found)]
+
+
+def click_named(root, name, role_name):
+    """Clicks the centre of the first showing accessible `name` of `role_name`; its screen position, or None."""
+    for context, _depth in wg.walk(root):
+        try:
+            if context.getAccessibleName() != name or context.getAccessibleRole() != role(role_name) \
+                    or not wg.showing(context):
+                continue
+            point, size = context.getLocationOnScreen(), context.getSize()
+        except Exception:  # noqa: BLE001
+            continue
+        wg.click(point.X + size.Width // 2, point.Y + size.Height // 2)
+        time.sleep(1.5)
+        return point.X, point.Y
+    return None
+
+
+def view_item(root):
+    """(x, y, width) of the status bar's view buttons item on screen: the third item from the end, before the zoom
+    slider and the zoom percentage; None without a status bar."""
+    for context, _depth in wg.walk(root):
+        try:
+            if context.getAccessibleRole() != role("STATUS_BAR"):
+                continue
+            item = context.getAccessibleChild(context.getAccessibleChildCount() - 3).getAccessibleContext()
+            point, size = item.getLocationOnScreen(), item.getSize()
+            return point.X + size.Width // 2, point.Y + size.Height // 2, size.Width
+        except Exception:  # noqa: BLE001
+            continue
+    return None

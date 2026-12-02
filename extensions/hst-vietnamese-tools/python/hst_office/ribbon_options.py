@@ -9,6 +9,10 @@ The ribbon lives in the core: this page talks to its UNO service vn.hasontech.hs
 - "Hiện thẻ Sử dụng gần đây" is read when the page opens and written on OK; Cancel keeps the old value. Turning it
   off stops recording and hides the tab; the history stays until "Xóa lịch sử".
 - "Xóa lịch sử" clears every app's command history at once: an action, not a setting, so OK/Cancel do not undo it.
+- "Hiện thẻ Nhà phát triển trong HST Sheets" (off by default, as in the familiar spreadsheet application) is read when
+  the page opens and written on OK through the core's service vn.hasontech.hst.SheetsDeveloperTab (Action "get" /
+  "set"), which keeps it in org.openoffice.Office.HSTRibbon/DeveloperTab and rebuilds the Sheets ribbons. A core
+  without that service greys out only this switch.
 A core without the service (an older build) shows the page with its controls greyed out and a note.
 """
 import unohelper
@@ -19,8 +23,9 @@ from . import diag_log
 
 HANDLER_NAME = "org.hst.office.vi.OptionsRibbon"
 CORE_SERVICE = "vn.hasontech.hst.RibbonCustomization"
+DEVELOPER_SERVICE = "vn.hasontech.hst.SheetsDeveloperTab"
 METHODS = ("external_event", "customize", "clearHistory")
-CONTROLS = ("customize", "recentEnabled", "clearHistory")
+CONTROLS = ("customize", "recentEnabled", "clearHistory", "developerTab")
 
 CLEARED = "Đã xóa lịch sử dùng lệnh."
 CLEAR_FAILED = "Không xóa được lịch sử dùng lệnh."
@@ -53,6 +58,7 @@ class RibbonOptionsHandler(unohelper.Base, XServiceInfo, XContainerWindowEventHa
         self.ctx = ctx
         self._to_uno = to_uno
         self._loaded = None  # the switch as the page found it
+        self._developer = None  # the Developer tab's switch as the page found it (None: the core has no such action)
 
     def getImplementationName(self):
         return HANDLER_NAME
@@ -84,15 +90,15 @@ class RibbonOptionsHandler(unohelper.Base, XServiceInfo, XContainerWindowEventHa
             diag_log.exception("ribbon_options")
         return True
 
-    def _service(self):
+    def _service(self, name=CORE_SERVICE):
         try:
-            return self.ctx.ServiceManager.createInstanceWithContext(CORE_SERVICE, self.ctx)
+            return self.ctx.ServiceManager.createInstanceWithContext(name, self.ctx)
         except Exception:  # noqa: BLE001 - not registered: an older core
             return None
 
-    def _call(self, action, **values):
+    def _call(self, action, service_name=CORE_SERVICE, **values):
         """The service's answer, or None when the core has no such service."""
-        service = self._service()
+        service = self._service(service_name)
         if service is None:
             return None
         return service.execute(self._to_uno(job_arguments(action, **values)))
@@ -105,6 +111,14 @@ class RibbonOptionsHandler(unohelper.Base, XServiceInfo, XContainerWindowEventHa
         window.getControl("status").setText("" if available else UNAVAILABLE)
         self._loaded = bool(enabled) if available else None
         window.getControl("recentEnabled").setState(1 if self._loaded or not available else 0)
+        self._developer = self._developer_tab() if available else None
+        window.getControl("developerTab").setEnable(self._developer is not None)
+        window.getControl("developerTab").setState(1 if self._developer else 0)
+
+    def _developer_tab(self):
+        """The Developer tab's switch, or None when the core has no such service."""
+        shown = self._call("get", DEVELOPER_SERVICE)
+        return None if shown is None else bool(shown)
 
     def _save(self, window):
         if self._loaded is None:
@@ -113,3 +127,7 @@ class RibbonOptionsHandler(unohelper.Base, XServiceInfo, XContainerWindowEventHa
         if value is not None:
             self._call("setRecentEnabled", Enabled=value)
             self._loaded = value
+        if self._developer is not None:
+            shown = value_to_save(window.getControl("developerTab").getState() == 1, self._developer)
+            if shown is not None and self._call("set", DEVELOPER_SERVICE, Enabled=shown):
+                self._developer = shown
