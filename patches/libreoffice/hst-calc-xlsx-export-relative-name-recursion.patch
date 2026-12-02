@@ -78,3 +78,19 @@ License: the upstream files remain under their original license (MPL-2.0).
  CPPUNIT_PLUGIN_IMPLEMENT();
  
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/source/filter/excel/xename.cxx
++++ b/sc/source/filter/excel/xename.cxx
+@@ -536,6 +536,13 @@ sal_uInt16 XclExpNameManagerImpl::InsertName( SCTAB nTab, sal_uInt16 nScNameIdx,
+             bEmulateGlobalRelativeTable = lcl_EnsureAbs3DToken( nTab, pCode->FirstToken(), /*bFix=*/false );
+         }
+         nNameIdx = FindNamedExp( bEmulateGlobalRelativeTable ? nCurrTab : nTab, pData->GetName() );
++        // HST Office: a global name with a sheet-relative reference is written as one local copy per sheet
++        // (CreateUserNames), unless another name's definition created it before as a global NAME record. That
++        // record is created with nTab, not with the current sheet, so it was never found again: every use from a
++        // sheet created one more record, and a name whose definition uses itself (directly or through another such
++        // name) recursed until the stack overflowed on Ctrl+S to .xlsx/.xls (user report, HST Sheets 1.0.4).
++        if (!nNameIdx && bEmulateGlobalRelativeTable)
++            nNameIdx = FindNamedExp( nTab, pData->GetName() );
+         if (!nNameIdx)
+             nNameIdx = CreateName(nTab, *pData);
+     }
