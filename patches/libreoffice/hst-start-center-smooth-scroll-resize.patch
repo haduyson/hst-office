@@ -70,6 +70,19 @@ is centred on its capitals.
      /** Everything until the matching Restore() is clipped to rClip (intersected with the current clip). */
      void SaveClip(const tools::Rectangle& rClip);
      /** Everything until the matching Restore() is drawn at fOpacity (0..1), composited as one layer. */
+--- a/sfx2/inc/startcenter/hststartcenterwindow.hxx
++++ b/sfx2/inc/startcenter/hststartcenterwindow.hxx
+@@ -127,6 +127,10 @@
+     /// the search entry's own font, and the share of it shown (below 1 when the Start Center shrinks)
+     std::optional<vcl::Font> moSearchFont;
+     double mfSearchFont = 1.0;
++    /** How far the entry is moved down so that its letters, not its line, are centred on the field
++        (pixels; measured once per font). */
++    tools::Long mnSearchInkShift = 0;
++    bool mbSearchInkMeasured = false;
+ };
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- a/sfx2/qa/cppunit/hststartcenter.cxx
 +++ b/sfx2/qa/cppunit/hststartcenter.cxx
 @@ -962,6 +962,106 @@
@@ -631,74 +644,34 @@ is centred on its capitals.
  #include <vcl/weld/Builder.hxx>
  #include <vcl/weld/Container.hxx>
  #include <vcl/weld/Entry.hxx>
-@@ -416,6 +419,54 @@
-         mxCanvas->SetPosSizePixel(Point(0, 0), GetOutputSizePixel());
- }
- 
-+namespace
-+{
-+vcl::Window* findEdit(vcl::Window& rParent)
-+{
-+    for (vcl::Window* pChild = rParent.GetWindow(GetWindowType::FirstChild); pChild;
-+         pChild = pChild->GetWindow(GetWindowType::Next))
-+    {
-+        if (pChild->GetType() == WindowType::EDIT)
-+            return pChild;
-+        if (vcl::Window* pEdit = findEdit(*pChild))
-+            return pEdit;
-+    }
-+    return nullptr;
-+}
-+
-+/** How far the search entry's host moves down so that the entry's capitals, not its line, are
-+    centred on the host. An entry centres its line, the font's ascent and descent, which keep more
-+    room above the letters than below them, by an amount that differs between fonts and platforms;
-+    and a toolkit's entry may not fill its host. A VCL entry is measured where it is, with its own
-+    font, as it places its text (its line centred in its own height); another toolkit's entry, which
-+    fills the host and centres its line too, through its font on a device of the host's. */
-+tools::Long SearchInkShift(vcl::Window& rHost, weld::Entry& rEntry)
-+{
-+    const double fHostCentre = rHost.GetOutputSizePixel().Height() / 2.0;
-+    if (vcl::Window* pEdit = findEdit(rHost))
-+    {
-+        OutputDevice& rDev = *pEdit->GetOutDev();
-+        tools::Rectangle aInk;
-+        if (!rDev.GetTextBoundRect(aInk, u"H"_ustr) || aInk.IsEmpty())
-+            return 0;
-+        const tools::Long nEditTop = pEdit->OutputToScreenPixel(Point()).Y() - rHost.OutputToScreenPixel(Point()).Y();
-+        const tools::Long nLineTop = nEditTop + (pEdit->GetOutputSizePixel().Height() - rDev.GetTextHeight()) / 2;
-+        const double fInkCentre = nLineTop + (aInk.Top() + aInk.Bottom() + 1) / 2.0;
-+        return static_cast<tools::Long>(std::lround(fHostCentre - fInkCentre));
-+    }
-+    ScopedVclPtrInstance<VirtualDevice> xDev(*rHost.GetOutDev());
-+    xDev->SetMapMode(MapMode(MapUnit::MapPoint));
-+    xDev->SetFont(rEntry.get_font());
-+    tools::Rectangle aInk;
-+    if (!xDev->GetTextBoundRect(aInk, u"H"_ustr) || aInk.IsEmpty())
-+        return 0;
-+    const tools::Rectangle aInkPixel = xDev->LogicToPixel(aInk);
-+    const double fLine = xDev->LogicToPixel(Size(0, xDev->GetTextHeight())).Height();
-+    const double fInkCentre = (aInkPixel.Top() + aInkPixel.Bottom() + 1) / 2.0;
-+    return static_cast<tools::Long>(std::lround(fLine / 2 - fInkCentre));
-+}
-+}
-+
- void HstStartCenterWindow::PlaceChildren()
- {
-     if (!mxCanvas || !mxSearchHost)
-@@ -435,7 +486,15 @@
+@@ -434,8 +437,29 @@
+                                           1, static_cast<tools::Long>(aFont.GetFontSize().Height() * fFont + 0.5))));
          mxSearch->set_font(aFont);
          mfSearchFont = fFont;
++        mbSearchInkMeasured = false;
      }
-+    // laid out first: the entry's place in the host is measured below
-     mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft(), L.aSearchText.GetSize());
-+    if (mxSearch)
+-    mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft(), L.aSearchText.GetSize());
++    if (mxSearch && !mbSearchInkMeasured)
 +    {
-+        const tools::Long nShift = SearchInkShift(*mxSearchHost, *mxSearch);
-+        SAL_INFO("sfx.startcenter", "search text shifted by " << nShift << " px in " << L.aSearchText);
-+        if (nShift != 0)
-+            mxSearchHost->SetPosPixel(L.aSearchText.TopLeft() + Point(0, nShift));
++        // The entry centres its line: the font's ascent and descent, which keep more room above the
++        // letters than below them (accents) by an amount that differs between fonts and platforms,
++        // so its text sat high in the field. The capitals' ink, measured, gives the shift that
++        // centres the band from the baseline to the capitals' top, as the canvas centres its text.
++        mbSearchInkMeasured = true;
++        mnSearchInkShift = 0;
++        ScopedVclPtrInstance<VirtualDevice> xDev(*mxSearchHost->GetOutDev());
++        xDev->SetMapMode(MapMode(MapUnit::MapPoint));
++        xDev->SetFont(mxSearch->get_font());
++        tools::Rectangle aInk;
++        if (xDev->GetTextBoundRect(aInk, u"H"_ustr) && !aInk.IsEmpty())
++        {
++            const tools::Rectangle aInkPixel = xDev->LogicToPixel(aInk);
++            const double fLine = xDev->LogicToPixel(Size(0, xDev->GetTextHeight())).Height();
++            const double fInkCentre = (aInkPixel.Top() + aInkPixel.Bottom() + 1) / 2.0;
++            mnSearchInkShift = static_cast<tools::Long>(std::lround(fLine / 2 - fInkCentre));
++        }
 +    }
++    mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft() + Point(0, mnSearchInkShift), L.aSearchText.GetSize());
      // the pinned files have their own card again once the window is wide enough
      if (L.bShowRight && mxCanvas->GetModel().bPinnedOnly)
      {
