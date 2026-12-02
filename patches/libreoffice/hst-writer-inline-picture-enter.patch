@@ -117,10 +117,10 @@ index 8a06901..80416ee 100644
      CppunitTest_sw_ooxmlencryption \
 diff --git a/sw/qa/extras/hst/hstinlinepictureenter.cxx b/sw/qa/extras/hst/hstinlinepictureenter.cxx
 new file mode 100644
-index 0000000..45d3daa
+index 0000000..392ea6d
 --- /dev/null
 +++ b/sw/qa/extras/hst/hstinlinepictureenter.cxx
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,113 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -209,6 +209,8 @@ index 0000000..45d3daa
 +
 +    // the picture is selected, as after Insert > Picture; Enter goes to a new line below it
 +    pressEnter();
++    // the picture stays where it was
++    CPPUNIT_ASSERT_EQUAL(1, getShapes());
 +    emulateTyping(u"Line 2");
 +    CPPUNIT_ASSERT_EQUAL(2, getParagraphs());
 +    CPPUNIT_ASSERT_EQUAL(u"Line 1"_ustr, getParagraph(1)->getString());
@@ -216,6 +218,10 @@ index 0000000..45d3daa
 +
 +    // a second picture goes below the first one instead of replacing it
 +    pressEnter();
++    SwWrtShell* pWrtShell = getSwDocShell()->GetWrtShell();
++    CPPUNIT_ASSERT_MESSAGE("no frame is selected before the second picture", !pWrtShell->IsFrameSelected());
++    CPPUNIT_ASSERT_EQUAL(1, getShapes());
++    CPPUNIT_ASSERT_EQUAL(3, getParagraphs());
 +    insertPicture(aURL);
 +    CPPUNIT_ASSERT_EQUAL(2, getShapes());
 +    pressEnter();
