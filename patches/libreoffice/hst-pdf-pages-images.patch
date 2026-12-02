@@ -584,10 +584,10 @@ index be9116c..5426755 100644
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx b/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx
 new file mode 100644
-index 0000000..4dd3268
+index 0000000..1eb97aa
 --- /dev/null
 +++ b/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,587 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -749,8 +749,8 @@ index 0000000..4dd3268
 +{
 +    const Size aSize = rBitmap.GetSizePixel();
 +    return rBitmap
-+               .GetPixelColor(static_cast<tools::Long>(fX * (aSize.Width() - 1)),
-+                              static_cast<tools::Long>(fY * (aSize.Height() - 1)))
++               .GetPixelColor(static_cast<sal_Int32>(fX * (aSize.Width() - 1)),
++                              static_cast<sal_Int32>(fY * (aSize.Height() - 1)))
 +               .GetLuminance()
 +           < 160;
 +}
@@ -936,7 +936,7 @@ index 0000000..4dd3268
 +/// Delete, move, rotate, insert a blank page and the pages of another PDF, extract.
 +CPPUNIT_TEST_FIXTURE(HstPdfEditTest, testPageChanges)
 +{
-+    // five pages of widths 75, 150, 225, 300, 375 points (100 to 500 pixels at 96 dpi)
++    // five pictures of 100 to 500 pixels by 100
 +    std::vector<OUString> aURLs;
 +    for (int i = 1; i <= 5; ++i)
 +        aURLs.push_back(writeTemp(
@@ -954,7 +954,12 @@ index 0000000..4dd3268
 +            aWidths.push_back(static_cast<int>(std::lround(pDocument->getPageSize(i).getWidth())));
 +        return aWidths;
 +    };
-+    CPPUNIT_ASSERT((widths(aPdf) == std::vector<int>{ 75, 150, 225, 300, 375 }));
++    // the widths of the five pages, all of the same height (the resolution the PNG export writes
++    // decides the scale, so the test reads them)
++    const std::vector<int> w = widths(aPdf);
++    CPPUNIT_ASSERT_EQUAL(size_t(5), w.size());
++    CPPUNIT_ASSERT(w[0] < w[1] && w[1] < w[2] && w[2] < w[3] && w[3] < w[4]);
++    const int h = static_cast<int>(std::lround(openPdf(aPdf)->getPageSize(0).getHeight()));
 +
 +    hstpdf::PageEditStatus eStatus;
 +    std::unique_ptr<hstpdf::PdfPageEditor> pEditor
@@ -965,14 +970,14 @@ index 0000000..4dd3268
 +    CPPUNIT_ASSERT(pEditor->deletePages({ 3, 1, 3 }));
 +    std::vector<sal_uInt8> aOut;
 +    CPPUNIT_ASSERT(pEditor->save(false, aOut));
-+    CPPUNIT_ASSERT((widths(aOut) == std::vector<int>{ 75, 225, 375 }));
++    CPPUNIT_ASSERT((widths(aOut) == std::vector<int>{ w[0], w[2], w[4] }));
 +    // the deleted pages' pictures are gone from the file
 +    CPPUNIT_ASSERT(aOut.size() < aPdf.size());
 +
 +    // move the first page to the end (the gap after the last page)
 +    CPPUNIT_ASSERT(pEditor->movePages({ 0 }, 2));
 +    CPPUNIT_ASSERT(pEditor->save(false, aOut));
-+    CPPUNIT_ASSERT((widths(aOut) == std::vector<int>{ 225, 375, 75 }));
++    CPPUNIT_ASSERT((widths(aOut) == std::vector<int>{ w[2], w[4], w[0] }));
 +
 +    // rotate: a quarter turn swaps the sides as shown; four turns are none
 +    CPPUNIT_ASSERT(pEditor->rotatePages({ 0 }, 1));
@@ -980,16 +985,16 @@ index 0000000..4dd3268
 +    CPPUNIT_ASSERT(pEditor->rotatePages({ 1 }, -1));
 +    CPPUNIT_ASSERT_EQUAL(3, pEditor->getRotation(1));
 +    CPPUNIT_ASSERT(pEditor->save(false, aOut));
-+    CPPUNIT_ASSERT((widths(aOut) == std::vector<int>{ 100, 100, 75 }));
++    CPPUNIT_ASSERT((widths(aOut) == std::vector<int>{ h, h, w[0] }));
 +
 +    CPPUNIT_ASSERT(pEditor->insertBlankPage(1, 500, 700));
 +    CPPUNIT_ASSERT(pEditor->insertPagesFrom(aPdf.data(), aPdf.size(), 4));
 +    CPPUNIT_ASSERT(pEditor->save(false, aOut));
-+    CPPUNIT_ASSERT((widths(aOut) == std::vector<int>{ 100, 500, 100, 75, 75, 150, 225, 300, 375 }));
++    CPPUNIT_ASSERT((widths(aOut) == std::vector<int>{ h, 500, h, w[0], w[0], w[1], w[2], w[3], w[4] }));
 +
 +    std::vector<sal_uInt8> aExtracted;
 +    CPPUNIT_ASSERT(pEditor->extractPages({ 8, 1 }, aExtracted));
-+    CPPUNIT_ASSERT((widths(aExtracted) == std::vector<int>{ 375, 500 }));
++    CPPUNIT_ASSERT((widths(aExtracted) == std::vector<int>{ w[4], 500 }));
 +}
 +
 +/// An encrypted file keeps its encryption and passwords; a file that forbids page changes is
