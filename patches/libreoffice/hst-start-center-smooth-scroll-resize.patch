@@ -644,7 +644,7 @@ is centred on its capitals.
  #include <vcl/weld/Builder.hxx>
  #include <vcl/weld/Container.hxx>
  #include <vcl/weld/Entry.hxx>
-@@ -434,8 +437,29 @@
+@@ -434,8 +437,32 @@
                                            1, static_cast<tools::Long>(aFont.GetFontSize().Height() * fFont + 0.5))));
          mxSearch->set_font(aFont);
          mfSearchFont = fFont;
@@ -659,16 +659,19 @@ is centred on its capitals.
 +        // centres the band from the baseline to the capitals' top, as the canvas centres its text.
 +        mbSearchInkMeasured = true;
 +        mnSearchInkShift = 0;
++        // measured in pixels with the font at its pixel size, as the entry draws it (a point is a
++        // third more than a pixel: measuring in points misplaces the ink by up to a pixel)
 +        ScopedVclPtrInstance<VirtualDevice> xDev(*mxSearchHost->GetOutDev());
 +        xDev->SetMapMode(MapMode(MapUnit::MapPoint));
-+        xDev->SetFont(mxSearch->get_font());
++        vcl::Font aFont(mxSearch->get_font());
++        aFont.SetFontSize(xDev->LogicToPixel(aFont.GetFontSize()));
++        xDev->SetMapMode(MapMode(MapUnit::MapPixel));
++        xDev->SetFont(aFont);
 +        tools::Rectangle aInk;
 +        if (xDev->GetTextBoundRect(aInk, u"H"_ustr) && !aInk.IsEmpty())
 +        {
-+            const tools::Rectangle aInkPixel = xDev->LogicToPixel(aInk);
-+            const double fLine = xDev->LogicToPixel(Size(0, xDev->GetTextHeight())).Height();
-+            const double fInkCentre = (aInkPixel.Top() + aInkPixel.Bottom() + 1) / 2.0;
-+            mnSearchInkShift = static_cast<tools::Long>(std::lround(fLine / 2 - fInkCentre));
++            const double fInkCentre = (aInk.Top() + aInk.Bottom() + 1) / 2.0;
++            mnSearchInkShift = static_cast<tools::Long>(std::lround(xDev->GetTextHeight() / 2.0 - fInkCentre));
 +        }
 +    }
 +    mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft() + Point(0, mnSearchInkShift), L.aSearchText.GetSize());
