@@ -2139,7 +2139,7 @@ HST Office: the Start Center drawn as a retained scene, the same way on Windows,
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- /dev/null
 +++ b/vcl/source/hst/scene/scene-painter.cxx
-@@ -0,0 +1,536 @@
+@@ -0,0 +1,537 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -2175,6 +2175,7 @@ HST Office: the Start Center drawn as a retained scene, the same way on Windows,
 +
 +#include <algorithm>
 +#include <cmath>
++#include <numbers>
 +
 +#ifdef MACOSX
 +namespace sal::aqua
@@ -2383,7 +2384,7 @@ HST Office: the Start Center drawn as a retained scene, the same way on Windows,
 +    if (rArea.IsEmpty())
 +        return;
 +    const SkRect aRect = pixelRect(rArea);
-+    const double fRad = fAngleDeg * M_PI / 180.0;
++    const double fRad = fAngleDeg * std::numbers::pi / 180.0;
 +    const double fDX = std::cos(fRad), fDY = std::sin(fRad);
 +    const double fHalf = (std::abs(aRect.width() * fDX) + std::abs(aRect.height() * fDY)) / 2;
 +    const SkPoint aPoints[2]
@@ -3060,7 +3061,7 @@ HST Office: the Start Center drawn as a retained scene, the same way on Windows,
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- /dev/null
 +++ b/vcl/source/hst/scene/scene-typeface.cxx
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,74 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -3081,6 +3082,9 @@ HST Office: the Start Center drawn as a retained scene, the same way on Windows,
 +#include <SkFontStyle.h>
 +
 +#if defined(_WIN32)
++// the header declares functions taking a LOGFONT
++#include <prewin.h>
++#include <postwin.h>
 +#include <SkTypeface_win.h>
 +#elif defined(MACOSX)
 +#include <SkFontMgr_mac_ct.h>
