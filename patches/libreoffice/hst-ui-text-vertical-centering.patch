@@ -1,0 +1,192 @@
+HST Office: text in fields placed into a taller slot sits in the slot's vertical centre.
+
+Widgets built by the VCL interim builder (InterimItemWindow and every host that embeds a .ui into a
+vcl::Window: the Start Center search, toolbar and sidebar items) stayed at their natural height at the
+top of their host when the host was taller: VCL's content area is a vertical box and the built toplevel
+did not expand, so an entry with its own text centred showed that text above the centre of the field
+drawn around it (Windows, macOS and the Linux gen backend; the GTK interim builder already expands its
+embedded window, so GTK was not affected). The VCL builder now expands what it builds into the host,
+as GTK does.
+
+Test: CppunitTest_vcl_hst_interim_builder_fill (an entry in a vertical box fills a host 24 px taller
+than the entry).
+
+--- a/vcl/Module_vcl.mk
++++ b/vcl/Module_vcl.mk
+@@ -239,6 +239,7 @@
+     CppunitTest_vcl_fontvariation \
+     CppunitTest_vcl_hst_coat \
+     CppunitTest_vcl_hst_coat_controls2 \
++    CppunitTest_vcl_hst_interim_builder_fill \
+     CppunitTest_vcl_hst_menu_coat \
+     CppunitTest_vcl_hst_ribbon_coat \
+     CppunitTest_vcl_hst_ribbon_tabs_fit \
+--- /dev/null
++++ b/vcl/CppunitTest_vcl_hst_interim_builder_fill.mk
+@@ -0,0 +1,60 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# SPDX-License-Identifier: LicenseRef-HST-Proprietary
++#
++# This file is part of HST Office.
++#
++
++$(eval $(call gb_CppunitTest_CppunitTest,vcl_hst_interim_builder_fill))
++
++$(eval $(call gb_CppunitTest_set_include,vcl_hst_interim_builder_fill,\
++	$$(INCLUDE) \
++	-I$(SRCDIR)/vcl/inc \
++))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,vcl_hst_interim_builder_fill, \
++	vcl/qa/cppunit/hst/interim-builder-fill-test \
++))
++
++$(eval $(call gb_CppunitTest_use_externals,vcl_hst_interim_builder_fill, \
++	boost_headers \
++	harfbuzz \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,vcl_hst_interim_builder_fill, \
++	comphelper \
++	cppu \
++	cppuhelper \
++	sal \
++	svt \
++	test \
++	tk \
++	tl \
++	unotest \
++	vcl \
++))
++
++$(eval $(call gb_CppunitTest_use_sdk_api,vcl_hst_interim_builder_fill))
++
++$(eval $(call gb_CppunitTest_use_ure,vcl_hst_interim_builder_fill))
++$(eval $(call gb_CppunitTest_use_vcl,vcl_hst_interim_builder_fill))
++
++$(eval $(call gb_CppunitTest_use_components,vcl_hst_interim_builder_fill,\
++	configmgr/source/configmgr \
++	framework/util/fwk \
++	i18npool/util/i18npool \
++	sax/source/expatwrap/expwrap \
++	sfx2/util/sfx \
++	ucb/source/core/ucb1 \
++	ucb/source/ucp/file/ucpfile1 \
++	unotools/util/utl \
++	unoxml/source/service/unoxml \
++))
++
++$(eval $(call gb_CppunitTest_use_configuration,vcl_hst_interim_builder_fill))
++
++$(eval $(call gb_CppunitTest_use_uiconfigs,vcl_hst_interim_builder_fill, \
++    vcl \
++))
++
++# vim: set noet sw=4 ts=4:
+--- /dev/null
++++ b/vcl/qa/cppunit/data/hst-interim-entry.ui
+@@ -0,0 +1,26 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!-- SPDX-License-Identifier: LicenseRef-HST-Proprietary
++     An entry in a vertical box, built into a host by the interim builder (as the Start Center
++     search and the toolbar items are): the box must fill a host taller than the entry. -->
++<interface domain="vcl">
++  <requires lib="gtk+" version="3.24"/>
++  <object class="GtkBox" id="box">
++    <property name="visible">True</property>
++    <property name="can-focus">False</property>
++    <property name="orientation">vertical</property>
++    <child>
++      <object class="GtkEntry" id="entry">
++        <property name="visible">True</property>
++        <property name="can-focus">True</property>
++        <property name="vexpand">True</property>
++        <property name="has-frame">False</property>
++        <property name="width-chars">16</property>
++      </object>
++      <packing>
++        <property name="expand">True</property>
++        <property name="fill">True</property>
++        <property name="position">0</property>
++      </packing>
++    </child>
++  </object>
++</interface>
+--- /dev/null
++++ b/vcl/qa/cppunit/hst/interim-builder-fill-test.cxx
+@@ -0,0 +1,74 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++/* The widgets an interim builder puts into a host fill it, as GTK's interim builder does: an entry
++   in a host taller than the entry's own height is as tall as the host, so its text is drawn in the
++   host's vertical centre and not at its top edge. */
++
++#include <salinst.hxx>
++#include <salvtables.hxx>
++#include <svdata.hxx>
++
++#include <test/bootstrapfixture.hxx>
++#include <vcl/layout.hxx>
++#include <vcl/weld/Builder.hxx>
++#include <vcl/weld/Entry.hxx>
++#include <vcl/wrkwin.hxx>
++
++namespace
++{
++class HstInterimBuilderFillTest : public test::BootstrapFixture
++{
++public:
++    HstInterimBuilderFillTest()
++        : BootstrapFixture(true, false)
++    {
++    }
++};
++
++/** The window of a welded widget built by the VCL builder. */
++vcl::Window& windowOf(weld::Widget& rWidget)
++{
++    auto* pWidget = dynamic_cast<SalInstanceWidget*>(&rWidget);
++    CPPUNIT_ASSERT(pWidget);
++    return *pWidget->getWidget();
++}
++
++CPPUNIT_TEST_FIXTURE(HstInterimBuilderFillTest, testEntryFillsTallerHost)
++{
++    ScopedVclPtrInstance<WorkWindow> xFrame(nullptr, WB_APP | WB_STDWORK);
++    // the content area of an InterimItemWindow
++    VclPtrInstance<VclVBox> xHost(xFrame.get());
++    xHost->Show();
++
++    std::unique_ptr<weld::Builder> xBuilder = GetSalInstance()->CreateInterimBuilder(
++        xHost, m_directories.getURLFromSrc(u"vcl/qa/cppunit/data/"), u"hst-interim-entry.ui"_ustr,
++        false);
++    std::unique_ptr<weld::Entry> xEntry = xBuilder->weld_entry(u"entry"_ustr);
++    CPPUNIT_ASSERT(xEntry);
++    vcl::Window& rEntry = windowOf(*xEntry);
++
++    const tools::Long nNatural = VclContainer::getLayoutRequisition(rEntry).Height();
++    CPPUNIT_ASSERT(nNatural > 0);
++    const Size aHost(300, nNatural + 24);
++    VclContainer::setLayoutAllocation(*xHost, Point(0, 0), aHost);
++
++    // the entry spans the whole host: its text, centred in the entry, is centred in the host
++    const Point aTop = rEntry.OutputToAbsoluteScreenPixel(Point(0, 0));
++    const Point aHostTop = xHost->OutputToAbsoluteScreenPixel(Point(0, 0));
++    CPPUNIT_ASSERT_EQUAL(aHostTop.Y(), aTop.Y());
++    CPPUNIT_ASSERT_EQUAL(aHost.Height(), rEntry.GetSizePixel().Height());
++
++    xEntry.reset();
++    xBuilder.reset();
++    xHost.disposeAndClear();
++}
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
