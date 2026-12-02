@@ -253,19 +253,19 @@ is centred on its capitals.
 +                return int(xDev->GetPixel(Point(nX, nY)).GetLuminance());
 +            };
 +            const int nMiddle = lum(aCard.Center().X(), aCard.Center().Y());
-+            CPPUNIT_ASSERT_LESS_MESSAGE(aWhere.getStr(), 0xFF, nMiddle);
++            CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nMiddle < 0xFF);
 +            // the middle is even
 +            for (tools::Long nX = aCard.Left() + 20; nX < aCard.Right() - 20; nX += 7)
 +                for (tools::Long nY = aCard.Top() + 20; nY < aCard.Bottom() - 20; nY += 7)
-+                    CPPUNIT_ASSERT_LESSEQUAL_MESSAGE(aWhere.getStr(), 1, std::abs(lum(nX, nY) - nMiddle));
++                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), std::abs(lum(nX, nY) - nMiddle) <= 1);
 +            // from each side in to the middle: never lighter, never a jump
 +            const auto inward = [&](Point aFrom, tools::Long nDX, tools::Long nDY) {
 +                int nPrevious = lum(aFrom.X(), aFrom.Y());
 +                for (Point a = aFrom; a != aCard.Center(); a.Move(nDX, nDY))
 +                {
 +                    const int nNow = lum(a.X(), a.Y());
-+                    CPPUNIT_ASSERT_LESSEQUAL_MESSAGE(aWhere.getStr(), nPrevious + 1, nNow);
-+                    CPPUNIT_ASSERT_LESSEQUAL_MESSAGE(aWhere.getStr(), 6, nPrevious - nNow);
++                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nNow <= nPrevious + 1);
++                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nPrevious - nNow <= 6);
 +                    nPrevious = nNow;
 +                }
 +            };
