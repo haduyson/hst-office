@@ -101,6 +101,13 @@ class DatePictures(unittest.TestCase):
 
     def test_names(self):
         self.assertEqual(pictures.format_date(self.MOMENT, "dddd"), "Thứ Năm")
+        # Vietnamese names as Word and the HST Sheets number formats write them
+        self.assertEqual(pictures.format_date(self.MOMENT, "ddd"), "T5")
+        self.assertEqual(pictures.format_date(self.MOMENT, "MMM"), "Thg3")
+        self.assertEqual(pictures.format_date(self.MOMENT, "MMMM"), "Tháng Ba")
+        self.assertEqual(pictures.format_date(datetime.datetime(2026, 12, 6), "ddd dd MMM"), "CN 06 Thg12")
+        self.assertEqual(pictures.format_date(datetime.datetime(2026, 1, 5), "MMMM"), "Tháng Giêng")
+        self.assertEqual(pictures.format_date(datetime.datetime(2026, 11, 5), "MMMM"), "Tháng Mười Một")
         self.assertEqual(pictures.format_date(self.MOMENT, "MMMM", "en"), "March")
 
     def test_text_dates(self):
