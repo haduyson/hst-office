@@ -83,7 +83,7 @@ def judge(case, boxes):
             continue
         right = box[2] <= client[2] or oid == "printtitle"  # a left-aligned label as wide as the page
         ok = right and client[0] <= box[0] and client[1] <= box[1] <= box[3] <= client[3]
-        # past the visible area a control of the pages is reached by scrolling them; the first row never needs it
+        # past the visible area a control of the pages is reached by scrolling them; "In" and "Hủy" never need it
         scrolled = not ok and oid not in ALWAYS and bool(boxes["contentscroll"])
         CB.check(ok or scrolled, f"{label}: {oid} {box} inside the visible area {client}"
                  + (" (in the scrolled pages)" if scrolled else ""))
