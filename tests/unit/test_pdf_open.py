@@ -104,6 +104,26 @@ class Run(unittest.TestCase):
         self.assertEqual((outcome, desktop.loaded, desktop.terminated),
                          ("chosen", ["file:///a.pdf", "file:///b.pdf"], False))
 
+    def test_chosen_pictures_go_to_create_pdf_from_pictures(self):
+        desktop, made = Desktop(), []
+        with mock.patch.object(pdf_open, "pictures_to_pdf", side_effect=lambda _c, urls: made.append(urls)):
+            outcome, _asked = self.go(desktop, ([], []), ["file:///s/2.JPG", "file:///a.pdf", "file:///s/10.png"])
+        self.assertEqual((outcome, desktop.loaded, made),
+                         ("chosen", ["file:///a.pdf"], [["file:///s/2.JPG", "file:///s/10.png"]]))
+
+    def test_the_pictures_job_gets_one_url_a_line(self):
+        job = mock.Mock()
+        ctx = mock.Mock()
+        ctx.ServiceManager.createInstanceWithContext.return_value = job
+        pdf_open.pictures_to_pdf(ctx, ["file:///a.jpg", "file:///b%20c.webp"])
+        ctx.ServiceManager.createInstanceWithContext.assert_called_once_with(pdf_open.IMAGES_SERVICE, ctx)
+        job.trigger.assert_called_once_with("file:///a.jpg\nfile:///b%20c.webp")
+
+    def test_picture_extensions(self):
+        for url in ("file:///x.jpeg", "file:///x.TIFF", "file:///x.webp", "file:///x.bmp"):
+            self.assertTrue(pdf_open.is_image(url), url)
+        self.assertFalse(pdf_open.is_image("file:///x.pdf"))
+
     def test_running_office_keeps_its_windows_on_cancel(self):
         doc = Frame("ctrl")
         desktop = Desktop([doc], ["d"])
