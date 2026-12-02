@@ -85,7 +85,8 @@ def win32_frame_and_work_area(container):
 
 def measure(office, container):
     window = CB.panel_window(office)
-    result = {"client": rect(window)}  # AbsPosition is relative to the native window (Windows: its frame too)
+    (left, top), out = rect(window)[:2], container.getOutputSize()  # its Size is the frame's, with the ribbon
+    result = {"client": [left, top, left + out.Width, top + out.Height]}
     result["frame"], result["work_area"] = win32_frame_and_work_area(container)
     for oid in WIDGETS:
         try:
