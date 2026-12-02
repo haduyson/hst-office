@@ -17,5 +17,5 @@ class _StubModule(types.ModuleType):
 
 
 for _name in ("uno", "unohelper", "com", "com.sun", "com.sun.star", "com.sun.star.lang", "com.sun.star.task",
-              "com.sun.star.awt"):
+              "com.sun.star.awt", "com.sun.star.embed"):
     sys.modules.setdefault(_name, _StubModule(_name))
