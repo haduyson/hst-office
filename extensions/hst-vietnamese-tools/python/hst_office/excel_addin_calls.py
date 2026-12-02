@@ -21,8 +21,6 @@ import re
 import xml.etree.ElementTree as ET
 from urllib.parse import unquote
 
-from .number_words_addin import VND_SUB_UNIT, VND_UNIT
-
 PROGRAMMATIC = "ORG.HST.OFFICE.VI.CALCFUNCTIONS."  # the add-in service: the API grammar names its functions so
 FUNCTIONS = ("VND", "USD")
 # file names of the add-ins whose VND()/USD() HST provides (compared ignoring case): the VBA add-in workbook and the
@@ -90,12 +88,10 @@ def _arguments(formula, start):
     return None
 
 
-# Arguments added to an add-in call so that it keeps the add-in's reading: the HST VND(number) and VND(number; TRUE)
-# read like DOCTIEN ("nghìn", whole đồng), the add-ins read "ngàn" and "xu" (number_words_addin.py). The add-in
-# workbook's VND(number) reads only the number; the XLL add-in reads the unit even then, and so do its USD(number).
-_UNITS = ';"%s";"%s"' % (VND_UNIT, VND_SUB_UNIT)
-_KEEP_READING = {("VND", False, 1): ";FALSE()", ("VND", True, 1): ";TRUE();" + _UNITS,
-                 ("VND", False, 2): ";" + _UNITS, ("VND", True, 2): ";" + _UNITS, ("USD", True, 1): ";TRUE()"}
+# Arguments added to an add-in call so that it keeps the add-in's reading. Only the XLL add-in's USD(number) needs
+# one: it reads the unit even then, where the HST USD(number) reads only the number. VND needs none: it reads whole
+# đồng whatever its arguments (number_words_addin.py).
+_KEEP_READING = {("USD", True, 1): ";TRUE()"}
 
 
 def rewrite(formula, link_files=None, plain=False):
@@ -104,9 +100,7 @@ def rewrite(formula, link_files=None, plain=False):
     "VND(" / "USD(", which the API grammar only shows when the name did not resolve to the HST function (an .ods
     written by another program); the caller passes False when the document's own macros define such a function.
 
-    One- and two-argument calls get the explicit arguments that keep the add-in's own reading (_KEEP_READING):
-    VND(A1) of the add-in workbook becomes VND(A1;FALSE()), _xll.VND(A1) VND(A1;TRUE();;"đồng";"xu"),
-    VND(A1;TRUE()) VND(A1;TRUE();;"đồng";"xu"), _xll.USD(A1) USD(A1;TRUE())."""
+    _xll.USD(A1) gets the argument that keeps the add-in's own reading (_KEEP_READING): USD(A1;TRUE())."""
     if not formula or not HINT.search(formula):
         return formula
     edits = []  # (start, end, replacement) on the original text

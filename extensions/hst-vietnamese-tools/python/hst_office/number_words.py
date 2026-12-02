@@ -182,7 +182,7 @@ def read_money(value, unit=None, sub_unit=None, options=None):
     """DOCTIEN: "Mười triệu đồng", "Một nghìn đồng năm mươi xu". `unit`/`sub_unit` None = the default of the
     language: Vietnamese reads whole đồng (no sub-unit), English dollar/cent. sub_unit "" rounds half up (away from
     zero) to a whole amount: 1000,5 -> "Một nghìn không trăm lẻ một đồng". The reading ends with the unit, never
-    with "chẵn" (VND() reads the same). English: "Ten dollars and fifty cents"."""
+    with "chẵn" (VND() reads exactly this, always without a sub-unit). English: "Ten dollars and fifty cents"."""
     options = options or Options()
     english = options.language == "en"
     unit = (en.DEFAULT_UNIT if english else DEFAULT_UNIT) if unit is None else unit.strip()
