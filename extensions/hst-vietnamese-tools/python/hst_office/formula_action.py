@@ -122,8 +122,26 @@ def _insert_mathtype(host, helper):
         obj.dispose()
         return False
     host.controller.select(obj)
+    # MathType gives the equation back: on the text baseline, as MathType's Word command puts it
+    from . import formula_baseline
+    formula_baseline.place_when_closed(host.ctx, obj, lambda work: _on_main_thread(host.ctx, work))
     _open_when_selected(host)
     return True
+
+
+def _on_main_thread(ctx, work):
+    """Run work() later on the office's main thread (com.sun.star.awt.AsyncCallback)."""
+    import unohelper
+    from com.sun.star.awt import XCallback
+
+    class _Run(unohelper.Base, XCallback):
+        def notify(self, _data):
+            try:
+                work()
+            except Exception:  # noqa: BLE001 - logged; the document stays as it is
+                diag_log.exception("formula_main_thread")
+
+    ctx.ServiceManager.createInstanceWithContext("com.sun.star.awt.AsyncCallback", ctx).addCallback(_Run(), None)
 
 
 OPEN_DELAY = 0.4  # s: Writer takes a new selection into its view shell on a 120 ms timer; the verb needs it there
