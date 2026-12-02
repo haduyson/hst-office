@@ -1,0 +1,45 @@
+# HST PDF 1.0.5: xóa/xoay/sắp lại trang, lưu thành PDF, tạo PDF từ ảnh (báo cáo)
+
+Ngày 02/12/2026. Nhánh `feat/hst-pdf-images-pages-1.0.5` (chưa merge, chưa đẩy lên main, không đổi VERSION). Thiết kế: [fullstack-261202-1315-hst-pdf-images-pages-design.md](fullstack-261202-1315-hst-pdf-images-pages-design.md).
+
+## Kết quả
+
+Cả hai việc đã làm xong và chạy được trên bản build thật (Linux). HST PDF giờ xóa, xoay, sắp lại trang, chèn trang trống, chèn ảnh thành trang, trích trang, hoàn tác/làm lại, và lưu lại thành PDF (ghi đè có hỏi, hoặc lưu bản sao). Có thêm "Tạo PDF từ ảnh" (chọn nhiều ảnh hoặc cả thư mục) cả trong HST PDF lẫn ở hộp thoại mở của HST PDF.
+
+- **Cách làm:** một patch mới cuối series, `patches/libreoffice/hst-pdf-pages-images.patch`. Sửa trang dùng API của PDFium đã có trong bộ cài (cùng thư viện đang vẽ trang). Ảnh thành trang dùng bộ ghi PDF nhỏ tự viết: JPEG được nhúng nguyên byte, ảnh khác nén Flate không mất dữ liệu. Không thêm thư viện mới, nên giấy phép và `THIRD_PARTY_NOTICES.md` không đổi. PDFium được build thêm `fpdf_ppo` (vài chục KB) để có `FPDF_ImportPagesByIndex`.
+- **Lưu:** Ctrl+S hoặc nút **Lưu** ghi `.pdf`, không bao giờ qua ODF. Lần đầu hỏi Ghi đè tệp / Lưu bản sao / Hủy. Tệp được ghi ra tệp tạm cùng thư mục, đọc lại, mở thử bằng PDFium (đúng số trang) rồi mới thay tệp cũ. Tệp chỉ đọc thì báo và gợi ý lưu bản sao. Đóng cửa sổ hoặc "Sửa tệp PDF" khi còn thay đổi thì hỏi Lưu / Không lưu / Hủy.
+- **Tệp đã ký:** cảnh báo trước thao tác đầu tiên. Thay đổi được ghi gia tăng nên byte đã ký giữ nguyên, và chữ ký báo "đã bị thay đổi sau khi ký".
+- **Tệp có mật khẩu:** giữ nguyên mã hóa, mật khẩu và quyền. Tệp cấm sửa trang thì hỏi mật khẩu quyền (3 lần).
+- **Ảnh:** JPEG, PNG, BMP, TIFF, WebP, GIF. Xoay theo EXIF bằng ma trận vẽ, không đụng điểm ảnh. Nền trong suốt được giữ bằng SMask. Khổ trang: theo ảnh, A4 dọc, A4 ngang, A4 theo chiều ảnh, hoặc như trang đang chọn. Có lề và 4 mức chất lượng. Ảnh trên 100 megapixel hoặc tệp không đọc được bị bỏ qua và liệt kê lại cho người dùng. Ảnh được xử lý từng tấm một.
+- **Trợ giúp F1:** `lam-viec-voi-pdf.html` có thêm mục 4 (sửa trang và lưu) và mục 5 (PDF từ ảnh). Mục HST Draw thành mục 6. Bản nháp ghi chú phát hành: `docs/releases/v1.0.5-hst-pdf-draft.md`.
+
+## Kiểm thử
+
+| Mức | Kết quả |
+|---|---|
+| CppUnit `CppunitTest_xmlsecurity_pdfsigning` (thêm `hstpdfedit.cxx`, 12 ca), build queue Linux `q261202-161646-668d` | Đạt (cả 44 ca của target). Ghép 10 và 100 ảnh. JPEG nằm nguyên byte trong PDF. EXIF 1/3/6/8 được PDFium vẽ đúng góc, cả khi giữ nguyên lẫn khi nén lại. PNG có alpha. Xóa, di chuyển, xoay, chèn trang trống, chèn trang từ PDF khác, trích trang. 8 loại tệp mã hóa vẫn còn `/Encrypt` sau khi lưu, còn mật khẩu người dùng thì vẫn phải nhập. Bit quyền. Tệp đã ký: byte cũ là tiền tố, chữ ký thành "một phần tài liệu". Lịch sử 20 bước. Ghi an toàn: kiểm tra hỏng thì tệp gốc không đổi, tệp chỉ đọc bị từ chối. |
+| Đỏ rồi xanh | Lần chạy `q261202-145818-a102` đỏ đúng một ca: tệp RC4-40 bit (R2) không có quyền sửa vẫn mở được để sửa, vì R2 luôn bật bit 9–12. Đã sửa cách đọc quyền theo revision, lần sau xanh. Các test patch Python (`test_pdf_pages_images_patch.py`, `test_pdf_open.py`) đều đỏ trên bản cũ rồi xanh. |
+| Runtime Linux `tests/runtime/check-pdf-page-edit.py` (deb tham chiếu cộng overlay build) | Đạt 6/6. Tạo PDF từ 10 và 100 ảnh. Ảnh điện thoại EXIF 6 ra trang dọc, dấu ở góc phải trên. Xóa, di chuyển, xoay, chèn trống, chèn ảnh "như trang đang chọn", thay trang, hoàn tác/làm lại rồi Lưu ghi đè, ra 7 trang, trang 2 `rot 90`, không có tệp tạm sót lại. Trích 2 trang. Tệp AES-256 có mật khẩu người dùng sau khi lưu vẫn cần "mo". |
+| Mở bằng trình đọc khác | `pdfinfo` và `pdftoppm` (poppler) cùng `pypdf` ở chế độ strict đọc đúng mọi tệp kết quả (số trang, `/Rotate`, mã hóa). Máy không có `qpdf`, nên script tự chạy `qpdf --check` khi nào có. |
+| `gla11y` (xmlsec, cùng tham số với build) | 0 lỗi nặng. |
+| Bộ unit Python đầy đủ (3399 ca) | 3 ca hỏng, không ca nào do nhánh này. Một ca thiếu icon theme ở đường dẫn pristine. Một ca đo thời gian (`test_citation_engine` 1,008 s so với ngưỡng 1 s). Một ca `test_pdf_open.test_the_hold_refuses_termination` hỏng khi chạy chung vì module khác thay stub `uno`, chạy riêng thì đạt (ca này đã có từ trước). |
+
+## Ảnh nghiệm thu
+
+Linux (Xvfb, giao diện sáng, plugin gen; 125 % bằng `SAL_FORCEDPI=120`) trong `plans/reports/assets/hst-pdf-images-pages/`:
+`linux-100-1-trang-da-chon.png`, `linux-100-2-menu-trang.png`, `linux-100-3-tao-pdf-tu-anh.png`, `linux-100-4-hoi-luu.png` và bộ `linux-125-*` tương ứng. Các ảnh này cho thấy: chọn 2 trang, trang 2 đã xoay, nút Lưu sáng và thanh trạng thái ghi "Có thay đổi trang chưa lưu"; menu chuột phải trên ảnh thu nhỏ; hộp thoại "Tạo PDF từ ảnh"; câu hỏi "Lưu các thay đổi trang vào …" với Ghi đè tệp / Lưu bản sao / Hủy.
+
+WINDOWS_SHOTS
+
+## Việc chưa xong / lưu ý
+
+- Bản Linux dùng để chạy runtime là deb `feat_light-default-1.0.5` cộng overlay `pdfium,xmlsecurity` của nhánh này. Overlay không có `services.rdb`, nên dịch vụ `PdfFromImages` (đường đi từ hộp thoại mở của HST PDF khi chọn ảnh) chưa chạy được trên Linux. Phần Python của đường này có unit test, còn phần C++ được kiểm trên Windows với MSI đầy đủ (xem trên).
+- Trên Xvfb không có trình quản lý cửa sổ, cú nhấp chuột phải đầu tiên vào cửa sổ chưa được kích hoạt không mở menu. Sau một cú nhấp trái thì mở bình thường, và Shift+F10 cũng mở được. Đây là đặc điểm của Xvfb, không phải lỗi của tính năng.
+- Trang trích ra là một tài liệu PDF mới nên không có mật khẩu. Bản thiết kế và trợ giúp đều đã ghi rõ điều này. Muốn giữ mật khẩu thì dùng "Lưu bản sao" rồi xóa bớt trang.
+- Sửa thêm một lỗi có từ trước: hộp nhập mật khẩu của HST PDF (khi mở tệp, khi nhập mật khẩu quyền lúc ký) đòi tối thiểu 5 ký tự, nên tệp PDF có mật khẩu ngắn không mở được. Nay nhận từ 1 ký tự. Trình xem cũng nhận mật khẩu truyền kèm lúc mở (`Password` trong MediaDescriptor).
+
+## Câu hỏi còn mở
+
+1. Có cần gộp/tách tệp PDF ngay ở 1.0.5 không? Hiện "Chèn trang từ PDF khác" mới có ở lõi (`insertPagesFrom`) và đang dùng cho chèn ảnh; chưa có lệnh "Chèn tệp PDF…" hay "Tách" trên giao diện.
+2. Trang trích ra hiện là tệp không có mật khẩu. Nếu tệp gốc có mật khẩu, có nên hỏi người dùng trước khi trích, hoặc chặn trích khi tệp không cho phép sao chép nội dung không?
+3. Nút **Lưu** đang ở nhóm Mở/In/Lưu bản sao của thanh công cụ. Chủ dự án có muốn nút này chỉ hiện khi có thay đổi không? Hiện nút luôn hiện nhưng bị làm mờ khi chưa có gì để lưu.
