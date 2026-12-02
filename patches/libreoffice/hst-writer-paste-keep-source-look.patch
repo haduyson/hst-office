@@ -1,0 +1,250 @@
+test only: the save-as template test before the fix
+---
+diff --git a/sw/CppunitTest_sw_hst_paste_keep_source_look.mk b/sw/CppunitTest_sw_hst_paste_keep_source_look.mk
+new file mode 100644
+index 0000000..8b58bf3
+--- /dev/null
++++ b/sw/CppunitTest_sw_hst_paste_keep_source_look.mk
+@@ -0,0 +1,67 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# SPDX-License-Identifier: LicenseRef-HST-Proprietary
++# Copyright (C) HASON TECH. HST Office.
++#
++# Text copied from one Writer document into another keeps the look its styles gave it.
++
++$(eval $(call gb_CppunitTest_CppunitTest,sw_hst_paste_keep_source_look))
++
++$(eval $(call gb_CppunitTest_use_common_precompiled_header,sw_hst_paste_keep_source_look))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,sw_hst_paste_keep_source_look, \
++    sw/qa/extras/hst/hstpastekeepsourcelook \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,sw_hst_paste_keep_source_look, \
++    comphelper \
++    cppu \
++    cppuhelper \
++    editeng \
++    sal \
++    sfx \
++    sot \
++    subsequenttest \
++    svl \
++    svt \
++    svxcore \
++    sw \
++    swqahelper \
++    test \
++    tl \
++    unotest \
++    utl \
++    vcl \
++))
++
++$(eval $(call gb_CppunitTest_use_externals,sw_hst_paste_keep_source_look,\
++    boost_headers \
++    libxml2 \
++))
++
++$(eval $(call gb_CppunitTest_set_include,sw_hst_paste_keep_source_look,\
++    -I$(SRCDIR)/sw/inc \
++    -I$(SRCDIR)/sw/source/core/inc \
++    -I$(SRCDIR)/sw/source/uibase/inc \
++    -I$(SRCDIR)/sw/qa/inc \
++    $$(INCLUDE) \
++))
++
++$(eval $(call gb_CppunitTest_use_api,sw_hst_paste_keep_source_look,\
++    udkapi \
++    offapi \
++    oovbaapi \
++))
++
++$(eval $(call gb_CppunitTest_use_ure,sw_hst_paste_keep_source_look))
++$(eval $(call gb_CppunitTest_use_vcl,sw_hst_paste_keep_source_look))
++
++$(eval $(call gb_CppunitTest_use_rdb,sw_hst_paste_keep_source_look,services))
++
++$(eval $(call gb_CppunitTest_use_configuration,sw_hst_paste_keep_source_look))
++
++$(eval $(call gb_CppunitTest_use_uiconfigs,sw_hst_paste_keep_source_look,\
++    modules/swriter \
++))
++
++# vim: set noet sw=4 ts=4:
+diff --git a/sw/Module_sw.mk b/sw/Module_sw.mk
+index 8a06901..a32073b 100644
+--- a/sw/Module_sw.mk
++++ b/sw/Module_sw.mk
+@@ -115,6 +115,7 @@ $(eval $(call gb_Module_add_slowcheck_targets,sw,\
+     CppunitTest_sw_hst_merge_result_pages \
+     CppunitTest_sw_hst_equation_shortcut \
+     CppunitTest_sw_hst_html_paste \
++    CppunitTest_sw_hst_paste_keep_source_look \
+     CppunitTest_sw_ooxmllinks \
+     CppunitTest_sw_ooxmlw14export \
+     CppunitTest_sw_ooxmlencryption \
+diff --git a/sw/qa/extras/hst/hstpastekeepsourcelook.cxx b/sw/qa/extras/hst/hstpastekeepsourcelook.cxx
+new file mode 100644
+index 0000000..b05c4dd
+--- /dev/null
++++ b/sw/qa/extras/hst/hstpastekeepsourcelook.cxx
+@@ -0,0 +1,157 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * Part of HST Office. This file is HST's own work and is not covered by the MPL.
++ */
++
++#include <swmodeltestbase.hxx>
++
++#include <com/sun/star/beans/XPropertySet.hpp>
++#include <com/sun/star/container/XEnumerationAccess.hpp>
++#include <com/sun/star/frame/XComponentLoader.hpp>
++#include <com/sun/star/style/XStyleFamiliesSupplier.hpp>
++#include <com/sun/star/text/XText.hpp>
++#include <com/sun/star/text/XTextDocument.hpp>
++#include <com/sun/star/text/XTextRange.hpp>
++#include <com/sun/star/util/XCloseable.hpp>
++
++#include <docsh.hxx>
++#include <fmtcol.hxx>
++#include <ndtxt.hxx>
++#include <unotxdoc.hxx>
++#include <wrtsh.hxx>
++
++namespace
++{
++/// Text copied from one document into another keeps the look its paragraph style gave it in the
++/// source (the reference suite's default "Keep Source Formatting" between documents), when the
++/// target has a style of the same name with another font; direct formatting is kept as before,
++/// and the clipboard itself is left unchanged.
++class HstPasteKeepSourceLookTest : public SwModelTestBase
++{
++public:
++    HstPasteKeepSourceLookTest()
++        : SwModelTestBase(u"/sw/qa/extras/hst/data/"_ustr)
++    {
++    }
++
++protected:
++    /// Font name and height of the text portion holding rText in xDoc.
++    static std::pair<OUString, float> fontOf(const uno::Reference<lang::XComponent>& xDoc,
++                                             std::u16string_view rText)
++    {
++        uno::Reference<text::XTextDocument> xTextDoc(xDoc, uno::UNO_QUERY_THROW);
++        uno::Reference<container::XEnumerationAccess> xParas(xTextDoc->getText(),
++                                                             uno::UNO_QUERY_THROW);
++        uno::Reference<container::XEnumeration> xParaEnum = xParas->createEnumeration();
++        while (xParaEnum->hasMoreElements())
++        {
++            uno::Reference<container::XEnumerationAccess> xPara(xParaEnum->nextElement(),
++                                                                uno::UNO_QUERY_THROW);
++            uno::Reference<container::XEnumeration> xRuns = xPara->createEnumeration();
++            while (xRuns->hasMoreElements())
++            {
++                uno::Reference<text::XTextRange> xRun(xRuns->nextElement(), uno::UNO_QUERY_THROW);
++                if (xRun->getString().indexOf(rText) < 0)
++                    continue;
++                uno::Reference<beans::XPropertySet> xProps(xRun, uno::UNO_QUERY_THROW);
++                return { xProps->getPropertyValue(u"CharFontName"_ustr).get<OUString>(),
++                         xProps->getPropertyValue(u"CharHeight"_ustr).get<float>() };
++            }
++        }
++        return { OUString(), 0 };
++    }
++
++    /// The source: its default paragraph style is Arial 16 (as a Word document's Normal style).
++    rtl::Reference<SwDoc> copySource()
++    {
++        createSwDoc();
++        uno::Reference<style::XStyleFamiliesSupplier> xFamilies(mxComponent, uno::UNO_QUERY_THROW);
++        uno::Reference<beans::XPropertySet> xStandard(
++            xFamilies->getStyleFamilies()->getByName(u"ParagraphStyles"_ustr).get<uno::Reference<container::XNameAccess>>()->getByName(u"Standard"_ustr),
++            uno::UNO_QUERY_THROW);
++        xStandard->setPropertyValue(u"CharFontName"_ustr, uno::Any(u"Arial"_ustr));
++        xStandard->setPropertyValue(u"CharHeight"_ustr, uno::Any(float(16)));
++        SwWrtShell* pWrtShell = getSwDocShell()->GetWrtShell();
++        pWrtShell->Insert(u"Styled source text"_ustr);
++        pWrtShell->SelAll();
++        rtl::Reference<SwDoc> xClpDoc(new SwDoc());
++        xClpDoc->SetClipBoard(true);
++        pWrtShell->Copy(*xClpDoc);
++        return xClpDoc;
++    }
++
++    /// A new text document (Liberation Serif / Times New Roman 12 in its "Standard" style).
++    uno::Reference<lang::XComponent> newTarget()
++    {
++        uno::Reference<frame::XComponentLoader> xLoader(mxDesktop, uno::UNO_QUERY_THROW);
++        return uno::Reference<lang::XComponent>(
++            xLoader->loadComponentFromURL(u"private:factory/swriter"_ustr, u"_blank"_ustr, 0, {}),
++            uno::UNO_QUERY_THROW);
++    }
++
++    static SwWrtShell* shellOf(const uno::Reference<lang::XComponent>& xDoc)
++    {
++        SwXTextDocument* pTextDoc = dynamic_cast<SwXTextDocument*>(xDoc.get());
++        CPPUNIT_ASSERT(pTextDoc);
++        return pTextDoc->GetDocShell()->GetWrtShell();
++    }
++
++    static void close(const uno::Reference<lang::XComponent>& xDoc)
++    {
++        uno::Reference<util::XCloseable>(xDoc, uno::UNO_QUERY_THROW)->close(true);
++    }
++};
++
++CPPUNIT_TEST_FIXTURE(HstPasteKeepSourceLookTest, testPasteIntoNewDocument)
++{
++    rtl::Reference<SwDoc> xClpDoc = copySource();
++    uno::Reference<lang::XComponent> xTarget = newTarget();
++    shellOf(xTarget)->Paste(*xClpDoc);
++
++    const auto [aFont, fHeight] = fontOf(xTarget, u"Styled source text");
++    close(xTarget);
++    // without the fix the text took the target's style: the default font, 12 pt
++    CPPUNIT_ASSERT_EQUAL(u"Arial"_ustr, aFont);
++    CPPUNIT_ASSERT_EQUAL(16.0f, fHeight);
++}
++
++CPPUNIT_TEST_FIXTURE(HstPasteKeepSourceLookTest, testPasteIntoExistingParagraph)
++{
++    rtl::Reference<SwDoc> xClpDoc = copySource();
++    uno::Reference<lang::XComponent> xTarget = newTarget();
++    SwWrtShell* pTarget = shellOf(xTarget);
++    pTarget->Insert(u"Before after"_ustr);
++    pTarget->Left(SwCursorSkipMode::Chars, /*bSelect=*/false, 5, /*bBasicCall=*/false);
++    pTarget->Paste(*xClpDoc);
++
++    const auto [aFont, fHeight] = fontOf(xTarget, u"Styled source text");
++    const auto [aOwnFont, fOwnHeight] = fontOf(xTarget, u"Before");
++    close(xTarget);
++    CPPUNIT_ASSERT_EQUAL(u"Arial"_ustr, aFont);
++    CPPUNIT_ASSERT_EQUAL(16.0f, fHeight);
++    // the target's own text keeps its look
++    CPPUNIT_ASSERT(aOwnFont != u"Arial"_ustr);
++    CPPUNIT_ASSERT(fOwnHeight != 16.0f);
++}
++
++CPPUNIT_TEST_FIXTURE(HstPasteKeepSourceLookTest, testClipboardUnchanged)
++{
++    rtl::Reference<SwDoc> xClpDoc = copySource();
++    uno::Reference<lang::XComponent> xTarget = newTarget();
++    shellOf(xTarget)->Paste(*xClpDoc);
++    close(xTarget);
++
++    SwNodes& rNodes = xClpDoc->GetNodes();
++    for (SwNodeOffset n(0); n < rNodes.Count(); ++n)
++        if (const SwTextNode* pNode = rNodes[n]->GetTextNode())
++            CPPUNIT_ASSERT(!pNode->HasSwAttrSet()
++                           || pNode->GetSwAttrSet().GetItemState(RES_CHRATR_FONT, false)
++                                  != SfxItemState::SET);
++}
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
