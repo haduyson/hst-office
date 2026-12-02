@@ -8,8 +8,8 @@ extensions/vn-admin-documents/logic/nd30-layout.js and re-validated against the 
 """
 from . import nd30_forms, nd30_heading, nd30_party, nd30_signature
 from .data_files import load_data
-from .nd30 import get_type, profile_rules
-from .nd30_blocks import body_blocks, lines_of
+from .nd30 import FIELD_KEYS, get_type, profile_rules
+from .nd30_blocks import body_blocks, classify, lines_of
 from .nd30_portable import portable_blocks  # noqa: F401  (the renderers import it from here)
 
 ATTACHED = {"qd": ("[TÊN LOẠI VĂN BẢN]", "(Kèm theo Quyết định số [số]/QĐ-[viết tắt CQ] ngày [ngày] tháng [tháng] năm [năm] của [cơ quan])"),
@@ -21,8 +21,36 @@ def skeleton(t):
     return load_data("skeletons-%s.json" % t["group"])[t["id"]]
 
 
+def has_authority(t):
+    """True when the body of type `t` opens with the issuing authority (forms 1.2, 1.1: QUYẾT ĐỊNH, NGHỊ QUYẾT)."""
+    try:
+        lines = skeleton(t)
+    except KeyError:
+        return False
+    return any(isinstance(line, str) and classify(line)[0] == "authority" for line in lines)
+
+
+def field_keys(t):
+    """The wizard fields type `t` uses: "kinhGui" only when it addresses someone, "authority" only when its body opens
+    with the issuing authority; every other field always."""
+    hidden = set() if (t or {}).get("kinhGui") else {"kinhGui"}
+    if not (t and has_authority(t)):
+        hidden.add("authority")
+    return [key for key in FIELD_KEYS if key not in hidden]
+
+
+def _with_authority(t, lines, fields):
+    """`lines` with the wizard's "Thẩm quyền ban hành" (in capitals) as the authority line: it takes the place of the
+    placeholder or of an authority line typed first in the body, else it goes first."""
+    value = " ".join(lines_of(fields.get("authority"))).upper()
+    if not value or not has_authority(t):
+        return lines
+    first_is_authority = bool(lines) and isinstance(lines[0], str) and classify(lines[0])[0] == "authority"
+    return ["@authority " + value] + list(lines[1:] if first_is_authority else lines)
+
+
 def _body(t, fields, d):
-    return body_blocks(lines_of(fields.get("body")) or skeleton(t), d)
+    return body_blocks(_with_authority(t, lines_of(fields.get("body")) or skeleton(t), fields), d)
 
 
 def _attached(t, fields, d, text_mm):
