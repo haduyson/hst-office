@@ -39,6 +39,13 @@ def insert_position(commands):
     return len(commands)
 
 
+def insert_item(settings, position, item):
+    """settings.insertByIndex with the item typed as the container wants it: a tuple of PropertyValue goes over the
+    bridge as a sequence of any, which the status bar container refuses."""
+    import uno
+    uno.invoke(settings, "insertByIndex", (position, uno.Any("[]com.sun.star.beans.PropertyValue", tuple(item))))
+
+
 def migrate(manager):
     """Adds the view buttons to the customized Sheets status bar of `manager` (the module's
     XModuleUIConfigurationManager2); returns "default", "present", "no-default-item" or "added"."""
@@ -54,7 +61,7 @@ def migrate(manager):
     item = next((i for i in items if command_of(i) == VIEW_BUTTONS), None)
     if item is None:
         return "no-default-item"  # an office without the buttons: nothing to copy
-    settings.insertByIndex(position, item)
+    insert_item(settings, position, item)
     manager.replaceSettings(STATUSBAR, settings)
     manager.store()
     return "added"

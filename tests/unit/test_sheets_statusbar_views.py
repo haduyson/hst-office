@@ -7,11 +7,18 @@ default so Ghi macro stands in Nhà phát triển > Mã (StartupDefaults.xcu).""
 from collections import namedtuple
 import os
 import re
+import sys
+import types
 import unittest
+from unittest import mock
 
 import _paths
 import uno_stubs  # noqa: F401 - the job module imports unohelper and the task interfaces
 from hst_office import sheets_statusbar_views as sv
+
+INSERT_ITEM = sv.insert_item
+# the module types the inserted item for the bridge (test_item_typed_for_the_bridge); the fake takes it as it is
+sv.insert_item = lambda settings, position, item: settings.insertByIndex(position, item)
 
 Prop = namedtuple("Prop", "Name Value")
 
@@ -109,6 +116,16 @@ class SheetsStatusbarViews(unittest.TestCase):
         manager = Manager([item(".uno:ZoomSlider")], shipped=[item(".uno:ZoomSlider")])
         self.assertEqual(sv.migrate(manager), "no-default-item")
         self.assertEqual(manager.stored, 0)
+
+    def test_item_typed_for_the_bridge(self):
+        # a tuple of PropertyValue would cross as a sequence of any, which the container refuses
+        calls = []
+        fake = types.SimpleNamespace(Any=lambda type_name, value: (type_name, value),
+                                     invoke=lambda target, method, args: calls.append((target, method, args)))
+        with mock.patch.dict(sys.modules, {"uno": fake}):
+            INSERT_ITEM("container", 2, list(SHIPPED[2]))
+        self.assertEqual(calls, [("container", "insertByIndex",
+                                  (2, ("[]com.sun.star.beans.PropertyValue", SHIPPED[2])))])
 
     def test_registered_to_run_at_every_start(self):
         ext = os.path.join(_paths.ROOT, "extensions", "hst-vietnamese-tools")
