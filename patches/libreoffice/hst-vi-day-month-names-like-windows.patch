@@ -200,7 +200,7 @@ Test: CppunitTest_svl_hst_vi_date_names
 +# vim: set noet sw=4:
 --- /dev/null
 +++ b/svl/qa/unit/hstvidatenames.cxx
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,115 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -258,8 +258,9 @@ Test: CppunitTest_svl_hst_vi_date_names
 +        SvNumFormatType nType = SvNumFormatType::ALL;
 +        sal_uInt32 nKey = 0;
 +        OUString aCode(rCode);
-+        CPPUNIT_ASSERT_MESSAGE(rCode.toUtf8().getStr(),
-+                               aFormatter.PutEntry(aCode, nCheckPos, nType, nKey, eCodeLang));
++        // false with the key of the existing entry when the code is a built-in format
++        aFormatter.PutEntry(aCode, nCheckPos, nType, nKey, eCodeLang);
++        CPPUNIT_ASSERT_EQUAL_MESSAGE(rCode.toUtf8().getStr(), sal_Int32(0), nCheckPos);
 +        OUString aOut;
 +        const Color* pColor = nullptr;
 +        aFormatter.GetOutputString(fDate, nKey, aOut, &pColor);
