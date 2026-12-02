@@ -72,13 +72,14 @@ is centred on its capitals.
      /** Everything until the matching Restore() is drawn at fOpacity (0..1), composited as one layer. */
 --- a/sfx2/inc/startcenter/hststartcenterwindow.hxx
 +++ b/sfx2/inc/startcenter/hststartcenterwindow.hxx
-@@ -127,6 +127,10 @@
+@@ -127,6 +127,11 @@
      /// the search entry's own font, and the share of it shown (below 1 when the Start Center shrinks)
      std::optional<vcl::Font> moSearchFont;
      double mfSearchFont = 1.0;
-+    /** How far the entry is moved down so that its letters, not its line, are centred on the field
-+        (pixels; measured once per font). */
-+    tools::Long mnSearchInkShift = 0;
++    /** The entry's line height and the middle of its capitals' ink within the line (pixels;
++        measured once per font): its letters, not its line, are centred on the field. */
++    tools::Long mnSearchLine = 0;
++    double mfSearchInkCentre = 0;
 +    bool mbSearchInkMeasured = false;
  };
  
@@ -644,7 +645,7 @@ is centred on its capitals.
  #include <vcl/weld/Builder.hxx>
  #include <vcl/weld/Container.hxx>
  #include <vcl/weld/Entry.hxx>
-@@ -434,8 +437,32 @@
+@@ -434,8 +437,42 @@
                                            1, static_cast<tools::Long>(aFont.GetFontSize().Height() * fFont + 0.5))));
          mxSearch->set_font(aFont);
          mfSearchFont = fFont;
@@ -658,7 +659,7 @@ is centred on its capitals.
 +        // so its text sat high in the field. The capitals' ink, measured, gives the shift that
 +        // centres the band from the baseline to the capitals' top, as the canvas centres its text.
 +        mbSearchInkMeasured = true;
-+        mnSearchInkShift = 0;
++        mnSearchLine = 0;
 +        // measured in pixels with the font at its pixel size, as the entry draws it (a point is a
 +        // third more than a pixel: measuring in points misplaces the ink by up to a pixel)
 +        ScopedVclPtrInstance<VirtualDevice> xDev(*mxSearchHost->GetOutDev());
@@ -670,11 +671,21 @@ is centred on its capitals.
 +        tools::Rectangle aInk;
 +        if (xDev->GetTextBoundRect(aInk, u"H"_ustr) && !aInk.IsEmpty())
 +        {
-+            const double fInkCentre = (aInk.Top() + aInk.Bottom() + 1) / 2.0;
-+            mnSearchInkShift = static_cast<tools::Long>(std::lround(xDev->GetTextHeight() / 2.0 - fInkCentre));
++            mnSearchLine = xDev->GetTextHeight();
++            mfSearchInkCentre = (aInk.Top() + aInk.Bottom() + 1) / 2.0;
 +        }
 +    }
-+    mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft() + Point(0, mnSearchInkShift), L.aSearchText.GetSize());
++    // the entry fills its slot and puts its line at (height - line) / 2, whole pixels; the slot
++    // moves by the one rounding that brings the capitals' middle to the field's own middle
++    tools::Long nShift = 0;
++    if (mnSearchLine > 0)
++    {
++        const tools::Long nH = L.aSearchText.GetHeight();
++        const double fInk = L.aSearchText.Top() + (nH - mnSearchLine) / 2 + mfSearchInkCentre;
++        const double fField = L.aSearch.Top() + L.aSearch.GetHeight() / 2.0;
++        nShift = static_cast<tools::Long>(std::lround(fField - fInk));
++    }
++    mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft() + Point(0, nShift), L.aSearchText.GetSize());
      // the pinned files have their own card again once the window is wide enough
      if (L.bShowRight && mxCanvas->GetModel().bPinnedOnly)
      {
