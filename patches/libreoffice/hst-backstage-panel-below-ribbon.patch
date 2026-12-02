@@ -1,4 +1,5 @@
-HST Office: the File panel starts below the ribbon when there is no document tab strip (Print page buttons no longer hidden).
+HST Office: the File panel starts below the ribbon and its pages scroll when the window is too small (no control of the
+Print page hidden or cut off).
 
 User reports (Windows 1.0.4, HST Sheets, English UI): on File ▸ Print the first row of the Print page showed only the
 bottom edge of its buttons, under the "Good afternoon / File · <document>" title band, and the File panel's first
@@ -10,14 +11,24 @@ edge (the page title, the Print page's buttons: the ribbon body's 106 logical px
 title band, on every page of the panel and every platform. With the document tab strip the panel already started below
 it and was whole.
 
+A window narrower than a page (a narrow window, a small screen, 125 % or 150 %) squeezed the page's boxes past their
+size: the Print page's preview lost its page navigation (first, previous, page number, next, last), "Cả trang" and
+"Thuộc tính" were cut at the panel's edge, below about 900 px nothing of the preview's row showed. The pages are now in
+a scrolled window: they fill the panel when it is large enough and scroll when it is not, so every control can be
+reached.
+
 - sfx2/source/backstage/hstbackstageplacement.hxx: panelTop, the drop edge but never above the parent window's top.
 - sfx2/source/backstage/hstbackstagewindow.cxx (BackstageWindow::GetPlacement): the panel's top is clamped to the
   client window's top, so its height ends at the window's bottom and the banner, now above it, leaves the panel the
   window's width as below the document tab strip.
+- sfx2/uiconfig/ui/hstbackstage.ui: "content" (the pages and the footer) is inside a GtkScrolledWindow and a
+  GtkViewport (automatic scroll bars, no frame); the ids, the colours (the code paints "content") and the pages are
+  unchanged.
 
 License: these upstream-derived files remain under their original license (MPL-2.0).
-Test: tests/unit/test_backstage_panel_placement.py; tests/runtime/check-backstage-print-fits.py (document tabs off
-and on: the panel and the Print page's first row lie inside the visible part of the document window).
+Test: tests/unit/test_backstage_panel_placement.py; tests/runtime/check-backstage-panel-visible.py (document tabs off
+and on, window sizes from 640 px wide to maximized: the panel, the Print page's title and first row lie inside the
+visible part of the document window, its other controls too or in the scrolled pages).
 ---
 --- a/sfx2/source/backstage/hstbackstageplacement.hxx
 +++ b/sfx2/source/backstage/hstbackstageplacement.hxx
@@ -52,3 +63,40 @@ and on: the panel and the Print page's first row lie inside the visible part of 
      // the anchor is in the coordinates of the window behind m_pFrameWeld: GTK takes them in the
      // frame window (GtkInstancePopover), the other plugins in the frame window's client window
      // (SalFrame::GetFrameWeld, SalInstancePopover)
+--- a/sfx2/uiconfig/ui/hstbackstage.ui
++++ b/sfx2/uiconfig/ui/hstbackstage.ui
+@@ -340,6 +340,23 @@
+       </packing>
+     </child>
+     <child>
++      <!-- the pages scroll when the window is too small for them (a narrow or small window, a large scale): without
++           the scrolled window the boxes were squeezed past their size and controls lay outside the panel, cut off.
++           The page boxes below keep the indentation they had outside it. -->
++      <object class="GtkScrolledWindow" id="contentscroll">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="hexpand">True</property>
++        <property name="vexpand">True</property>
++        <property name="hscrollbar-policy">automatic</property>
++        <property name="vscrollbar-policy">automatic</property>
++        <property name="shadow-type">none</property>
++        <child>
++          <object class="GtkViewport" id="contentview">
++            <property name="visible">True</property>
++            <property name="can-focus">False</property>
++            <property name="shadow-type">none</property>
++            <child>
+       <object class="GtkBox" id="content">
+         <property name="visible">True</property>
+         <property name="can-focus">False</property>
+@@ -2102,6 +2119,10 @@
+           </packing>
+         </child>
+       </object>
++            </child>
++          </object>
++        </child>
++      </object>
+       <packing>
+         <property name="expand">True</property>
+         <property name="fill">True</property>

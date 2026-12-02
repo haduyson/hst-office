@@ -8,10 +8,10 @@ ribbon's tab row and lose its top (the page title, "In", "Hủy", "Quay lại", 
 
 In a visible office (Linux: an X display, SAL_USE_VCLPLUGIN=gen; Windows: the test user's own session at the scaling
 under test), per application, with document tabs off and on, per window size (client pixels, e.g. 16:9, 16:10, 4:3,
-21:9, narrow and tall), then maximized and after a minimize and restore: .uno:Print opens the Print page; the panel
-and the page's controls must lie inside the document window's client area and on the screen's work area
-(positions of the UITest service, AbsPosition: the client window's pixels; Windows: the window's frame and its
-monitor's work area from Win32). One JSON line per case with the measurements goes to --out/cases.jsonl.
+21:9, narrow and tall), then maximized and after a minimize and restore: .uno:Print opens the Print page; the panel,
+the page's title and first row lie inside the client area and the window on its monitor's work area; the other
+controls too or in the pages' scrolled window. AbsPosition (UITest) is relative to the native window; Windows: frame
+and work area from Win32. One JSON line per case with the measurements goes to --out/cases.jsonl.
 Usage: <office python> check-backstage-panel-visible.py --soffice PATH --out DIR [--shot CMD] [--apps swriter,scalc]
        [--sizes 1280x720,1366x768] [--tabs off,on] [--states normal,maximized,restored] [--appearance light|dark]
        [--ui-locale vi|en-US] (the locale is set in the profile, then the office starts again)
@@ -23,20 +23,19 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-_SPEC = importlib.util.spec_from_file_location("cancel_back", os.path.join(HERE, "check-backstage-print-cancel-back.py"))
+_SPEC = importlib.util.spec_from_file_location("cb", os.path.join(HERE, "check-backstage-print-cancel-back.py"))
 CB = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(CB)
 
 MISC = "/org.openoffice.Office.Common/Misc"
 APP_KEYS = {"swriter": "Writer", "scalc": "Calc", "simpress": "Impress"}
-# the panel, the page's title and first row, the printer's choice, the bottom row and the preview's buttons
-WIDGETS = ("panel", "printtitle", "ok", "cancel", "back", "copycount", "setup", "pagesetup", "moreoptions",
-           "btnFirst", "forward", "zoomfit")
+WIDGETS = ("panel", "contentscroll", "printtitle", "ok", "cancel", "back", "copycount", "setup", "pagesetup",
+           "moreoptions", "btnFirst", "forward", "zoomfit")
 FIRST_ROW = ("ok", "cancel", "back")
+ALWAYS = FIRST_ROW + ("panel", "contentscroll", "printtitle")  # visible without scrolling
 SIZES = "1280x720,1366x768,1440x900,1024x768,1720x720,800x1000"
 
 
@@ -85,10 +84,8 @@ def win32_frame_and_work_area(container):
 
 
 def measure(office, container):
-    """{id: [left, top, right, bottom]} of the page's controls and the client area, in the client's pixels."""
     window = CB.panel_window(office)
-    size = CB.BASE.state(window)["Size"].split("x")
-    result = {"client": [0, 0, int(size[0]), int(size[1])]}
+    result = {"client": rect(window)}  # AbsPosition is relative to the native window (Windows: its frame too)
     result["frame"], result["work_area"] = win32_frame_and_work_area(container)
     for oid in WIDGETS:
         try:
@@ -107,10 +104,14 @@ def judge(case, boxes):
     for oid in WIDGETS:
         box = boxes[oid]
         if box is None:
-            CB.check(oid not in FIRST_ROW + ("panel", "printtitle"), f"{label}: {oid} is on the page")
+            CB.check(oid not in ALWAYS, f"{label}: {oid} is on the page")
             continue
-        ok = client[0] <= box[0] and box[2] <= client[2] and client[1] <= box[1] and box[3] <= client[3]
-        CB.check(ok, f"{label}: {oid} {box} inside the visible area {client}")
+        right = box[2] <= client[2] or oid == "printtitle"  # a left-aligned label as wide as the page
+        ok = right and client[0] <= box[0] and client[1] <= box[1] <= box[3] <= client[3]
+        # past the visible area a control of the pages is reached by scrolling them; the first row never needs it
+        scrolled = not ok and oid not in ALWAYS and bool(boxes["contentscroll"])
+        CB.check(ok or scrolled, f"{label}: {oid} {box} inside the visible area {client}"
+                 + (" (in the scrolled pages)" if scrolled else ""))
 
 
 def run_case(office, frame, case, out, shot):
@@ -154,7 +155,7 @@ def start(args, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soffice", required=True)
-    parser.add_argument("--out", default=tempfile.mkdtemp(prefix="hst-bspanel-visible-"))
+    parser.add_argument("--out", required=True)
     parser.add_argument("--shot", help="screenshot command with {} for the file")
     parser.add_argument("--apps", default="swriter,scalc,simpress")
     parser.add_argument("--sizes", default=SIZES)
@@ -163,8 +164,7 @@ def main():
     parser.add_argument("--appearance", choices=("light", "dark"), default="light")
     parser.add_argument("--ui-locale")
     args = parser.parse_args()
-    out = os.path.abspath(args.out)
-    os.makedirs(out, exist_ok=True)
+    os.makedirs(out := os.path.abspath(args.out), exist_ok=True)
     shot = lambda name: args.shot and subprocess.run(args.shot.format(os.path.join(out, name)), shell=True)  # noqa
     office = start(args, out)
     try:
