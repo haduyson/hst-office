@@ -1,0 +1,171 @@
+HST Office opens in the light appearance (owner decision 2026-12-02).
+
+- New profiles: Tools > Options > HST Office > Appearance defaults to Light
+  (Office.Common/Appearance/ApplicationAppearance = 1 and
+  Office.UI/ColorScheme/CurrentColorScheme = COLOR_SCHEME_LIBREOFFICE_LIGHT,
+  the values the Options page writes for "Light"), instead of Automatic.
+- Updated profiles: at the first start of this version every profile is set to
+  Light once, whatever it had (Automatic, Dark, Light or a custom theme), before
+  the splash or any window is created. The new flag
+  Office.Common/Appearance/HstLightAppearanceApplied records that it was done, so
+  a later choice of Dark or Automatic (Options page or the View tab button
+  .uno:ChangeTheme) is kept at every following start.
+- The View tab button (.uno:ChangeTheme) switches at the first press: the
+  theme name is cached only while application theming is enabled, so the empty
+  name read as a custom theme and the first press after a start did nothing
+  (only the second switched).
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: tests/unit/test_light_appearance_default.py,
+tests/runtime/check-light-appearance-default.py.
+---
+--- a/officecfg/registry/schema/org/openoffice/Office/Common.xcs
++++ b/officecfg/registry/schema/org/openoffice/Office/Common.xcs
+@@ -4856,47 +4856,54 @@
+       </prop>
+       <prop oor:name="ApplicationAppearance" oor:type="xs:short" oor:nillable="false">
+         <info>
+           <desc>Specifies the application colors.</desc>
+           <label>Application Colors</label>
+         </info>
+         <constraints>
+           <enumeration oor:value="0">
+             <info>
+               <desc>Automatic, following the system settings</desc>
+             </info>
+           </enumeration>
+           <enumeration oor:value="1">
+             <info>
+               <desc>Light</desc>
+             </info>
+           </enumeration>
+           <enumeration oor:value="2">
+             <info>
+               <desc>Dark</desc>
+             </info>
+           </enumeration>
+         </constraints>
+-        <value>0</value>
++        <value>1</value>
++      </prop>
++      <prop oor:name="HstLightAppearanceApplied" oor:type="xs:boolean" oor:nillable="false">
++        <info>
++          <desc>HST Office: true once this profile has been set to the light appearance at the start of the
++          first version that opens in the light appearance. Later choices of the user are kept.</desc>
++        </info>
++        <value>false</value>
+       </prop>
+       <prop oor:name="UseOnlyWhiteDocBackground" oor:type="xs:boolean" oor:nillable="false">
+         <info>
+           <desc>Use only white colors for document background and don't let
+           the theme change it.</desc>
+           <label>Use white document background</label>
+         </info>
+         <value>true</value>
+       </prop>
+       <prop oor:name="UseBmpForAppBack" oor:type="xs:boolean" oor:nillable="false">
+         <info>
+           <desc>Determines whether to use bitmap or color for application background.</desc>
+           <label>Use bitmap for application background</label>
+         </info>
+         <value>false</value>
+       </prop>
+       <prop oor:name="AppBackBmpFileName" oor:type="xs:string" oor:nillable="false">
+         <info>
+           <desc>Determines the bitmap file name for application background.</desc>
+           <label>Application background bitmap file name</label>
+         </info>
+         <value>maple-leaves.jpg</value>
+       </prop>
+--- a/officecfg/registry/data/org/openoffice/Office/UI.xcu
++++ b/officecfg/registry/data/org/openoffice/Office/UI.xcu
+@@ -134,7 +134,7 @@
+   </node>
+   <node oor:name="ColorScheme">
+     <prop oor:name="CurrentColorScheme">
+-      <value>COLOR_SCHEME_LIBREOFFICE_AUTOMATIC</value>
++      <value>COLOR_SCHEME_LIBREOFFICE_LIGHT</value>
+     </prop>
+     <node oor:name="ColorSchemes">
+       <node oor:name="COLOR_SCHEME_LIBREOFFICE_AUTOMATIC" oor:op="replace">
+--- a/desktop/source/app/app.cxx
++++ b/desktop/source/app/app.cxx
+@@ -104,6 +104,7 @@
+ #include <unotools/ucbhelper.hxx>
+ #include <officecfg/Office/Common.hxx>
+ #include <officecfg/Office/Recovery.hxx>
++#include <officecfg/Office/UI.hxx>
+ #include <officecfg/Office/Update.hxx>
+ #include <officecfg/Setup.hxx>
+ #include <osl/file.hxx>
+@@ -131,6 +132,8 @@
+ #include <svtools/fontsubstconfig.hxx>
+ #include <svtools/accessibilityoptions.hxx>
+ #include <svtools/apearcfg.hxx>
++#include <svtools/colorcfg.hxx>
++#include <vcl/themecolors.hxx>
+ #include <vcl/graphicfilter.hxx>
+ #include <vcl/weld/MessageDialog.hxx>
+ #include <vcl/window.hxx>
+@@ -1366,6 +1369,39 @@
+ 
+ static ExecuteGlobals* pExecGlobals = nullptr;
+ static std::chrono::high_resolution_clock::time_point startFuncTp;
++
++namespace {
++
++// HST Office opens in the light appearance. A profile of an earlier version that followed the
++// system (and so often showed the dark UI) or had Dark chosen is set to Light once, at the first
++// start of a version with this default; a new profile gets the same values. The flag keeps every
++// later choice (Dark or Automatic, in Tools > Options or with the View tab button) as the user set it.
++// Runs before the first window is created, so no window is drawn dark and then repainted.
++void applyLightAppearanceOnce()
++{
++    try
++    {
++        if (officecfg::Office::Common::Appearance::HstLightAppearanceApplied::get())
++            return;
++        std::shared_ptr<comphelper::ConfigurationChanges> batch(
++            comphelper::ConfigurationChanges::create());
++        // the values written by Tools > Options > Appearance when "Light" is picked
++        officecfg::Office::Common::Appearance::ApplicationAppearance::set(
++            static_cast<sal_Int16>(AppearanceMode::LIGHT), batch);
++        officecfg::Office::UI::ColorScheme::CurrentColorScheme::set(svtools::LIGHT_COLOR_SCHEME,
++                                                                    batch);
++        officecfg::Office::Common::Appearance::HstLightAppearanceApplied::set(true, batch);
++        batch->commit();
++    }
++    catch (const css::uno::Exception&)
++    {
++        // a read-only or locked setting: keep the appearance the profile has
++        TOOLS_WARN_EXCEPTION("desktop.app", "cannot set the light appearance");
++    }
++}
++
++}
++
+ int Desktop::Main()
+ {
+     std::chrono::high_resolution_clock::time_point startT;
+@@ -1420,6 +1456,8 @@
+ 
+     Translate::SetReadStringHook(ReplaceStringHookProc);
+ 
++    applyLightAppearanceOnce();
++
+     // Startup screen
+ #if !ENABLE_WASM_STRIP_SPLASH
+     OpenSplashScreen();
+--- a/sfx2/source/appl/appserv.cxx
++++ b/sfx2/source/appl/appserv.cxx
+@@ -721,6 +721,10 @@
+         {
+             const SfxStringItem* pNewThemeArg = rReq.GetArg(FN_PARAM_NEW_THEME);
+             OUString sSchemeName = ThemeColors::GetThemeColors().GetThemeName();
++            // The theme name is cached only while application theming is enabled; without it the
++            // empty name read as a custom theme and the first press of the button did nothing.
++            if (sSchemeName.isEmpty())
++                sSchemeName = aEditableConfig.GetCurrentSchemeName();
+             AppearanceMode eAppearnceMode = MiscSettings::GetAppColorMode();
+ 
+             if (!pNewThemeArg)

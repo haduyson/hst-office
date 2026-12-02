@@ -41,10 +41,12 @@ class Watchdog(unittest.TestCase):
 
     def test_last_app_cxx_patch_in_series_and_only_app_cxx(self):
         # Its hunks are written against app.cxx as every earlier patch leaves it, so no later patch may touch
-        # app.cxx; patches of other files may follow it.
+        # app.cxx; patches of other files may follow it. Exception: the light-appearance step at the start of
+        # Desktop::Main, away from the crash handler (test_light_appearance_default.py).
         names = series()
-        later = [name for name in names[names.index(PATCH) + 1:]
-                 if "+++ b/desktop/source/app/app.cxx" in (PATCHES / name).read_text(encoding="utf-8")]
+        away = ("hst-light-appearance-default.patch",)
+        later = [name for name in names[names.index(PATCH) + 1:] if name not in away
+                 and "+++ b/desktop/source/app/app.cxx" in (PATCHES / name).read_text(encoding="utf-8")]
         self.assertEqual(later, [])
         files = re.findall(r"^\+\+\+ b/(\S+)", (PATCHES / PATCH).read_text(encoding="utf-8"), re.M)
         self.assertEqual(files, ["desktop/source/app/app.cxx"])

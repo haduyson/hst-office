@@ -49,7 +49,9 @@ class Series(unittest.TestCase):
         later = names[names.index(PATCH) + 1:]
         files = ("desktop/source/app/app.cxx", "framework/source/services/hstrecoverylist.cxx", "sal/osl/w32/signal.cxx")
         # Builds on this patch's Desktop::Exception and keeps its bounded flush (test_crash_recovery_ui_watchdog.py).
-        builds_on = {"hst-crash-recovery-ui-watchdog.patch": ("desktop/source/app/app.cxx",)}
+        # A light-appearance step at the start of Desktop::Main, away from Desktop::Exception (test_light_appearance_default.py).
+        builds_on = {"hst-crash-recovery-ui-watchdog.patch": ("desktop/source/app/app.cxx",),
+                     "hst-light-appearance-default.patch": ("desktop/source/app/app.cxx",)}
         for name in later:
             text = (PATCHES / name).read_text(encoding="utf-8")
             for path in files:
