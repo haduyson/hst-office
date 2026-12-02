@@ -246,12 +246,65 @@ class MathTypeDoubleClickTest(unittest.TestCase):
         self.assertFalse(self.click.opens_in_mathtype(formula, lambda c: True))
         self.assertFalse(self.click.opens_in_mathtype(self.controller(None), lambda c: True))
 
+    @staticmethod
+    def uno_object(services, **attributes):
+        """A UNO object as Python sees it: only the methods of its interfaces exist (no getShapeType on text)."""
+        return types.SimpleNamespace(supportsService=lambda n: n in services, **attributes)
+
     def test_single_ole_shape(self):
-        shape = types.SimpleNamespace(CLSID=formula_ole.MATHTYPE, getShapeType=lambda: "com.sun.star.drawing.OLE2Shape")
+        shape = self.uno_object({"com.sun.star.drawing.OLE2Shape", "com.sun.star.drawing.Shape"},
+                                CLSID=formula_ole.MATHTYPE, getShapeType=lambda: "com.sun.star.drawing.OLE2Shape")
         shapes = types.SimpleNamespace(supportsService=lambda n: False, getCount=lambda: 1, getByIndex=lambda i: shape)
         self.assertTrue(self.click.opens_in_mathtype(self.controller(shapes), lambda c: True))
         two = types.SimpleNamespace(supportsService=lambda n: False, getCount=lambda: 2, getByIndex=lambda i: shape)
         self.assertFalse(self.click.opens_in_mathtype(self.controller(two), lambda c: True))
+
+    def test_double_click_on_text_or_cells_goes_on(self):
+        # A double-click on a word selects one text range (Writer), on filtered cells one range (Sheets): a one-item
+        # collection whose item is no shape. 1.0.3 and 1.0.4 asked it for its shape type and logged
+        # "AttributeError: getShapeType" on every such double-click.
+        word = self.uno_object({"com.sun.star.text.TextRange"}, String="chữ")
+        cells = self.uno_object({"com.sun.star.sheet.SheetCellRange"})
+        for item, collection in ((word, "com.sun.star.text.TextRanges"), (cells, "com.sun.star.sheet.SheetCellRanges")):
+            selection = self.uno_object({collection}, getCount=lambda: 1, getByIndex=lambda i, item=item: item)
+            controller = self.controller(selection)
+            self.assertEqual("", self.click.selected_class_id(controller))
+            self.assertIsNone(self.click.selected_embedded(controller))
+            self.assertFalse(self.click.opens_in_mathtype(controller, lambda c: True))
+            self.assertFalse(self.click.is_mathtype_selected(None, controller))
+
+    def test_double_click_on_text_is_not_logged(self):
+        word = self.uno_object({"com.sun.star.text.TextRange"})
+        selection = self.uno_object({"com.sun.star.text.TextRanges"}, getCount=lambda: 1, getByIndex=lambda i: word)
+        controller = self.controller(selection)
+        event = types.SimpleNamespace(ClickCount=2, Buttons=self.click.LEFT)
+        with mock.patch.object(self.click.diag_log, "exception") as logged:
+            self.assertFalse(self.click.FormulaClickHandler(None, controller).mousePressed(event))
+        logged.assert_not_called()
+
+    def test_office_object_is_not_stored(self):
+        # Reading an object's OLE data stores the whole object: a chart or sheet on every double-click. The office's
+        # own objects are never MathType equations.
+        def stored(*args):
+            raise AssertionError("the office's own object was stored")
+        calc = self.text_object("47BBB4CB-CE4C-4E80-A591-42D9AE74950F")
+        calc.EmbeddedObject = object()
+        with mock.patch("hst_office.formula_convert.ole_data", stored):
+            self.assertFalse(self.click.is_mathtype_selected(None, self.controller(calc)))
+        foreign = self.text_object("00000000-0000-0000-0000-000000000000")
+        foreign.EmbeddedObject = object()
+        read = []
+        with mock.patch("hst_office.formula_convert.ole_data", lambda ctx, obj: read.append(obj) or b""):
+            self.assertFalse(self.click.is_mathtype_selected(None, self.controller(foreign)))
+        self.assertEqual([foreign.EmbeddedObject], read)  # another program's object is still read
+
+    def test_other_shape_is_not_an_object(self):
+        picture = self.uno_object({"com.sun.star.drawing.GraphicObjectShape", "com.sun.star.drawing.Shape"},
+                                  getShapeType=lambda: "com.sun.star.drawing.GraphicObjectShape")
+        shapes = self.uno_object({"com.sun.star.drawing.ShapeCollection"}, getCount=lambda: 1,
+                                 getByIndex=lambda i: picture)
+        self.assertEqual("", self.click.selected_class_id(self.controller(shapes)))
+        self.assertIsNone(self.click.selected_embedded(self.controller(shapes)))
 
     def test_question_dispatched_with_parsed_url(self):
         # 1.0.3 built the URL struct by hand (Complete only): the extension's provider wants Protocol and Path, so the
