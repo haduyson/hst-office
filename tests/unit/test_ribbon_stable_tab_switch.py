@@ -52,17 +52,24 @@ class Patch(unittest.TestCase):
         self.assertIn("carryRibbon(*pGroup, nullptr, &rNext);", text)  # neighbour of a closed tab
         self.assertIn("carryRibbon(rTarget, pTarget, &aMoved);", text)  # tab dropped on another window
         self.assertIn("rTarget.aRibbonPages = pSource->aRibbonPages;", text)  # detached window
+        self.assertIn("carryRibbon(*pSource, pShown, nullptr);", text)  # ... with the tab its window shows now
+        self.assertIn("carryRibbon(rTarget, nullptr, &aMoved);", text)
 
-    def test_activation_after_the_picture_except_macos(self):
+    def test_activation_after_the_picture_on_linux(self):
         text = "\n".join(added(CXX))
-        # the existing focus(xFrame) stays (context) inside "#ifdef MACOSX"; the others activate soon
-        self.assertRegex(text, r"#ifdef MACOSX\n#else(.|\n)*focusSoon\(xFrame\);\n#endif")
-        self.assertIn("SetPriority(TaskPriority::POST_PAINT)", text)
+        # gtk: the frame is activated once the shown tab is painted; macOS keeps its synchronous focus(xFrame)
+        self.assertRegex(text, r"#ifdef MACOSX\n#else(.|\n)*focusSoon\(xFrame\);\n#endif\n#endif")
+        self.assertIn("m_aFocusIdle.SetPriority(TaskPriority::POST_PAINT);", text)
         self.assertIn("lcl_get(pGroup->xActive) == xFrame", text)  # a later switch wins
 
-    def test_windows_presents_at_once(self):
+    def test_windows_activates_cloaked_then_presents(self):
         text = "\n".join(added(CXX))
-        self.assertIn("if (m_pCloaked == pTargetWindow)\n                presentCloaked();", text)
+        windows = text[text.index("#ifdef _WIN32"):text.index("#else", text.index("#ifdef _WIN32"))]
+        # the sidebar comes with the activation: activate while cloaked, present after the layout it sets off
+        self.assertLess(windows.index("focus(xFrame);"), windows.index("m_aPresentIdle.Start();"))
+        self.assertIn("m_aPresentIdle.SetPriority(TaskPriority::POST_PAINT);", text)
+        handler = text[text.index("IMPL_LINK_NOARG(DocumentTabGroup, PresentIdleHdl"):]
+        self.assertLess(handler.index("lcl_paintNow(pCloaked);"), handler.index("lcl_cloak(pCloaked, false);"))
 
     def test_page_shown_without_select_handlers(self):
         text = "\n".join(added("vcl/source/control/tabctrl.cxx"))
