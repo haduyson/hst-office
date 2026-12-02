@@ -65,8 +65,7 @@ def win32_frame_and_work_area(container):
     import uno  # the office's, loaded by VisibleOffice
     ctypes.windll.user32.SetProcessDPIAware()
     peer = container.queryInterface(uno.getTypeByName("com.sun.star.awt.XSystemDependentWindowPeer"))
-    hwnd = peer.getWindowHandle(uno.ByteSequence(bytes(16)), 1)  # SystemDependent.SYSTEM_WIN32
-    hwnd = wintypes.HWND(int(hwnd.value if hasattr(hwnd, "value") else hwnd))
+    hwnd = wintypes.HWND(peer.getWindowHandle(uno.ByteSequence(bytes(16)), 1))  # SYSTEM_WIN32: the HWND, an int
     rect = wintypes.RECT()
     # the visible frame, without the invisible resize borders of Windows 10/11 (DWMWA_EXTENDED_FRAME_BOUNDS)
     if ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(rect), ctypes.sizeof(rect)):

@@ -159,8 +159,7 @@ def main():
             CB.FRAME[:] = [frame]
             container = frame.getContainerWindow()
             peer = container.queryInterface(uno.getTypeByName("com.sun.star.awt.XSystemDependentWindowPeer"))
-            handle = peer.getWindowHandle(uno.ByteSequence(bytes(16)), 1)
-            main_hwnd = int(handle.value if hasattr(handle, "value") else handle)
+            main_hwnd = int(peer.getWindowHandle(uno.ByteSequence(bytes(16)), 1))  # SYSTEM_WIN32: the HWND
             for state in ("normal", "maximized"):
                 container.IsMaximized = state == "maximized"
                 if state == "normal":
