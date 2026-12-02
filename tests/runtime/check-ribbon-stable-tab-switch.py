@@ -270,6 +270,8 @@ def drag(display, start, end, steps=12):
             str(start[1] + (end[1] - start[1]) * k // steps))
         time.sleep(0.05)
     xdo(display, "mouseup", "1")
+    # off the tab strip: a pointer resting on a tab shows its tooltip in the pictures taken later
+    xdo(display, "mousemove", str(SCREEN[0] - 2), str(SCREEN[1] - 2))
     time.sleep(3)
 
 
