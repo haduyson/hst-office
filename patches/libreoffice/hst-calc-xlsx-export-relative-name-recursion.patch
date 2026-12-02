@@ -1,0 +1,80 @@
+HST Office: saving a workbook as .xlsx/.xls no longer recurses on a sheet-relative name that uses itself
+
+User report (HST Sheets 1.0.4, Windows): Ctrl+S closed the office twice in a row, stack overflow (c00000fd) in
+scfiltlo.dll. The crash stack repeats one cycle of 16 frames: XclExpNameManagerImpl::InsertName ->
+XclExpNameManagerImpl::CreateName -> XclExpFmlaCompImpl::CreateFormula and its recursive descent ->
+ProcessDefinedName -> InsertName (named from the 1.0.4 MSI: ScRangeName::findByIndex, ScRefTokenHelper::getSingleRef,
+XclExpName construction and ScRangeData::GetUnoType calls in those functions).
+
+A global name whose first reference has no sheet (relative to the sheet that uses it) is written as one local copy per
+sheet (CreateUserNames, after the other names). InsertName looks such a name up under the current sheet, but when
+another name's definition used it first, CreateName had already made it a global NAME record (key: the global scope),
+and CreateUserNames then skipped it: no local copies. From then on every use from a sheet missed the lookup and created
+one more global record; when the name's definition uses itself (directly or through another such name) the creation
+never ended. InsertName now falls back to the global record before creating one.
+
+Reproduced on Linux with the released 1.0.4 .deb: names A0 = CC*1 and CC = [.$B$1]+CC, a cell =CC, store as
+"Calc MS Excel 2007 XML" -> SIGSEGV in libscfiltlo.so with the same repeating frames.
+Test: CppunitTest_sc_subsequent_export_test5 testXlsxSelfReferencingSheetRelativeName.
+
+License: the upstream files remain under their original license (MPL-2.0).
+
+--- a/sc/qa/unit/subsequent_export_test5.cxx
++++ b/sc/qa/unit/subsequent_export_test5.cxx
+@@ -16,6 +16,9 @@
+ #include <attrib.hxx>
+ #include <stlpool.hxx>
+ #include <formulacell.hxx>
++#include <rangenam.hxx>
++#include <refdata.hxx>
++#include <tokenarray.hxx>
+ #include <postit.hxx>
+ #include <tabprotection.hxx>
+ #include <dpobject.hxx>
+@@ -1537,6 +1540,46 @@ CPPUNIT_TEST_FIXTURE(ScExportTest5, testQueryTableExport)
+     assertXPath(pConn, "/x:connections/x:connection[1]/x:textPr", "delimiter", u"_x0000_");
+ }
+ 
++CPPUNIT_TEST_FIXTURE(ScExportTest5, testXlsxSelfReferencingSheetRelativeName)
++{
++    // A global name whose reference has no sheet (relative to the sheet that uses it) and whose definition uses
++    // itself, created as a global NAME record first because another name uses it ("A0" sorts before "CC").
++    // Saving as .xlsx recursed between the name manager and the formula compiler until the stack overflowed.
++    createScDoc();
++    ScDocument* pDoc = getScDoc();
++    pDoc->InsertTab(1, u"Sheet2"_ustr);
++    ScRangeName* pNames = pDoc->GetRangeName();
++    ScRangeData* pCC = new ScRangeData(*pDoc, u"CC"_ustr, u"1"_ustr, ScAddress(0, 0, 0));
++    CPPUNIT_ASSERT(pNames->insert(pCC));
++    const sal_uInt16 nCC = pCC->GetIndex();
++
++    ScSingleRefData aRef;
++    aRef.InitAddress(ScAddress(1, 0, 0)); // $B$1 of the sheet that uses the name
++    aRef.SetTabRel(true);
++    aRef.SetRelTab(0);
++    aRef.SetFlag3D(false);
++    ScTokenArray aCode(*pDoc);
++    aCode.AddSingleReference(aRef);
++    aCode.AddOpCode(ocAdd);
++    aCode.AddRangeName(nCC, -1);
++    pCC->SetCode(aCode); // CC = $B$1+CC
++
++    ScTokenArray aUse(*pDoc);
++    aUse.AddRangeName(nCC, -1);
++    aUse.AddOpCode(ocMul);
++    aUse.AddDouble(2.0);
++    CPPUNIT_ASSERT(pNames->insert(new ScRangeData(*pDoc, u"A0"_ustr, aUse, ScAddress(0, 0, 0))));
++    pDoc->SetString(ScAddress(0, 5, 0), u"=CC"_ustr);
++    pDoc->SetString(ScAddress(0, 5, 1), u"=CC"_ustr);
++
++    save(TestFilter::XLSX);
++    xmlDocUniquePtr pWorkbook = parseExport(u"xl/workbook.xml"_ustr);
++    CPPUNIT_ASSERT(pWorkbook);
++    // one NAME record for CC, used by A0 and by both sheets (each use added one more before)
++    assertXPath(pWorkbook, "/x:workbook/x:definedNames/x:definedName[@name='CC']", 1);
++    assertXPath(pWorkbook, "/x:workbook/x:definedNames/x:definedName[@name='A0']", 1);
++}
++
+ CPPUNIT_PLUGIN_IMPLEMENT();
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
