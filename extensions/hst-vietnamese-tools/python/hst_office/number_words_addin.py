@@ -4,6 +4,12 @@
 reading those add-ins document publicly (tutorials and the authors' own posts; no add-in code was used). Pure Python,
 built on number_words / number_words_en.
 
+VND(number) and VND(number; TRUE) with nothing else written read exactly like DOCTIEN(number) of the same document
+(its default units and reading options, "nghìn", whole đồng: "Một nghìn hai trăm ba mươi bốn đồng"), so the two
+functions never disagree on an amount; calc_functions.py routes them through DOCTIEN (`reads_like_doctien`). Every
+other call reads like the add-ins below. Files written for the add-ins keep the add-in reading: their calls are
+given explicit arguments when they are imported (excel_addin_calls.py).
+
 Two argument layouts are accepted, told apart by the arguments themselves:
   - add-in workbook layout:  VND(number; [add_unit]; [charset]; [unit]; [sub_unit])   USD(number; [add_unit])
       add_unit TRUE appends the unit ("đồng" / "dollar") and reads two decimals as the sub-unit ("xu" / "cent");
@@ -123,8 +129,16 @@ def _vi_money(amount, unit, sub_unit, factor=100, grouping=False):
     return nw.capitalise(" ".join(words))
 
 
+def reads_like_doctien(arg2=None, arg3=None, arg4=None, arg5=None, arg6=None):
+    """True for VND(number) and VND(number; TRUE): no unit, sub-unit, factor or grouping written and the second
+    argument left out or true. A written FALSE (only the number) or any further argument keeps the add-in reading."""
+    if not all(_missing(arg) for arg in (arg3, arg4, arg5, arg6)):
+        return False
+    return _flag(arg2, default=True)
+
+
 def vnd(number, arg2=None, arg3=None, arg4=None, arg5=None, arg6=None):
-    """VND() in either layout (see the module doc)."""
+    """VND() in either add-in layout (see the module doc); the DOCTIEN forms are read by the caller."""
     amount = _amount(number)
     if isinstance(arg3, str) and arg3 != "" or not _missing(arg6):
         return _vi_money(amount, _text(arg3, VND_UNIT), _text(arg4, VND_SUB_UNIT), _factor(arg5), _flag(arg6))

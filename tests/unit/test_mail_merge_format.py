@@ -43,7 +43,7 @@ class Dates(unittest.TestCase):
 class Words(unittest.TestCase):
     def test_number_and_money_words(self):
         self.assertEqual(fmt.render(fmt.WORDS, 1500000.0), "Một triệu năm trăm nghìn")
-        self.assertEqual(fmt.render(fmt.MONEY_WORDS, 1500000.0), "Một triệu năm trăm nghìn đồng chẵn")
+        self.assertEqual(fmt.render(fmt.MONEY_WORDS, 1500000.0), "Một triệu năm trăm nghìn đồng")
 
     def test_words_follow_the_number_words_defaults(self):
         settings = {"number_options": "ngàn linh", "money_options": "", "unit": "đồng", "sub_unit": ""}

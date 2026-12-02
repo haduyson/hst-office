@@ -43,7 +43,7 @@ URLS = ("NumberToWords", "RemoveDiacritics", "SplitName", "SortByGivenName", "De
 def functions(office, doc, args):
     sheet = doc.Sheets.getByIndex(0)
     cell = sheet.getCellRangeByName
-    cases = {"A1": ("=DOCSO(105)", "Một trăm lẻ năm"), "A2": ("=DOCTIEN(10000000)", "Mười triệu đồng chẵn"),
+    cases = {"A1": ("=DOCSO(105)", "Một trăm lẻ năm"), "A2": ("=DOCTIEN(10000000)", "Mười triệu đồng"),
              "A3": ('=DOCSO(1005;"ngàn linh")', "Một ngàn không trăm linh năm"),
              "A4": ('=DOCTIEN(12.5;"dollar";"cent";"en")', "Twelve dollars and fifty cents"),
              "A5": ('=BODAU("Nguyễn Văn Đức")', "Nguyen Van Duc"), "A6": ('=TACHHO("Nguyễn Thị Minh Khai")', "Nguyễn Thị Minh"),
@@ -72,7 +72,7 @@ def functions(office, doc, args):
     gui.type_text(office.display, wid, "=DOCTIEN(1000001)")
     gui.xdo(office.display, "key", "Return")
     time.sleep(1.5)
-    record("typed =DOCTIEN(1000001) reads the money", cell("C1").getString() == "Một triệu không trăm lẻ một đồng chẵn",
+    record("typed =DOCTIEN(1000001) reads the money", cell("C1").getString() == "Một triệu không trăm lẻ một đồng",
            (cell("C1").getFormula(), cell("C1").getString()))
     import uno
     for name in URLS:

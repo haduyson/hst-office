@@ -40,8 +40,8 @@ class RangePlanning(unittest.TestCase):
         existing = ["", "x", "", "cũ", "", "", ""]
         result = rg.plan(values, existing, choice(True))
         self.assertEqual([offset for offset, _text in result.writes], [0, 3, 4])
-        self.assertEqual(result.writes[0][1], "Một nghìn đồng chẵn")
-        self.assertEqual(result.writes[2][1], "Một triệu hai trăm năm mươi nghìn đồng chẵn")
+        self.assertEqual(result.writes[0][1], "Một nghìn đồng")
+        self.assertEqual(result.writes[2][1], "Một triệu hai trăm năm mươi nghìn đồng")
         self.assertEqual(result.skipped, 2)  # the header text and the 17-digit number
         self.assertEqual(result.occupied, 1)  # row 1 holds "x" but its source is empty: not written, not counted
         self.assertEqual(result.error.code, "not-a-number")

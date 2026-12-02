@@ -12,7 +12,7 @@ VI = {
     "kind.date": "Ngày (07/03/1985)",
     "kind.date_long": "Ngày đầy đủ (ngày 07 tháng 03 năm 1985)",
     "kind.words": "Đọc thành chữ (Một triệu năm trăm nghìn)",
-    "kind.money_words": "Đọc thành tiền (… đồng chẵn)",
+    "kind.money_words": "Đọc thành tiền (… đồng)",
     "err.no-list": "Chưa có danh sách người nhận. Hãy bấm “Chọn danh sách người nhận” trên thẻ Gửi thư.",
     "err.missing": "Không tìm thấy tệp danh sách người nhận:\n%s\nHãy chọn lại danh sách.",
     "word.missing": "Văn bản trộn thư này lấy người nhận từ tệp:\n%s\nKhông tìm thấy tệp này ở đó, ở cùng thư mục với văn bản "
@@ -98,7 +98,7 @@ EN = {
     "kind.date": "Date (07/03/1985)",
     "kind.date_long": "Long date (ngày 07 tháng 03 năm 1985)",
     "kind.words": "In words (Một triệu năm trăm nghìn)",
-    "kind.money_words": "Amount in words (… đồng chẵn)",
+    "kind.money_words": "Amount in words (… đồng)",
     "err.no-list": "No recipient list yet. Click “Select Recipients” on the Mailings tab.",
     "err.missing": "The recipient list file was not found:\n%s\nPlease select the list again.",
     "word.missing": "This mail merge document takes its recipients from:\n%s\nThe file is not there, next to the "

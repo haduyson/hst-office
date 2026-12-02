@@ -5,7 +5,7 @@ number-format codes the fields carry (the engine formats the merged documents wi
 Python for the preview, the recipient table and file names.
 
 Kinds: "text" (as in the list), "number" (1.234.567), "number2" (1.234.567,50), "date" (07/03/1985), "date_long"
-(ngày 07 tháng 03 năm 1985), "words" (Một triệu năm trăm nghìn) and "money_words" (… đồng chẵn). The two word kinds
+(ngày 07 tháng 03 năm 1985), "words" (Một triệu năm trăm nghìn) and "money_words" (… đồng). The two word kinds
 cannot be number formats: the staging copy has a computed column for each (mail_merge_table.computed_columns) and
 the field points to that column."""
 import datetime
