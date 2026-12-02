@@ -87,10 +87,10 @@ index 8a06901..a32073b 100644
      CppunitTest_sw_ooxmlencryption \
 diff --git a/sw/qa/extras/hst/hstpastekeepsourcelook.cxx b/sw/qa/extras/hst/hstpastekeepsourcelook.cxx
 new file mode 100644
-index 0000000..f74d5f6
+index 0000000..84d9253
 --- /dev/null
 +++ b/sw/qa/extras/hst/hstpastekeepsourcelook.cxx
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,158 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -156,8 +156,9 @@ index 0000000..f74d5f6
 +        return { OUString(), 0 };
 +    }
 +
-+    /// The source: its default paragraph style is Arial 16 (as a Word document's Normal style).
-+    rtl::Reference<SwDoc> copySource()
++    /// The source: its default paragraph style is Arial 16 (as a Word document's Normal style); its
++    /// text is copied with Ctrl+C (the office clipboard, as the user does).
++    void copySource()
 +    {
 +        createSwDoc();
 +        uno::Reference<style::XStyleFamiliesSupplier> xFamilies(mxComponent, uno::UNO_QUERY_THROW);
@@ -168,17 +169,13 @@ index 0000000..f74d5f6
 +        xStandard->setPropertyValue(u"CharHeight"_ustr, uno::Any(float(16)));
 +        SwWrtShell* pWrtShell = getSwDocShell()->GetWrtShell();
 +        pWrtShell->Insert(u"Styled source text"_ustr);
-+        pWrtShell->SelAll();
-+        rtl::Reference<SwDoc> xClpDoc(new SwDoc());
-+        xClpDoc->SetClipBoard(true);
-+        // as Ctrl+C makes the clipboard document (SwTransferable): the source's styles and defaults
-+        // first, so the clipboard holds the text as it looks in the source
-+        const SwDoc& rSource = *pWrtShell->GetDoc();
-+        xClpDoc->ReplaceCompatibilityOptions(rSource);
-+        xClpDoc->ReplaceDefaults(rSource);
-+        xClpDoc->ReplaceStyles(rSource, false);
-+        pWrtShell->Copy(*xClpDoc);
-+        return xClpDoc;
++        dispatchCommand(mxComponent, u".uno:SelectAll"_ustr, {});
++        dispatchCommand(mxComponent, u".uno:Copy"_ustr, {});
++    }
++
++    void paste(const uno::Reference<lang::XComponent>& xTarget)
++    {
++        dispatchCommand(xTarget, u".uno:Paste"_ustr, {});
 +    }
 +
 +    /// A new text document (Liberation Serif / Times New Roman 12 in its "Standard" style).
@@ -203,9 +200,9 @@ index 0000000..f74d5f6
 +
 +CPPUNIT_TEST_FIXTURE(HstPasteKeepSourceLookTest, testPasteIntoNewDocument)
 +{
-+    rtl::Reference<SwDoc> xClpDoc = copySource();
++    copySource();
 +    uno::Reference<lang::XComponent> xTarget = newTarget();
-+    shellOf(xTarget)->Paste(*xClpDoc);
++    paste(xTarget);
 +
 +    const auto [aFont, fHeight] = fontOf(xTarget, u"Styled source text");
 +    close(xTarget);
@@ -216,12 +213,12 @@ index 0000000..f74d5f6
 +
 +CPPUNIT_TEST_FIXTURE(HstPasteKeepSourceLookTest, testPasteIntoExistingParagraph)
 +{
-+    rtl::Reference<SwDoc> xClpDoc = copySource();
++    copySource();
 +    uno::Reference<lang::XComponent> xTarget = newTarget();
 +    SwWrtShell* pTarget = shellOf(xTarget);
 +    pTarget->Insert(u"Before after"_ustr);
 +    pTarget->Left(SwCursorSkipMode::Chars, /*bSelect=*/false, 5, /*bBasicCall=*/false);
-+    pTarget->Paste(*xClpDoc);
++    paste(xTarget);
 +
 +    const auto [aFont, fHeight] = fontOf(xTarget, u"Styled source text");
 +    const auto [aOwnFont, fOwnHeight] = fontOf(xTarget, u"Before");
@@ -235,17 +232,17 @@ index 0000000..f74d5f6
 +
 +CPPUNIT_TEST_FIXTURE(HstPasteKeepSourceLookTest, testClipboardUnchanged)
 +{
-+    rtl::Reference<SwDoc> xClpDoc = copySource();
-+    uno::Reference<lang::XComponent> xTarget = newTarget();
-+    shellOf(xTarget)->Paste(*xClpDoc);
-+    close(xTarget);
-+
-+    SwNodes& rNodes = xClpDoc->GetNodes();
-+    for (SwNodeOffset n(0); n < rNodes.Count(); ++n)
-+        if (const SwTextNode* pNode = rNodes[n]->GetTextNode())
-+            CPPUNIT_ASSERT(!pNode->HasSwAttrSet()
-+                           || pNode->GetSwAttrSet().GetItemState(RES_CHRATR_FONT, false)
-+                                  != SfxItemState::SET);
++    // the clipboard keeps the source's look after a paste: a second document gets the same text
++    copySource();
++    uno::Reference<lang::XComponent> xFirst = newTarget();
++    paste(xFirst);
++    close(xFirst);
++    uno::Reference<lang::XComponent> xSecond = newTarget();
++    paste(xSecond);
++    const auto [aFont, fHeight] = fontOf(xSecond, u"Styled source text");
++    close(xSecond);
++    CPPUNIT_ASSERT_EQUAL(u"Arial"_ustr, aFont);
++    CPPUNIT_ASSERT_EQUAL(16.0f, fHeight);
 +}
 +}
 +
