@@ -15,13 +15,13 @@ is centred on its capitals.
 - Text is centred on the band of its capitals (from the baseline to the capitals' top, the font's
   capital height) instead of its line box, whose room for accents and descenders differs between
   fonts and pulled the letters off the middle. Every text of one style shares its baseline.
-- The search entry's letters are centred on the field the same way: the capitals' ink of its font is
+- The search entry's letters are centred on the field.the same way: the capitals' ink of its font is
   measured and the entry is moved by the difference between it and the entry's centred line.
 - The worker reading the recent files' times takes the solar mutex before its guard, the main
   thread's order: holding the guard while waiting for the solar mutex, it deadlocked with a Start
   Center closing at that moment (the window's Cancel() holds the solar mutex and waits for the guard).
 - Tests: the capitals' ink of every type size at 100 % and 125 % within a pixel of the middle, accented
-  capitals and descenders on the same baseline, a Vietnamese line centred; the typed search text
+  capitals, descenders and a Vietnamese line on the same baseline; the typed search text
   centred on the field.
 
 --- a/include/vcl/hst/scene.hxx
@@ -81,7 +81,7 @@ is centred on its capitals.
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- a/sfx2/qa/cppunit/hststartcenter.cxx
 +++ b/sfx2/qa/cppunit/hststartcenter.cxx
-@@ -962,6 +962,104 @@
+@@ -962,6 +962,105 @@
      CPPUNIT_ASSERT_EQUAL(0, nStray);
  }
  
@@ -107,9 +107,9 @@ is centred on its capitals.
 +CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneTextCentred)
 +{
 +    // Text is centred on the band of its capitals: the ink of capitals is centred on the line's
-+    // middle within a pixel at every size of the type scale, at 100 % and 125 %. Accented capitals
-+    // and descenders share the baseline (they reach out of the band, the letters do not move), and a
-+    // Vietnamese line with accents above and descenders below stays centred too.
++    // middle within a pixel at every size of the type scale, at 100 % and 125 %. Accented capitals,
++    // descenders and a Vietnamese line share that baseline: accents reach above the band and
++    // descenders below it, the letters do not move.
 +    namespace scene = ::hst::scene;
 +    const tools::Rectangle aAll(Point(0, 0), Size(700, 120));
 +    ScopedVclPtrInstance<VirtualDevice> xDev;
@@ -143,9 +143,10 @@ is centred on its capitals.
 +                    const auto [nLowTop, nLowBottom] = draw(u"gyp"_ustr, aStyle, fCentre);
 +                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nLowBottom > nCapBottom);
 +                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nLowTop > nCapTop);
-+                    // a line of Vietnamese with accents above and a descender below
-+                    const auto [nTop, nBottom] = draw(u"Tìm kiếm tài liệu gần đây"_ustr, aStyle, fCentre);
-+                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), std::abs((nTop + nBottom + 1) / 2.0 - fCentre) <= 1.0);
++                    // a line of Vietnamese: its letters on the capitals' baseline, its accents above
++                    const auto [nTop, nBottom] = draw(u"Tài liệu mới của tôi"_ustr, aStyle, fCentre);
++                    CPPUNIT_ASSERT_EQUAL_MESSAGE(aWhere.getStr(), nCapBottom, nBottom);
++                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nTop <= nCapTop);
 +                }
 +            }
 +}
@@ -186,6 +187,41 @@ is centred on its capitals.
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCachesBounded)
  {
      // a window resized through many sizes shapes many texts and blurs many shadows: the caches keep
+@@ -973,19 +1072,26 @@
+     CPPUNIT_ASSERT_GREATER(size_t(0), scene::GetCacheSizes().nRuns);
+ 
+     const tools::Rectangle aAll(Point(0, 0), Size(120, 120));
+-    scene::Scene aScene;
+-    aScene.Add(aAll, [&](scene::Painter& rPainter) {
++    const tools::Rectangle aCard(Point(20, 20), Size(60, 40));
++    const scene::Shadow aShadow{ 8, 2, Color(0x1B3A66), 0.1 };
++    ScopedVclPtrInstance<VirtualDevice> xDev;
++    xDev->SetOutputSizePixel(aAll.GetSize());
++    scene::Scene aMany;
++    aMany.Add(aAll, [&](scene::Painter& rPainter) {
+         rPainter.FillRect(aAll, COL_WHITE);
+         for (int i = 0; i < 3 * int(scene::MAX_CACHED_SHADOWS); ++i)
+-            rPainter.DropShadow(tools::Rectangle(Point(20, 20), Size(60, 40)), 2 + i * 0.5,
+-                                { 8, 2, Color(0x1B3A66), 0.1 });
++            rPainter.DropShadow(aCard, 2 + i * 0.5, aShadow);
+     });
+-    ScopedVclPtrInstance<VirtualDevice> xDev;
+-    xDev->SetOutputSizePixel(aAll.GetSize());
+-    scene::present::Present(*xDev, { aAll }, aScene);
++    scene::present::Present(*xDev, { aAll }, aMany);
+     CPPUNIT_ASSERT_LESSEQUAL(scene::MAX_CACHED_SHADOWS, scene::GetCacheSizes().nShadows);
+     CPPUNIT_ASSERT_GREATER(size_t(0), scene::GetCacheSizes().nShadows);
+-    // the shadow shows below the card, faint
++    // one shadow shows below its card, faint
++    scene::Scene aOne;
++    aOne.Add(aAll, [&](scene::Painter& rPainter) {
++        rPainter.FillRect(aAll, COL_WHITE);
++        rPainter.DropShadow(aCard, 8, aShadow);
++    });
++    scene::present::Present(*xDev, { aAll }, aOne);
+     const Color aBelow = xDev->GetPixel(Point(50, 62));
+     CPPUNIT_ASSERT(aBelow != COL_WHITE);
+     CPPUNIT_ASSERT_GREATER(sal_uInt8(0xA0), aBelow.GetLuminance());
 --- a/sfx2/source/startcenter/hststartcentercanvas.cxx
 +++ b/sfx2/source/startcenter/hststartcentercanvas.cxx
 @@ -46,8 +46,9 @@
