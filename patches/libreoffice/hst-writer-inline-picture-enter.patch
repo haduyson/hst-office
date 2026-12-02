@@ -1,0 +1,199 @@
+test only: the save-as template test before the fix
+---
+diff --git a/sw/CppunitTest_sw_hst_inline_picture_enter.mk b/sw/CppunitTest_sw_hst_inline_picture_enter.mk
+new file mode 100644
+index 0000000..82a071a
+--- /dev/null
++++ b/sw/CppunitTest_sw_hst_inline_picture_enter.mk
+@@ -0,0 +1,67 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# SPDX-License-Identifier: LicenseRef-HST-Proprietary
++# Copyright (C) HASON TECH. HST Office.
++#
++# A picture inserted into Writer is in the text line, and Enter after it starts a new line below it.
++
++$(eval $(call gb_CppunitTest_CppunitTest,sw_hst_inline_picture_enter))
++
++$(eval $(call gb_CppunitTest_use_common_precompiled_header,sw_hst_inline_picture_enter))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,sw_hst_inline_picture_enter, \
++    sw/qa/extras/hst/hstinlinepictureenter \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,sw_hst_inline_picture_enter, \
++    comphelper \
++    cppu \
++    cppuhelper \
++    editeng \
++    sal \
++    sfx \
++    sot \
++    subsequenttest \
++    svl \
++    svt \
++    svxcore \
++    sw \
++    swqahelper \
++    test \
++    tl \
++    unotest \
++    utl \
++    vcl \
++))
++
++$(eval $(call gb_CppunitTest_use_externals,sw_hst_inline_picture_enter,\
++    boost_headers \
++    libxml2 \
++))
++
++$(eval $(call gb_CppunitTest_set_include,sw_hst_inline_picture_enter,\
++    -I$(SRCDIR)/sw/inc \
++    -I$(SRCDIR)/sw/source/core/inc \
++    -I$(SRCDIR)/sw/source/uibase/inc \
++    -I$(SRCDIR)/sw/qa/inc \
++    $$(INCLUDE) \
++))
++
++$(eval $(call gb_CppunitTest_use_api,sw_hst_inline_picture_enter,\
++    udkapi \
++    offapi \
++    oovbaapi \
++))
++
++$(eval $(call gb_CppunitTest_use_ure,sw_hst_inline_picture_enter))
++$(eval $(call gb_CppunitTest_use_vcl,sw_hst_inline_picture_enter))
++
++$(eval $(call gb_CppunitTest_use_rdb,sw_hst_inline_picture_enter,services))
++
++$(eval $(call gb_CppunitTest_use_configuration,sw_hst_inline_picture_enter))
++
++$(eval $(call gb_CppunitTest_use_uiconfigs,sw_hst_inline_picture_enter,\
++    modules/swriter \
++))
++
++# vim: set noet sw=4 ts=4:
+diff --git a/sw/Module_sw.mk b/sw/Module_sw.mk
+index 8a06901..80416ee 100644
+--- a/sw/Module_sw.mk
++++ b/sw/Module_sw.mk
+@@ -115,6 +115,7 @@ $(eval $(call gb_Module_add_slowcheck_targets,sw,\
+     CppunitTest_sw_hst_merge_result_pages \
+     CppunitTest_sw_hst_equation_shortcut \
+     CppunitTest_sw_hst_html_paste \
++    CppunitTest_sw_hst_inline_picture_enter \
+     CppunitTest_sw_ooxmllinks \
+     CppunitTest_sw_ooxmlw14export \
+     CppunitTest_sw_ooxmlencryption \
+diff --git a/sw/qa/extras/hst/hstinlinepictureenter.cxx b/sw/qa/extras/hst/hstinlinepictureenter.cxx
+new file mode 100644
+index 0000000..b21ee0b
+--- /dev/null
++++ b/sw/qa/extras/hst/hstinlinepictureenter.cxx
+@@ -0,0 +1,106 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * Part of HST Office. This file is HST's own work and is not covered by the MPL.
++ */
++
++#include <swmodeltestbase.hxx>
++
++#include <com/sun/star/text/TextContentAnchorType.hpp>
++
++#include <comphelper/propertyvalue.hxx>
++#include <officecfg/Office/Writer.hxx>
++#include <tools/stream.hxx>
++#include <unotools/tempfile.hxx>
++#include <vcl/bitmap.hxx>
++#include <vcl/filter/PngImageWriter.hxx>
++#include <vcl/graph.hxx>
++#include <vcl/keycod.hxx>
++#include <vcl/event.hxx>
++
++#include <docsh.hxx>
++#include <edtwin.hxx>
++#include <view.hxx>
++#include <wrtsh.hxx>
++
++namespace
++{
++/// A picture inserted into Writer sits in the text line, as the reference suite's default ("In line
++/// with text"), and Enter right after inserting it (the picture is still selected) starts a new
++/// paragraph below the picture: the next text and the next picture go there.
++class HstInlinePictureEnterTest : public SwModelTestBase
++{
++public:
++    HstInlinePictureEnterTest()
++        : SwModelTestBase(u"/sw/qa/extras/hst/data/"_ustr)
++    {
++    }
++
++protected:
++    /// A small PNG written for the test (the patch series holds no binary files).
++    OUString writePicture(utl::TempFileNamed& rFile)
++    {
++        rFile.EnableKillingFile();
++        Bitmap aBitmap(Size(80, 40), vcl::PixelFormat::N24_BPP);
++        aBitmap.Erase(COL_LIGHTBLUE);
++        SvStream* pStream = rFile.GetStream(StreamMode::WRITE | StreamMode::TRUNC);
++        vcl::PngImageWriter aWriter(*pStream);
++        CPPUNIT_ASSERT(aWriter.write(Graphic(aBitmap)));
++        rFile.CloseStream();
++        return rFile.GetURL();
++    }
++
++    void insertPicture(const OUString& rURL)
++    {
++        dispatchCommand(mxComponent, u".uno:InsertGraphic"_ustr,
++                        { comphelper::makePropertyValue(u"FileName"_ustr, rURL) });
++    }
++
++    void pressEnter()
++    {
++        SwWrtShell* pWrtShell = getSwDocShell()->GetWrtShell();
++        pWrtShell->GetView().GetEditWin().KeyInput(KeyEvent(0, vcl::KeyCode(KEY_RETURN)));
++        Scheduler::ProcessEventsToIdle();
++    }
++};
++
++CPPUNIT_TEST_FIXTURE(HstInlinePictureEnterTest, testDefaultAnchorIsInLine)
++{
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), // FLY_AS_CHAR
++                         officecfg::Office::Writer::Content::Display::DefaultAnchor::get());
++}
++
++CPPUNIT_TEST_FIXTURE(HstInlinePictureEnterTest, testEnterAfterInsertedPicture)
++{
++    createSwDoc();
++    utl::TempFileNamed aFile(u"hstpicture", true, u".png");
++    const OUString aURL = writePicture(aFile);
++
++    emulateTyping(u"Line 1");
++    insertPicture(aURL);
++    CPPUNIT_ASSERT_EQUAL(1, getShapes());
++    CPPUNIT_ASSERT_EQUAL(text::TextContentAnchorType_AS_CHARACTER,
++                         getProperty<text::TextContentAnchorType>(getShape(1), u"AnchorType"_ustr));
++
++    // the picture is selected, as after Insert > Picture; Enter goes to a new line below it
++    pressEnter();
++    emulateTyping(u"Line 2");
++    CPPUNIT_ASSERT_EQUAL(2, getParagraphs());
++    CPPUNIT_ASSERT_EQUAL(u"Line 1"_ustr, getParagraph(1)->getString());
++    CPPUNIT_ASSERT_EQUAL(u"Line 2"_ustr, getParagraph(2)->getString());
++
++    // a second picture goes below the first one instead of replacing it
++    pressEnter();
++    insertPicture(aURL);
++    CPPUNIT_ASSERT_EQUAL(2, getShapes());
++    pressEnter();
++    emulateTyping(u"Line 3");
++    CPPUNIT_ASSERT_EQUAL(4, getParagraphs());
++    CPPUNIT_ASSERT_EQUAL(u"Line 3"_ustr, getParagraph(4)->getString());
++}
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
