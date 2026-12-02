@@ -3956,7 +3956,7 @@ index f54d9de..9506552 100644
  org_hasontech_comp_PdfViewerFrameLoader_get_implementation(uno::XComponentContext* pContext,
                                                             uno::Sequence<uno::Any> const&)
 diff --git a/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx b/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
-index 24b913e..33a5854 100644
+index 24b913e..d53fd62 100644
 --- a/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
 +++ b/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
 @@ -8,6 +8,8 @@
@@ -3976,17 +3976,45 @@ index 24b913e..33a5854 100644
  #include <vcl/weld/MessageDialog.hxx>
  #include <vcl/weld/Builder.hxx>
  #include <vcl/weld/WaitObject.hxx>
-@@ -162,6 +165,58 @@ struct CloseRequest
+@@ -162,6 +165,86 @@ struct CloseRequest
      uno::Reference<frame::XFrame> xFrame;
  };
  
++/// A list argument of a dispatch: a typed sequence, or a sequence of Any as scripts (Python,
++/// Basic) pass a tuple or an array. False when missing or of another type.
++template <typename T>
++bool listArgument(const comphelper::SequenceAsHashMap& rArgs, const OUString& rName,
++                  std::vector<T>& rList)
++{
++    const auto it = rArgs.find(rName);
++    if (it == rArgs.end())
++        return false;
++    uno::Sequence<T> aTyped;
++    if (it->second >>= aTyped)
++    {
++        rList.assign(aTyped.begin(), aTyped.end());
++        return true;
++    }
++    uno::Sequence<uno::Any> aAnys;
++    if (!(it->second >>= aAnys))
++        return false;
++    rList.clear();
++    for (const uno::Any& rItem : aAnys)
++    {
++        T aValue;
++        if (!(rItem >>= aValue))
++            return false;
++        rList.push_back(aValue);
++    }
++    return true;
++}
++
 +/// The 0-based pages of a dispatch argument "Pages" (1-based numbers), else rDefault.
 +std::vector<int> pagesArgument(const comphelper::SequenceAsHashMap& rArgs,
 +                               const std::vector<int>& rDefault)
 +{
-+    const auto it = rArgs.find(u"Pages"_ustr);
-+    uno::Sequence<sal_Int32> aPages;
-+    if (it == rArgs.end() || !(it->second >>= aPages))
++    std::vector<sal_Int32> aPages;
++    if (!listArgument(rArgs, u"Pages"_ustr, aPages))
 +        return rDefault;
 +    std::vector<int> aResult;
 +    for (sal_Int32 nPage : aPages)
@@ -4035,7 +4063,7 @@ index 24b913e..33a5854 100644
  /// "1,4" in Vietnamese, "1.4" in English: one decimal with the UI locale's separator.
  OUString formatSeconds(sal_Int64 nMillis)
  {
-@@ -239,12 +294,17 @@ PdfViewerWindow::PdfViewerWindow(vcl::Window* pParent)
+@@ -239,12 +322,17 @@ PdfViewerWindow::PdfViewerWindow(vcl::Window* pParent)
      , m_xFindNext(m_xBuilder->weld_button(u"findnext"_ustr))
      , m_xEdit(m_xBuilder->weld_button(u"edit"_ustr))
      , m_xSign(m_xBuilder->weld_toggle_button(u"sign"_ustr))
@@ -4053,7 +4081,7 @@ index 24b913e..33a5854 100644
      , m_xThumbs(new PdfPageView(PdfPageView::Mode::Thumbnails,
                                  m_xBuilder->weld_scrollbar(u"thumbsscroll"_ustr), nullptr))
      , m_xThumbsWeld(new weld::CustomWeld(*m_xBuilder, u"thumbs"_ustr, *m_xThumbs))
-@@ -280,11 +340,14 @@ PdfViewerWindow::PdfViewerWindow(vcl::Window* pParent)
+@@ -280,11 +368,14 @@ PdfViewerWindow::PdfViewerWindow(vcl::Window* pParent)
                                     m_xEdit.get(), m_xChooseCert.get(), m_xSignSave.get(),
                                     m_xChooseSignatureImage.get(), m_xChooseSealImage.get(),
                                     m_xNoImages.get(), m_xSaveCopy.get(), m_xFitWidth.get(),
@@ -4070,7 +4098,7 @@ index 24b913e..33a5854 100644
                                     m_xFitPage.get(), m_xFitWidth.get() })
      {
          const OUString aLabel = pButton->get_label();
-@@ -295,7 +358,11 @@ PdfViewerWindow::PdfViewerWindow(vcl::Window* pParent)
+@@ -295,7 +386,11 @@ PdfViewerWindow::PdfViewerWindow(vcl::Window* pParent)
      for (weld::Widget* pWidget : { static_cast<weld::Widget*>(m_xRotate.get()),
                                     static_cast<weld::Widget*>(m_xPrevPage.get()),
                                     static_cast<weld::Widget*>(m_xNextPage.get()),
@@ -4083,7 +4111,7 @@ index 24b913e..33a5854 100644
      {
          const OUString aTip = pWidget->get_tooltip_text();
          const sal_Int32 nShortcut = aTip.lastIndexOf(" (");
-@@ -316,6 +383,9 @@ PdfViewerWindow::PdfViewerWindow(vcl::Window* pParent)
+@@ -316,6 +411,9 @@ PdfViewerWindow::PdfViewerWindow(vcl::Window* pParent)
      m_xPages->setSelectionHdl(LINK(this, PdfViewerWindow, SelectionHdl));
      m_xPages->setPlacementChangedHdl(LINK(this, PdfViewerWindow, PlacementHdl));
      m_xThumbs->setPageActivatedHdl(LINK(this, PdfViewerWindow, ThumbActivatedHdl));
@@ -4093,7 +4121,7 @@ index 24b913e..33a5854 100644
  
      paintPrimaryButton(*m_xSign, XsResId(STR_HSTPDF_SIGN), false, true);
      // again as wide as Edit: signImageWidth needs the size request of a first painting
-@@ -423,6 +493,10 @@ void PdfViewerWindow::dispose()
+@@ -423,6 +521,10 @@ void PdfViewerWindow::dispose()
      m_xPages.reset();
      m_xThumbsWeld.reset();
      m_xThumbs.reset();
@@ -4104,7 +4132,7 @@ index 24b913e..33a5854 100644
      m_aCompactButtons.clear();
      m_xMenu.reset();
      m_xNextPage.reset();
-@@ -430,6 +504,7 @@ void PdfViewerWindow::dispose()
+@@ -430,6 +532,7 @@ void PdfViewerWindow::dispose()
      m_xRotate.reset();
      m_xFitWidth.reset();
      m_xSaveCopy.reset();
@@ -4112,7 +4140,7 @@ index 24b913e..33a5854 100644
      m_xSign.reset();
      m_xEdit.reset();
      m_xFindNext.reset();
-@@ -483,6 +558,9 @@ bool PdfViewerWindow::loadDocument(const OUString& rURL, std::vector<sal_uInt8>&
+@@ -483,6 +586,9 @@ bool PdfViewerWindow::loadDocument(const OUString& rURL, std::vector<sal_uInt8>&
      m_aSearchText.clear();
      m_bSignaturesChecked = false;
      m_aSignatures = SignatureSummary();
@@ -4122,7 +4150,7 @@ index 24b913e..33a5854 100644
      m_xPages->setDocument(m_xDocument.get());
      m_xThumbs->setDocument(m_xDocument.get());
      m_xPageCount->set_label(u"/ "_ustr + OUString::number(m_xDocument->getPageCount()));
-@@ -499,6 +577,7 @@ bool PdfViewerWindow::loadDocument(const OUString& rURL, std::vector<sal_uInt8>&
+@@ -499,6 +605,7 @@ bool PdfViewerWindow::loadDocument(const OUString& rURL, std::vector<sal_uInt8>&
          updateSignPanel();
      }
      startSignatureCheck();
@@ -4130,7 +4158,7 @@ index 24b913e..33a5854 100644
      m_aTitleChangedHdl.Call(*this);
  
      INetURLObject aURL(rURL);
-@@ -554,7 +633,9 @@ void PdfViewerWindow::updateStatus()
+@@ -554,7 +661,9 @@ void PdfViewerWindow::updateStatus()
          aSign = XsResId(STR_HSTPDF_SIG_VALID).replaceFirst("%1", OUString::number(m_aSignatures.nValid));
      m_xStatusSign->set_label(aSign);
      m_xStatusSign->set_tooltip_text(m_bSignaturesChecked ? m_aSignatures.aInvalidDetails : OUString());
@@ -4141,7 +4169,7 @@ index 24b913e..33a5854 100644
          setInfo(XsResId(STR_HSTPDF_OPEN_TIME).replaceFirst("%1", formatSeconds(m_nOpenMillis)));
  }
  
-@@ -663,7 +744,8 @@ void PdfViewerWindow::dispatch(const OUString& rCommand)
+@@ -663,7 +772,8 @@ void PdfViewerWindow::dispatch(const OUString& rCommand)
  
  void PdfViewerWindow::editInDraw()
  {
@@ -4151,7 +4179,7 @@ index 24b913e..33a5854 100644
          return;
      const uno::Reference<frame::XFrame> xOldFrame = m_xFrame;
      try
-@@ -723,19 +805,12 @@ bool PdfViewerWindow::saveCopy(const OUString& rTargetURL)
+@@ -723,19 +833,12 @@ bool PdfViewerWindow::saveCopy(const OUString& rTargetURL)
          xBox->run();
          return false;
      }
@@ -4174,7 +4202,7 @@ index 24b913e..33a5854 100644
      }
      if (!bSaved)
      {
-@@ -1194,6 +1269,17 @@ IMPL_LINK(PdfViewerWindow, ButtonHdl, weld::Button&, rButton, void)
+@@ -1194,6 +1297,17 @@ IMPL_LINK(PdfViewerWindow, ButtonHdl, weld::Button&, rButton, void)
          goToRelativePage(1);
      else if (&rButton == m_xSaveCopy.get())
          saveCopy(OUString());
@@ -4192,7 +4220,7 @@ index 24b913e..33a5854 100644
      else if (&rButton == m_xFindPrev.get())
          find(m_xSearch->get_text(), true);
      else if (&rButton == m_xFindNext.get())
-@@ -1365,9 +1451,21 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
+@@ -1365,9 +1479,21 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
                  rotate();
                  return true;
              case KEY_S:
@@ -4216,7 +4244,7 @@ index 24b913e..33a5854 100644
                  return true;
              case KEY_PAGEUP:
                  goToRelativePage(-1);
-@@ -1389,6 +1487,11 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
+@@ -1389,6 +1515,11 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
                  break;
          }
      }
@@ -4228,7 +4256,7 @@ index 24b913e..33a5854 100644
      if (rKey.GetCode() == KEY_F3 && !rKey.IsMod1())
      {
          find(m_xSearch->get_text(), rKey.IsShift());
-@@ -1411,6 +1514,484 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
+@@ -1411,6 +1542,484 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
      return InterimItemWindow::PreNotify(rNEvt);
  }
  
@@ -4713,7 +4741,7 @@ index 24b913e..33a5854 100644
  bool PdfViewerWindow::isCommand(std::u16string_view rCommand)
  {
      return o3tl::starts_with(rCommand, CMD_PREFIX) || rCommand == u".uno:Print"
-@@ -1454,6 +2035,25 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
+@@ -1454,6 +2063,25 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
          aInfo.emplace_back(u"CurrentMatch"_ustr, uno::Any(sal_Int32(m_nCurrentMatch + 1)));
          aInfo.emplace_back(u"MatchPage"_ustr,
                             uno::Any(sal_Int32(m_nCurrentMatch >= 0 ? m_aMatches[m_nCurrentMatch].nPage + 1 : 0)));
@@ -4739,7 +4767,7 @@ index 24b913e..33a5854 100644
          {
              // toolbar layout check: "id x y width height preferredWidth preferredHeight" of each
              // visible control relative to the toolbar, and the toolbar's screen rectangle
-@@ -1663,6 +2263,103 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
+@@ -1663,6 +2291,103 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
          rResult <<= sign(rArgs.getUnpackedValueOrDefault(u"TargetURL"_ustr, OUString()));
          return true;
      }
@@ -4776,8 +4804,8 @@ index 24b913e..33a5854 100644
 +    }
 +    if (rCommand == u".uno:HSTPdfInsertImages" || rCommand == u".uno:HSTPdfCreateFromImages")
 +    {
-+        const std::vector<OUString> aURLs = comphelper::sequenceToContainer<std::vector<OUString>>(
-+            rArgs.getUnpackedValueOrDefault(u"URLs"_ustr, uno::Sequence<OUString>()));
++        std::vector<OUString> aURLs;
++        listArgument(rArgs, u"URLs"_ustr, aURLs);
 +        if (aURLs.empty())
 +        {
 +            // the dialogs, as the menu commands
