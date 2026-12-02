@@ -37,10 +37,10 @@ index 547f050..18f6857 100644
      UnpackedTarball/pdfium/fpdfsdk/fpdf_text \
      UnpackedTarball/pdfium/fpdfsdk/fpdf_view \
 diff --git a/translations/source/vi/xmlsecurity/messages.po b/translations/source/vi/xmlsecurity/messages.po
-index fb24e15..fbb4acd 100644
+index fb24e15..ae1ecea 100644
 --- a/translations/source/vi/xmlsecurity/messages.po
 +++ b/translations/source/vi/xmlsecurity/messages.po
-@@ -1678,3 +1678,453 @@ msgstr "Ảnh chữ ký"
+@@ -1678,3 +1678,459 @@ msgstr "Ảnh chữ ký"
  msgctxt "hstpdfviewer|sealimage-atkobject"
  msgid "Seal image"
  msgstr "Ảnh con dấu"
@@ -494,6 +494,12 @@ index fb24e15..fbb4acd 100644
 +msgctxt "hstpdfimages|quality"
 +msgid "Small file (96 dpi, JPEG)"
 +msgstr "Tệp nhỏ (96 dpi, JPEG)"
++
++#. hstPDF
++#: xmlsecurity/inc/strings.hrc
++msgctxt "STR_HSTPDF_EXTRACT_NOT_PERMITTED"
++msgid "The sender's file does not allow copying its content, so its pages cannot go to a new file. Save a copy instead: it keeps the protection."
++msgstr "Tệp của người gửi không cho phép sao chép nội dung nên không trích trang ra tệp mới được. Hãy dùng Lưu bản sao: bản sao vẫn giữ bảo vệ của tệp."
 diff --git a/xmlsecurity/CppunitTest_xmlsecurity_pdfsigning.mk b/xmlsecurity/CppunitTest_xmlsecurity_pdfsigning.mk
 index 02544bc..65d292c 100644
 --- a/xmlsecurity/CppunitTest_xmlsecurity_pdfsigning.mk
@@ -551,10 +557,10 @@ index 53d25f9..090da0a 100644
  	xmlsecurity/uiconfig/ui/securitylevelpage \
  	xmlsecurity/uiconfig/ui/securitytrustpage \
 diff --git a/xmlsecurity/inc/strings.hrc b/xmlsecurity/inc/strings.hrc
-index be9116c..5426755 100644
+index be9116c..2d126f9 100644
 --- a/xmlsecurity/inc/strings.hrc
 +++ b/xmlsecurity/inc/strings.hrc
-@@ -146,5 +146,41 @@
+@@ -146,5 +146,42 @@
  #define STR_HSTPDF_COPY_SAME_FILE                   NC_("STR_HSTPDF_COPY_SAME_FILE", "The copy needs a new file name: the file chosen is the one open now.")
  #define STR_HSTPDF_COPY_FAILED                      NC_("STR_HSTPDF_COPY_FAILED", "The copy could not be saved. Check the folder and that you may write to it, then try again.")
  #define STR_HSTPDF_COPY_SAVED                       NC_("STR_HSTPDF_COPY_SAVED", "Copy saved as %1")
@@ -577,6 +583,7 @@ index be9116c..5426755 100644
 +#define STR_HSTPDF_DELETE_ALL                       NC_("STR_HSTPDF_DELETE_ALL", "A PDF keeps at least one page: select fewer pages to delete.")
 +#define STR_HSTPDF_EXTRACT_TITLE                    NC_("STR_HSTPDF_EXTRACT_TITLE", "Extract Pages")
 +#define STR_HSTPDF_EXTRACT_NAME                     NC_("STR_HSTPDF_EXTRACT_NAME", "%1 - pages %2")
++#define STR_HSTPDF_EXTRACT_NOT_PERMITTED            NC_("STR_HSTPDF_EXTRACT_NOT_PERMITTED", "The sender's file does not allow copying its content, so its pages cannot go to a new file. Save a copy instead: it keeps the protection.")
 +#define STR_HSTPDF_IMAGES_TITLE                     NC_("STR_HSTPDF_IMAGES_TITLE", "Create PDF from Pictures")
 +#define STR_HSTPDF_INSERT_IMAGES_TITLE              NC_("STR_HSTPDF_INSERT_IMAGES_TITLE", "Insert Pictures as Pages")
 +#define STR_HSTPDF_IMAGES_CREATE                    NC_("STR_HSTPDF_IMAGES_CREATE", "~Create PDF…")
@@ -598,10 +605,10 @@ index be9116c..5426755 100644
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx b/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx
 new file mode 100644
-index 0000000..97190dd
+index 0000000..0d58fc3
 --- /dev/null
 +++ b/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx
-@@ -0,0 +1,602 @@
+@@ -0,0 +1,604 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -1034,6 +1041,8 @@ index 0000000..97190dd
 +        std::unique_ptr<hstpdf::PdfPageEditor> pEditor
 +            = hstpdf::PdfPageEditor::open(aData, rCase.aPassword, eStatus);
 +        CPPUNIT_ASSERT_MESSAGE(aCase.getStr(), pEditor);
++        // every sample lets its content be copied, or is opened with the owner password
++        CPPUNIT_ASSERT_MESSAGE(aCase.getStr(), pEditor->permitsExtraction());
 +        CPPUNIT_ASSERT(pEditor->insertBlankPage(1, 300, 400));
 +        CPPUNIT_ASSERT(pEditor->rotatePages({ 0 }, 1));
 +        std::vector<sal_uInt8> aOut;
@@ -2783,10 +2792,10 @@ index 0000000..4ee1548
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfpageedit.cxx b/xmlsecurity/source/hstpdf/pdfpageedit.cxx
 new file mode 100644
-index 0000000..0785df5
+index 0000000..71d3d92
 --- /dev/null
 +++ b/xmlsecurity/source/hstpdf/pdfpageedit.cxx
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,277 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -2816,6 +2825,7 @@ index 0000000..0785df5
 +/// Permission bits (PDF 32000-1, table 22): 4 modify the contents, 11 assemble the document.
 +constexpr sal_uInt32 PERMIT_MODIFY = 1u << 3;
 +constexpr sal_uInt32 PERMIT_ASSEMBLE = 1u << 10;
++constexpr sal_uInt32 PERMIT_COPY = 1u << 4;
 +
 +/// PDFium's file writer that appends to a byte vector.
 +struct VectorWriter : FPDF_FILEWRITE
@@ -3036,8 +3046,16 @@ index 0000000..0785df5
 +                        bIncremental ? FPDF_INCREMENTAL : FPDF_NO_INCREMENTAL, rOut);
 +}
 +
++bool PdfPageEditor::permitsExtraction() const
++{
++    return (static_cast<sal_uInt32>(FPDF_GetDocPermissions(m_pImpl->pDocument.get())) & PERMIT_COPY)
++           != 0;
++}
++
 +bool PdfPageEditor::extractPages(const std::vector<int>& rPages, std::vector<sal_uInt8>& rOut) const
 +{
++    if (!permitsExtraction())
++        return false;
 +    const int nCount = getPageCount();
 +    if (rPages.empty())
 +        return false;
@@ -3057,10 +3075,10 @@ index 0000000..0785df5
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfpageedit.hxx b/xmlsecurity/source/hstpdf/pdfpageedit.hxx
 new file mode 100644
-index 0000000..d9f2b6c
+index 0000000..3d34ab4
 --- /dev/null
 +++ b/xmlsecurity/source/hstpdf/pdfpageedit.hxx
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,96 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -3141,6 +3159,9 @@ index 0000000..d9f2b6c
 +
 +    /// A new, unencrypted PDF with the pages (in the order given) of this one.
 +    bool extractPages(const std::vector<int>& rPages, std::vector<sal_uInt8>& rOut) const;
++    /// The extracted pages are a new, unencrypted PDF: allowed when the file lets its content be
++    /// copied (permission bit 5), always for an unencrypted file or with the owner password.
++    bool permitsExtraction() const;
 +
 +private:
 +    struct Impl;
@@ -3969,7 +3990,7 @@ index f54d9de..e4d60ca 100644
  org_hasontech_comp_PdfViewerFrameLoader_get_implementation(uno::XComponentContext* pContext,
                                                             uno::Sequence<uno::Any> const&)
 diff --git a/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx b/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
-index 24b913e..704bfc6 100644
+index 24b913e..60a81e5 100644
 --- a/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
 +++ b/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
 @@ -8,6 +8,8 @@
@@ -4285,7 +4306,7 @@ index 24b913e..704bfc6 100644
      if (rKey.GetCode() == KEY_F3 && !rKey.IsMod1())
      {
          find(m_xSearch->get_text(), rKey.IsShift());
-@@ -1411,6 +1544,485 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
+@@ -1411,6 +1544,491 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
      return InterimItemWindow::PreNotify(rNEvt);
  }
  
@@ -4593,6 +4614,12 @@ index 24b913e..704bfc6 100644
 +    std::unique_ptr<PdfPageEditor> pEditor = openEditor();
 +    if (!pEditor)
 +        return false;
++    if (!pEditor->permitsExtraction())
++    {
++        // a new file without the protection: only when the sender lets the content be copied
++        tell(GetFrameWeld(), VclMessageType::Warning, XsResId(STR_HSTPDF_EXTRACT_NOT_PERMITTED));
++        return false;
++    }
 +    SafeSaveResult eResult = SafeSaveResult::WriteFailed;
 +    {
 +        weld::WaitObject aWait(GetFrameWeld());
@@ -4771,7 +4798,7 @@ index 24b913e..704bfc6 100644
  bool PdfViewerWindow::isCommand(std::u16string_view rCommand)
  {
      return o3tl::starts_with(rCommand, CMD_PREFIX) || rCommand == u".uno:Print"
-@@ -1454,6 +2066,25 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
+@@ -1454,6 +2072,25 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
          aInfo.emplace_back(u"CurrentMatch"_ustr, uno::Any(sal_Int32(m_nCurrentMatch + 1)));
          aInfo.emplace_back(u"MatchPage"_ustr,
                             uno::Any(sal_Int32(m_nCurrentMatch >= 0 ? m_aMatches[m_nCurrentMatch].nPage + 1 : 0)));
@@ -4797,7 +4824,7 @@ index 24b913e..704bfc6 100644
          {
              // toolbar layout check: "id x y width height preferredWidth preferredHeight" of each
              // visible control relative to the toolbar, and the toolbar's screen rectangle
-@@ -1663,6 +2294,103 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
+@@ -1663,6 +2300,103 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
          rResult <<= sign(rArgs.getUnpackedValueOrDefault(u"TargetURL"_ustr, OUString()));
          return true;
      }
