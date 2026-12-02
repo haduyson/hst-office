@@ -1,0 +1,683 @@
+HST Office: the Start Center scrolls and resizes without repainting what did not change, and its text
+is centred on its capitals.
+
+- A wheel notch or a scroll bar click on the Recent table or the Pinned card moves their rows only:
+  the layout keeps its measures, the scene is rebuilt and the list's area alone is repainted. The left
+  column's scroll lays out once, at the current share of the design's size, and repaints the column.
+- A window too small for the design's sizes is laid out at shares on fixed steps between 1 and 0.6;
+  a resize step starts from the share of the previous one and lays out two or three times instead of
+  searching every share again.
+- The background (gradient and soft curve) is rendered once for the window's size rounded up to 64 px
+  and kept as an image (<vcl/hst/scene.hxx> CachedLayer): a resize within the step and every repaint of
+  an item copy it.
+- The painted areas are 32-bit bitmaps Skia renders into directly when their rows are laid out as
+  Skia's own, copied row by row otherwise: no conversion pixel by pixel.
+- Text is centred on the band of its capitals (from the baseline to the capitals' top, the font's
+  capital height) instead of its line box, whose room for accents and descenders differs between
+  fonts and pulled the letters off the middle. Every text of one style shares its baseline.
+- The search entry's letters are centred on the field the same way: the capitals' ink of its font is
+  measured and the entry is moved by the difference between it and the entry's centred line.
+- Tests: the capitals' ink of every type size at 100 % and 125 % within a pixel of the middle, accented
+  capitals and descenders on the same baseline, a Vietnamese line centred; the typed search text
+  centred on the field.
+
+--- a/include/vcl/hst/scene.hxx
++++ b/include/vcl/hst/scene.hxx
+@@ -81,6 +81,27 @@
+     std::shared_ptr<Impl> mpImpl;
+ };
+ 
++/** A part of a surface that seldom changes (the background under every item), rendered once into an
++    image and drawn from it until its key changes. It holds one image of its bounds' size. */
++class VCL_DLLPUBLIC CachedLayer
++{
++public:
++    CachedLayer();
++    ~CachedLayer();
++    CachedLayer(const CachedLayer&) = delete;
++    CachedLayer& operator=(const CachedLayer&) = delete;
++    /** Drops the image (the next paint renders it again). */
++    void Clear();
++    /** The image's size in pixels (empty before the first paint): for tests and memory checks. */
++    Size GetSizePixel() const;
++
++    struct Impl;
++    Impl& GetImpl() { return *mpImpl; }
++
++private:
++    std::unique_ptr<Impl> mpImpl;
++};
++
+ /** A soft drop shadow below a card: blurred, offset down, in a colour of some opacity. */
+ struct Shadow
+ {
+@@ -128,6 +149,11 @@
+     void TextBlock(const OUString& rText, const TextStyle& rStyle, const Color& rColor,
+                    const tools::Rectangle& rBox, int nMaxLines = 0);
+ 
++    /** rLayer's image of rBounds, rendered by rPaint when it has none for nKey (or for the device's
++        current resolution) and drawn from the cache otherwise. */
++    void DrawLayer(CachedLayer& rLayer, const tools::Rectangle& rBounds, sal_uInt64 nKey,
++                   const std::function<void(Painter&)>& rPaint);
++
+     /** Everything until the matching Restore() is clipped to rClip (intersected with the current clip). */
+     void SaveClip(const tools::Rectangle& rClip);
+     /** Everything until the matching Restore() is drawn at fOpacity (0..1), composited as one layer. */
+--- a/sfx2/inc/startcenter/hststartcenterwindow.hxx
++++ b/sfx2/inc/startcenter/hststartcenterwindow.hxx
+@@ -127,6 +127,10 @@
+     /// the search entry's own font, and the share of it shown (below 1 when the Start Center shrinks)
+     std::optional<vcl::Font> moSearchFont;
+     double mfSearchFont = 1.0;
++    /** How far the entry is moved down so that its letters, not its line, are centred on the field
++        (pixels; measured once per font). */
++    tools::Long mnSearchInkShift = 0;
++    bool mbSearchInkMeasured = false;
+ };
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sfx2/qa/cppunit/hststartcenter.cxx
++++ b/sfx2/qa/cppunit/hststartcenter.cxx
+@@ -962,6 +962,104 @@
+     CPPUNIT_ASSERT_EQUAL(0, nStray);
+ }
+ 
++namespace
++{
++/** The rows holding ink (pixels darker than the background) inside rArea: first and last, -1 when none. */
++std::pair<tools::Long, tools::Long> inkRows(const VirtualDevice& rDev, const tools::Rectangle& rArea, sal_uInt8 nBelow)
++{
++    tools::Long nTop = -1, nBottom = -1;
++    for (tools::Long y = rArea.Top(); y <= rArea.Bottom(); ++y)
++        for (tools::Long x = rArea.Left(); x <= rArea.Right(); ++x)
++            if (rDev.GetPixel(Point(x, y)).GetLuminance() < nBelow)
++            {
++                if (nTop < 0)
++                    nTop = y;
++                nBottom = y;
++                break;
++            }
++    return { nTop, nBottom };
++}
++}
++
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneTextCentred)
++{
++    // Text is centred on the band of its capitals: the ink of capitals is centred on the line's
++    // middle within a pixel at every size of the type scale, at 100 % and 125 %. Accented capitals
++    // and descenders share the baseline (they reach out of the band, the letters do not move), and a
++    // Vietnamese line with accents above and descenders below stays centred too.
++    namespace scene = ::hst::scene;
++    const tools::Rectangle aAll(Point(0, 0), Size(700, 120));
++    ScopedVclPtrInstance<VirtualDevice> xDev;
++    xDev->SetOutputSizePixel(aAll.GetSize());
++    const auto draw = [&](const OUString& rText, const scene::TextStyle& rStyle, double fCentreY) {
++        scene::Scene aScene;
++        aScene.Add(aAll, [&](scene::Painter& rPainter) {
++            rPainter.FillRect(aAll, COL_WHITE);
++            rPainter.Text(rText, rStyle, COL_BLACK, 10, fCentreY);
++        });
++        scene::present::Present(*xDev, { aAll }, aScene);
++        return inkRows(*xDev, aAll, 0xA0);
++    };
++    for (double fScale : { 1.0, 1.25 })
++        for (double fSize : { 12.0, 15.0, 15.8, 19.0, 33.0 })
++            for (bool bBold : { false, true })
++            {
++                const scene::TextStyle aStyle{ fSize * fScale, bBold };
++                const OString aWhere = OString::number(fSize * fScale) + (bBold ? " bold" : "");
++                for (double fCentre : { 60.0, 60.5 })
++                {
++                    const auto [nCapTop, nCapBottom] = draw(u"HST OFFICE"_ustr, aStyle, fCentre);
++                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nCapTop >= 0);
++                    const double fInk = (nCapTop + nCapBottom + 1) / 2.0;
++                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), std::abs(fInk - fCentre) <= 1.0);
++                    // accented capitals: the same baseline, the accents above the capitals
++                    const auto [nAccTop, nAccBottom] = draw(u"ẾỞỮ"_ustr, aStyle, fCentre);
++                    CPPUNIT_ASSERT_EQUAL_MESSAGE(aWhere.getStr(), nCapBottom, nAccBottom);
++                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nAccTop < nCapTop);
++                    // descenders below the same baseline
++                    const auto [nLowTop, nLowBottom] = draw(u"gyp"_ustr, aStyle, fCentre);
++                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nLowBottom > nCapBottom);
++                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nLowTop > nCapTop);
++                    // a line of Vietnamese with accents above and a descender below
++                    const auto [nTop, nBottom] = draw(u"Tìm kiếm tài liệu gần đây"_ustr, aStyle, fCentre);
++                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), std::abs((nTop + nBottom + 1) / 2.0 - fCentre) <= 1.0);
++                }
++            }
++}
++
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSearchTextCentred)
++{
++    // The letters typed into the search field are centred on the field: the capitals' ink within a
++    // pixel of the middle between the field's borders (the entry's own line, the font's ascent and
++    // descent, put them high).
++    openStartCenter();
++    search(u"HST"_ustr);
++    vcl::Window* pCanvas = canvas();
++    vcl::Window* pHost = nullptr;
++    for (sal_uInt16 i = 0; i < pCanvas->GetChildCount(); ++i)
++        if (pCanvas->GetChild(i)->IsVisible())
++            pHost = pCanvas->GetChild(i);
++    CPPUNIT_ASSERT(pHost);
++    const tools::Rectangle aHost(pHost->GetPosPixel(), pHost->GetSizePixel());
++    ScopedVclPtrInstance<VirtualDevice> xDev;
++    xDev->SetOutputSizePixel(pCanvas->GetOutputSizePixel());
++    pCanvas->PaintToDevice(*xDev, Point(0, 0));
++    // the field's borders: the first rows above and below the entry that are not the field's fill,
++    // right of the text
++    const tools::Long nX = aHost.Right() - 2;
++    const Color aFill = xDev->GetPixel(Point(nX, aHost.Center().Y()));
++    tools::Long nFieldTop = aHost.Center().Y(), nFieldBottom = aHost.Center().Y();
++    while (nFieldTop > 0 && xDev->GetPixel(Point(nX, nFieldTop - 1)) == aFill)
++        --nFieldTop;
++    while (nFieldBottom + 1 < xDev->GetOutputSizePixel().Height()
++           && xDev->GetPixel(Point(nX, nFieldBottom + 1)) == aFill)
++        ++nFieldBottom;
++    const double fFieldCentre = (nFieldTop + nFieldBottom + 1) / 2.0;
++    const auto [nInkTop, nInkBottom] = inkRows(*xDev, aHost, 0x80);
++    CPPUNIT_ASSERT_MESSAGE("typed text drawn", nInkTop >= 0);
++    CPPUNIT_ASSERT_LESSEQUAL(1.0, std::abs((nInkTop + nInkBottom + 1) / 2.0 - fFieldCentre));
++}
++
+ CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCachesBounded)
+ {
+     // a window resized through many sizes shapes many texts and blurs many shadows: the caches keep
+--- a/sfx2/source/startcenter/hststartcentercanvas.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvas.cxx
+@@ -46,8 +46,9 @@
+ /** The smallest share of its size the Start Center shrinks to so that a small window still shows all
+     of it; a window too small even then scrolls the left column. */
+ constexpr double MIN_FIT = 0.6;
+-/** Halving steps of the search for the largest fitting share (it ends within 0.4 % of it). */
+-constexpr int FIT_STEPS = 7;
++/** The shares of the design's size a small window is laid out at: from 1 down to MIN_FIT in fixed
++    steps, so that a resize step tries the share of the previous step and its neighbours only. */
++constexpr double FIT_STEP = 0.025;
+ /** The unit of the type scale in logical pixels: the scene's text is the same size on every platform
+     (the application font of the HST look at 100 %, 9 pt). The smallest step is still readable. */
+ constexpr double TYPE_UNIT = 12;
+@@ -101,6 +102,7 @@
+     maAnimationTimer.Stop();
+     maTransitions.clear();
+     maScene.Clear();
++    maBackground.Clear();
+     maIcons.clear();
+     maStockIcons.clear();
+     mxSearchWindow.reset();
+@@ -392,33 +394,39 @@
+     mfBaseScale = fBaseScale;
+     mbSceneValid = false;
+     const Size aSize = GetOutputSizePixel();
+-    Layout aLayout = LayoutAt(fBaseScale, 1.0);
+-    if (aSize.Width() > 0 && aSize.Height() > 0 && !Fits(aLayout))
++    // a window too small for the design's sizes: the largest share of them, on the steps between 1
++    // and MIN_FIT, at which all of the Start Center shows, its measures, icons, spacing and type
++    // alike. The search starts at the share of the last layout: a resize step lays out two or three
++    // times, not a full search.
++    constexpr int nSteps = static_cast<int>((1.0 - MIN_FIT) / FIT_STEP + 0.5);
++    const auto shareAt = [](int nStep) { return nStep >= nSteps ? MIN_FIT : 1.0 - nStep * FIT_STEP; };
++    int nStep = std::clamp(static_cast<int>((1.0 - mfFit) / FIT_STEP + 0.5), 0, nSteps);
++    Layout aLayout = LayoutAt(fBaseScale, shareAt(nStep));
++    const bool bSized = aSize.Width() > 0 && aSize.Height() > 0;
++    if (bSized && Fits(aLayout))
+     {
+-        // a window too small for the design's sizes: the largest share of them at which all of the
+-        // Start Center shows, its measures, icons, spacing and type alike
+-        double fLow = MIN_FIT, fHigh = 1.0;
+-        Layout aSmall = LayoutAt(fBaseScale, MIN_FIT);
+-        const double fSmallFont = mfFont;
+-        double fFound = MIN_FIT, fFoundFont = fSmallFont;
+-        for (int nStep = 0; nStep < FIT_STEPS; ++nStep)
++        while (nStep > 0)
+         {
+-            const double fMid = (fLow + fHigh) / 2;
+-            Layout aTry = LayoutAt(fBaseScale, fMid);
+-            if (Fits(aTry))
+-            {
+-                fLow = fMid;
+-                fFound = fMid;
+-                fFoundFont = mfFont;
+-                aSmall = std::move(aTry);
+-            }
+-            else
+-                fHigh = fMid;
++            Layout aLarger = LayoutAt(fBaseScale, shareAt(nStep - 1));
++            if (!Fits(aLarger))
++                break;
++            aLayout = std::move(aLarger);
++            --nStep;
++        }
++    }
++    else if (bSized)
++    {
++        while (nStep < nSteps)
++        {
++            aLayout = LayoutAt(fBaseScale, shareAt(++nStep));
++            if (Fits(aLayout))
++                break;
+         }
+-        aLayout = std::move(aSmall);
+-        mfFit = fFound;
+-        mfFont = fFoundFont;
+     }
++    // LayoutAt leaves the share and the type of the layout it made last: those of aLayout unless a
++    // larger share was tried in vain
++    if (mfFit != shareAt(nStep))
++        aLayout = LayoutAt(fBaseScale, shareAt(nStep));
+     maLayout = std::move(aLayout);
+     UpdateLogoWidth();
+     mnLeftScroll = maLayout.nLeftScroll;
+@@ -614,12 +622,9 @@
+         mnLeftScroll = nScroll;
+     }
+     if (bScrolled)
+-    {
+-        Relayout();
+-        Invalidate();
+-        if (mxAccessible.is())
+-            mxAccessible->VisibleDataChanged();
+-    }
++        ScrollChanged(aItem.ePart == Part::Recent   ? Part::RecentScroll
++                      : aItem.ePart == Part::Pinned ? Part::PinnedScroll
++                                                    : Part::LeftScroll);
+ }
+ 
+ void HstStartCenterCanvas::FocusItem(const Hit& rHit, bool bKeyboard)
+@@ -747,8 +752,53 @@
+         default:
+             return;
+     }
+-    Relayout();
+-    Invalidate();
++    ScrollChanged(eArea);
++}
++
++void HstStartCenterCanvas::ScrollChanged(Part eArea)
++{
++    tools::Rectangle aDamage;
++    if (eArea == Part::LeftScroll)
++    {
++        // the left column's items move: it alone is laid out again, at the current share
++        Layout aLayout = LayoutAt(mfBaseScale, mfFit);
++        if (aLayout.nLeftScroll == maLayout.nLeftScroll)
++        {
++            mnLeftScroll = maLayout.nLeftScroll;
++            return;
++        }
++        maLayout = std::move(aLayout);
++        mnLeftScroll = maLayout.nLeftScroll;
++        aDamage = maLayout.aLeft;
++    }
++    else if (eArea == Part::RecentScroll || eArea == Part::PinnedScroll)
++    {
++        // the rows' places follow the first row shown: nothing else of the layout changes
++        const bool bRecent = eArea == Part::RecentScroll;
++        const int nTotal = bRecent ? maLayout.nRecent : maLayout.nPinned;
++        const int nShown = bRecent ? maLayout.RecentVisibleRows() : maLayout.PinnedVisibleItems();
++        int& rFirst = bRecent ? maLayout.nRecentFirst : maLayout.nPinnedFirst;
++        int& rWanted = bRecent ? mnRecentFirst : mnPinnedFirst;
++        const int nFirst = std::clamp(rWanted, 0, std::max(0, nTotal - nShown));
++        rWanted = nFirst;
++        if (nFirst == rFirst)
++            return;
++        rFirst = nFirst;
++        aDamage = bRecent ? maLayout.aRecentBody : maLayout.aPinnedBody;
++        aDamage.Union(bRecent ? maLayout.RecentScrollTrack() : maLayout.PinnedScrollTrack());
++    }
++    else
++        return;
++    mbSceneValid = false;
++    aDamage.expand(maLayout.px(design::space::XS));
++    Invalidate(aDamage);
++    // the item under the mouse is another one now
++    const Point aPointer = GetPointerPosPixel();
++    if (tools::Rectangle(Point(0, 0), GetOutputSizePixel()).Contains(aPointer))
++    {
++        const Hit aHit = maLayout.HitTest(aPointer);
++        SetHover(isItem(aHit.ePart) ? aHit : Hit{});
++    }
+     if (mxAccessible.is())
+         mxAccessible->VisibleDataChanged();
+ }
+--- a/sfx2/source/startcenter/hststartcentercanvas.hxx
++++ b/sfx2/source/startcenter/hststartcentercanvas.hxx
+@@ -167,6 +167,9 @@
+ 
+ private:
+     void Relayout();
++    /** Applies a changed scroll position of eArea (Part::LeftScroll, RecentScroll or PinnedScroll):
++        the area alone is laid out again and repainted. */
++    void ScrollChanged(Part eArea);
+     /** The input of the layout at fScale, its type at mfFont of the design's size. */
+     LayoutInput MeasureInput(double fScale);
+     /** The layout at fFit of the design's size (fBaseScale: the window's own scale). */
+@@ -229,6 +232,9 @@
+ 
+     ::hst::scene::Scene maScene;
+     bool mbSceneValid = false;
++    /** The background (gradient and soft curve) rendered once for a size rounded up to a step: a
++        resize within the step and every other repaint copy it. */
++    ::hst::scene::CachedLayer maBackground;
+     /** A running hover transition of an item: from fFrom to fTo, started at nStart (ms ticks). */
+     struct Transition
+     {
+--- a/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
+@@ -19,6 +19,8 @@
+ #include <vcl/settings.hxx>
+ #include <vcl/window.hxx>
+ 
++#include <o3tl/hash_combine.hxx>
++
+ #include <cmath>
+ 
+ namespace sfx2::hst::startcenter
+@@ -33,6 +35,9 @@
+                                           Glyph::Recent, Glyph::Pinned,      Glyph::Update };
+ constexpr AppIcon TILE_ICONS[TILE_COUNT] = { AppIcon::Writer, AppIcon::Sheets, AppIcon::Slides };
+ 
++/** The step the background's size is rounded up to (layout pixels). */
++constexpr tools::Long BACKGROUND_STEP = 64;
++
+ tools::Rectangle centred(const tools::Rectangle& rIn, tools::Long nSize, tools::Long nLeft = -1)
+ {
+     const tools::Long nX = nLeft >= 0 ? nLeft : rIn.Left() + (rIn.GetWidth() - nSize) / 2;
+@@ -126,8 +131,21 @@
+     mbSceneValid = true;
+     const Layout& L = maLayout;
+     const tools::Rectangle aAll(Point(0, 0), L.aSize);
+-    maScene.Add(aAll, [this, aAll](scene::Painter& rPainter) {
+-        background(rPainter, aAll, maPalette, maLayout.fScale);
++    maScene.Add(aAll, [this](scene::Painter& rPainter) {
++        // rendered for the size rounded up to BACKGROUND_STEP and kept: a resize within the step and
++        // every repaint of an item copy it (the window shows its top left part)
++        const auto up = [](tools::Long n) { return (n + BACKGROUND_STEP - 1) / BACKGROUND_STEP * BACKGROUND_STEP; };
++        const tools::Rectangle aRounded(Point(0, 0), Size(up(maLayout.aSize.Width()), up(maLayout.aSize.Height())));
++        const double fScale = maLayout.fScale;
++        size_t nKey = 0;
++        o3tl::hash_combine(nKey, aRounded.GetWidth());
++        o3tl::hash_combine(nKey, aRounded.GetHeight());
++        o3tl::hash_combine(nKey, fScale);
++        for (const Color& rColor : { maPalette.aBackTop, maPalette.aBackBottom, maPalette.aWave, maPalette.aWaveLine })
++            o3tl::hash_combine(nKey, sal_uInt32(rColor));
++        rPainter.DrawLayer(maBackground, aRounded, nKey, [this, aRounded, fScale](scene::Painter& rLayer) {
++            background(rLayer, aRounded, maPalette, fScale);
++        });
+     });
+     AddLeft();
+     AddCentre();
+--- a/sfx2/source/startcenter/hststartcenterwindow.cxx
++++ b/sfx2/source/startcenter/hststartcenterwindow.cxx
+@@ -39,6 +39,9 @@
+ #include <i18nlangtag/languagetag.hxx>
+ #include <vcl/svapp.hxx>
+ #include <vcl/uitest/uiobject.hxx>
++#include <tools/mapunit.hxx>
++#include <vcl/mapmod.hxx>
++#include <vcl/virdev.hxx>
+ #include <vcl/weld/Builder.hxx>
+ #include <vcl/weld/Container.hxx>
+ #include <vcl/weld/Entry.hxx>
+@@ -434,8 +437,29 @@
+                                           1, static_cast<tools::Long>(aFont.GetFontSize().Height() * fFont + 0.5))));
+         mxSearch->set_font(aFont);
+         mfSearchFont = fFont;
++        mbSearchInkMeasured = false;
+     }
+-    mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft(), L.aSearchText.GetSize());
++    if (mxSearch && !mbSearchInkMeasured)
++    {
++        // The entry centres its line: the font's ascent and descent, which keep more room above the
++        // letters than below them (accents) by an amount that differs between fonts and platforms,
++        // so its text sat high in the field. The capitals' ink, measured, gives the shift that
++        // centres the band from the baseline to the capitals' top, as the canvas centres its text.
++        mbSearchInkMeasured = true;
++        mnSearchInkShift = 0;
++        ScopedVclPtrInstance<VirtualDevice> xDev(*mxSearchHost->GetOutDev());
++        xDev->SetMapMode(MapMode(MapUnit::MapPoint));
++        xDev->SetFont(mxSearch->get_font());
++        tools::Rectangle aInk;
++        if (xDev->GetTextBoundRect(aInk, u"H"_ustr) && !aInk.IsEmpty())
++        {
++            const tools::Rectangle aInkPixel = xDev->LogicToPixel(aInk);
++            const double fLine = xDev->LogicToPixel(Size(0, xDev->GetTextHeight())).Height();
++            const double fInkCentre = (aInkPixel.Top() + aInkPixel.Bottom() + 1) / 2.0;
++            mnSearchInkShift = static_cast<tools::Long>(std::lround(fLine / 2 - fInkCentre));
++        }
++    }
++    mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft() + Point(0, mnSearchInkShift), L.aSearchText.GetSize());
+     // the pinned files have their own card again once the window is wide enough
+     if (L.bShowRight && mxCanvas->GetModel().bPinnedOnly)
+     {
+--- a/vcl/source/hst/scene/scene-internal.hxx
++++ b/vcl/source/hst/scene/scene-internal.hxx
+@@ -59,6 +59,7 @@
+ {
+     double fAscent = 0;
+     double fDescent = 0;
++    double fCapHeight = 0; ///< the height of the capitals above the baseline
+ };
+ Metrics GetMetrics(const TextStyle& rStyle);
+ 
+--- a/vcl/source/hst/scene/scene-painter.cxx
++++ b/vcl/source/hst/scene/scene-painter.cxx
+@@ -30,9 +30,11 @@
+ #include <SkPixmap.h>
+ #include <SkRRect.h>
+ #include <SkSamplingOptions.h>
++#include <SkSurface.h>
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstring>
+ #include <numbers>
+ 
+ #ifdef MACOSX
+@@ -229,6 +231,30 @@
+     return IsEmpty() ? Size() : Size(mpImpl->xImage->width(), mpImpl->xImage->height());
+ }
+ 
++// ---------------------------------------------------------------------------------- CachedLayer
++
++struct CachedLayer::Impl
++{
++    sk_sp<SkImage> xImage;
++    sal_uInt64 nKey = 0;
++    tools::Rectangle aBounds;
++    double fScale = 0;
++};
++
++CachedLayer::CachedLayer()
++    : mpImpl(std::make_unique<Impl>())
++{
++}
++
++CachedLayer::~CachedLayer() = default;
++
++void CachedLayer::Clear() { *mpImpl = Impl(); }
++
++Size CachedLayer::GetSizePixel() const
++{
++    return mpImpl->xImage ? Size(mpImpl->xImage->width(), mpImpl->xImage->height()) : Size();
++}
++
+ // -------------------------------------------------------------------------------------- Painter
+ 
+ Painter::Painter(Impl& rImpl)
+@@ -378,9 +404,12 @@
+     if (!pRun->xBlob)
+         return 0;
+     const Metrics aMetrics = GetMetrics(rStyle);
+-    const double fTop = fCentreY - (aMetrics.fAscent + aMetrics.fDescent) / 2;
+-    // the baseline on a whole pixel: the same glyph images whatever the item's position
+-    const double fBaseline = std::round(fTop + aMetrics.fAscent);
++    // Centred on the capitals: the band from the baseline to the capitals' top is centred on
++    // fCentreY, whatever the font's ascent and descent (they differ between fonts and rasterisers
++    // and hold room for accents and descenders, which would pull the letters off the middle). Every
++    // text of one style shares this baseline: accents rise above the band, descenders below it.
++    // The baseline on a whole pixel: the same glyph images whatever the item's position.
++    const double fBaseline = std::round(fCentreY + aMetrics.fCapHeight / 2);
+     SkPaint aPaint;
+     aPaint.setAntiAlias(true);
+     aPaint.setColor(skColor(rColor));
+@@ -410,6 +439,39 @@
+     }
+ }
+ 
++void Painter::DrawLayer(CachedLayer& rLayer, const tools::Rectangle& rBounds, sal_uInt64 nKey,
++                        const std::function<void(Painter&)>& rPaint)
++{
++    if (rBounds.IsEmpty())
++        return;
++    // the device pixels per surface pixel where the layer is drawn (a Retina backing store)
++    const double fScale = std::max<double>(1.0, mrImpl.pCanvas->getTotalMatrix().getScaleX());
++    CachedLayer::Impl& rCache = rLayer.GetImpl();
++    if (!rCache.xImage || rCache.nKey != nKey || rCache.aBounds != rBounds || rCache.fScale != fScale)
++    {
++        const int nW = static_cast<int>(std::ceil(rBounds.GetWidth() * fScale));
++        const int nH = static_cast<int>(std::ceil(rBounds.GetHeight() * fScale));
++        sk_sp<SkSurface> xSurface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(nW, nH));
++        if (!xSurface)
++        {
++            rPaint(*this); // no memory for the image: paint it directly
++            return;
++        }
++        SkCanvas* pLayerCanvas = xSurface->getCanvas();
++        pLayerCanvas->scale(fScale, fScale);
++        pLayerCanvas->translate(-rBounds.Left(), -rBounds.Top());
++        Impl aImpl{ pLayerCanvas };
++        Painter aPainter(aImpl);
++        rPaint(aPainter);
++        rCache.xImage = xSurface->makeImageSnapshot();
++        rCache.nKey = nKey;
++        rCache.aBounds = rBounds;
++        rCache.fScale = fScale;
++    }
++    // drawn one image pixel per device pixel: no filtering, no blur
++    mrImpl.pCanvas->drawImageRect(rCache.xImage, pixelRect(rBounds), SkSamplingOptions());
++}
++
+ void Painter::SaveClip(const tools::Rectangle& rClip)
+ {
+     mrImpl.pCanvas->save();
+@@ -448,58 +510,66 @@
+ 
+ namespace
+ {
+-/** rArea of the scene as an opaque bitmap of fScale pixels per device pixel. */
++/** Paints the nodes of rScene reaching into rArea onto a canvas whose origin is rArea's top left. */
++void paintArea(SkCanvas& rCanvas, const tools::Rectangle& rArea, const Scene& rScene, double fScale)
++{
++    rCanvas.clear(SK_ColorWHITE);
++    rCanvas.scale(fScale, fScale);
++    rCanvas.translate(-rArea.Left(), -rArea.Top());
++    rCanvas.clipRect(pixelRect(rArea));
++    Painter::Impl aImpl{ &rCanvas };
++    Painter aPainter(aImpl);
++    rScene.Paint(aPainter, rArea);
++}
++
++/** rArea of the scene as an opaque 32-bit bitmap of fScale pixels per device pixel. Skia renders
++    straight into the bitmap's pixels when they are laid out as Skia's own (BGRA rows, top down);
++    otherwise into a buffer copied row by row: never pixel by pixel through the bitmap's accessors. */
+ Bitmap renderArea(const tools::Rectangle& rArea, const Scene& rScene, double fScale)
+ {
+     const int nW = static_cast<int>(std::ceil(rArea.GetWidth() * fScale));
+     const int nH = static_cast<int>(std::ceil(rArea.GetHeight() * fScale));
+     if (nW <= 0 || nH <= 0)
+         return Bitmap();
+-    std::vector<uint32_t> aPixels(static_cast<size_t>(nW) * nH, 0xffffffff);
+-    const SkImageInfo aInfo = SkImageInfo::Make(nW, nH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
+-    std::unique_ptr<SkCanvas> pCanvas = SkCanvas::MakeRasterDirect(aInfo, aPixels.data(), nW * 4);
+-    if (!pCanvas)
+-        return Bitmap();
+-    pCanvas->scale(fScale, fScale);
+-    pCanvas->translate(-rArea.Left(), -rArea.Top());
+-    pCanvas->clipRect(pixelRect(rArea));
+-    Painter::Impl aImpl{ pCanvas.get() };
+-    Painter aPainter(aImpl);
+-    rScene.Paint(aPainter, rArea);
+-    pCanvas.reset();
+-
+-    Bitmap aBitmap(Size(nW, nH), vcl::PixelFormat::N24_BPP);
++    Bitmap aBitmap(Size(nW, nH), vcl::PixelFormat::N32_BPP);
+     BitmapScopedWriteAccess pWrite(aBitmap);
+     if (!pWrite)
+         return Bitmap();
+     const ScanlineFormat eFormat = pWrite->GetScanlineFormat();
++    const bool bBgra = eFormat == ScanlineFormat::N32BitTcBgra || eFormat == ScanlineFormat::N32BitTcBgrx;
++    const bool bRgba = eFormat == ScanlineFormat::N32BitTcRgba || eFormat == ScanlineFormat::N32BitTcRgbx;
++    const size_t nRowBytes = static_cast<size_t>(nW) * 4;
++    const bool bContiguous = nH == 1
++                             || pWrite->GetScanline(1) == pWrite->GetScanline(0) + pWrite->GetScanlineSize();
++    if ((bBgra || bRgba) && pWrite->IsTopDown() && bContiguous)
++    {
++        const SkImageInfo aInfo = SkImageInfo::Make(nW, nH, bBgra ? kBGRA_8888_SkColorType : kRGBA_8888_SkColorType,
++                                                    kPremul_SkAlphaType);
++        if (std::unique_ptr<SkCanvas> pCanvas
++            = SkCanvas::MakeRasterDirect(aInfo, pWrite->GetScanline(0), pWrite->GetScanlineSize()))
++        {
++            paintArea(*pCanvas, rArea, rScene, fScale);
++            pCanvas.reset();
++            pWrite.reset();
++            return aBitmap;
++        }
++    }
++    std::vector<uint32_t> aPixels(static_cast<size_t>(nW) * nH);
++    const SkImageInfo aInfo = SkImageInfo::Make(nW, nH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
++    std::unique_ptr<SkCanvas> pCanvas = SkCanvas::MakeRasterDirect(aInfo, aPixels.data(), nRowBytes);
++    if (!pCanvas)
++        return Bitmap();
++    paintArea(*pCanvas, rArea, rScene, fScale);
++    pCanvas.reset();
+     for (int y = 0; y < nH; ++y)
+     {
+         const sal_uInt8* pSrc = reinterpret_cast<const sal_uInt8*>(aPixels.data() + static_cast<size_t>(y) * nW);
+         Scanline pDst = pWrite->GetScanline(y);
+-        if (eFormat == ScanlineFormat::N24BitTcBgr)
+-        {
+-            for (int x = 0; x < nW; ++x, pSrc += 4, pDst += 3)
+-            {
+-                pDst[0] = pSrc[0];
+-                pDst[1] = pSrc[1];
+-                pDst[2] = pSrc[2];
+-            }
+-        }
+-        else if (eFormat == ScanlineFormat::N24BitTcRgb)
+-        {
+-            for (int x = 0; x < nW; ++x, pSrc += 4, pDst += 3)
+-            {
+-                pDst[0] = pSrc[2];
+-                pDst[1] = pSrc[1];
+-                pDst[2] = pSrc[0];
+-            }
+-        }
++        if (bBgra)
++            std::memcpy(pDst, pSrc, nRowBytes);
+         else
+-        {
+             for (int x = 0; x < nW; ++x, pSrc += 4)
+                 pWrite->SetPixelOnData(pDst, x, BitmapColor(pSrc[2], pSrc[1], pSrc[0]));
+-        }
+     }
+     pWrite.reset();
+     return aBitmap;
+--- a/vcl/source/hst/scene/scene-text.cxx
++++ b/vcl/source/hst/scene/scene-text.cxx
+@@ -292,12 +292,15 @@
+     {
+         aMetrics.fAscent = rStyle.fSize * 0.8;
+         aMetrics.fDescent = rStyle.fSize * 0.25;
++        aMetrics.fCapHeight = rStyle.fSize * 0.7;
+         return aMetrics;
+     }
+     SkFontMetrics aSk;
+     makeFont(pFace->xTypeface, rStyle.fSize).getMetrics(&aSk);
+     aMetrics.fAscent = -aSk.fAscent;
+     aMetrics.fDescent = aSk.fDescent;
++    // a font without the OS/2 capital height: the ink of "H"
++    aMetrics.fCapHeight = aSk.fCapHeight > 0 ? aSk.fCapHeight : rStyle.fSize * 0.7;
+     return aMetrics;
+ }
+ 
