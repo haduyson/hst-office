@@ -21,6 +21,42 @@ than the entry).
      CppunitTest_vcl_hst_menu_coat \
      CppunitTest_vcl_hst_ribbon_coat \
      CppunitTest_vcl_hst_ribbon_tabs_fit \
+--- a/vcl/source/app/salinst.cxx
++++ b/vcl/source/app/salinst.cxx
+@@ -29,6 +29,9 @@
+ #include <vcl/weld/ColorChooserDialog.hxx>
+ #include <vcl/weld/MessageDialog.hxx>
+ 
++#include <algorithm>
++#include <vector>
++
+ SalInstance::SalInstance(std::unique_ptr<comphelper::SolarMutex> pMutex, SalData* pSalData)
+     : m_pYieldMutex(std::move(pMutex))
+ {
+@@ -89,7 +92,22 @@
+                                                                  const OUString& rUIRoot,
+                                                                  const OUString& rUIFile, bool)
+ {
+-    return std::make_unique<SalInstanceBuilder>(pParent, rUIRoot, rUIFile);
++    // HST: the widgets built here fill their host, as the GTK interim builder's embedded window
++    // does (GtkInstance::CreateInterimBuilder expands it). Left at their natural height, a host
++    // taller than its content (an InterimItemWindow placed into a taller slot) showed the content
++    // at its top edge, and the text of an entry sat above the centre of the field around it.
++    std::vector<VclPtr<vcl::Window>> aExisting;
++    for (vcl::Window* pChild = pParent ? pParent->GetWindow(GetWindowType::FirstChild) : nullptr;
++         pChild; pChild = pChild->GetWindow(GetWindowType::Next))
++        aExisting.emplace_back(pChild);
++    auto xBuilder = std::make_unique<SalInstanceBuilder>(pParent, rUIRoot, rUIFile);
++    for (vcl::Window* pChild = pParent ? pParent->GetWindow(GetWindowType::FirstChild) : nullptr;
++         pChild; pChild = pChild->GetWindow(GetWindowType::Next))
++    {
++        if (std::find(aExisting.begin(), aExisting.end(), pChild) == aExisting.end())
++            pChild->set_expand(true);
++    }
++    return xBuilder;
+ }
+ 
+ weld::MessageDialog* SalInstance::CreateMessageDialog(weld::Widget* pParent,
 --- /dev/null
 +++ b/vcl/CppunitTest_vcl_hst_interim_builder_fill.mk
 @@ -0,0 +1,60 @@
