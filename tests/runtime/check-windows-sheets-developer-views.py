@@ -6,7 +6,7 @@ in Xem ngắt trang, the Developer tab (hidden by default, shown by its switch) 
 Xem ▸ Macro. Real clicks (SendInput) on the office window only; a screenshot of every step.
 
 Usage: "<install>\\program\\python.exe" tests/runtime/check-windows-sheets-developer-views.py --install DIR --out DIR
-           [--port 2141] [--scale 100|125]
+           [--port 2141] [--scale 100|125] [--customized-statusbar]
 
 --scale sets the display's real scale for the run and puts the previous one back at the end. The view state is read
 over UNO from the dispatch states of .uno:PagebreakMode and .uno:PrintPreview, the tabs from the accessibility tree
@@ -37,6 +37,7 @@ class Run:
         self.office = wg.WinOffice(os.path.abspath(args.install), os.path.join(self.out, "profile"), args.port,
                                    os.path.join(self.out, "logs"), nodefault=True)
         self.doc = self.ui = self.hwnd = None
+        self.from_end = 2 if args.customized_statusbar else 3  # the buttons are left of the slider (and zoom)
 
     def shot(self, name):
         self.step += 1
@@ -56,7 +57,7 @@ class Run:
         time.sleep(1)
 
     def click_view(self, button):
-        x, y, width = sv.view_item(self.root())
+        x, y, width = sv.view_item(self.root(), self.from_end)
         wg.foreground(self.hwnd)  # the screenshot's console may have taken the foreground
         wg.click(x + (button - 1) * width // 3, y)  # three equal buttons centred in the item
         time.sleep(3)
@@ -65,7 +66,9 @@ class Run:
         return sv.click_named(self.root(), name, "PAGE_TAB") is not None
 
     def start(self):
-        self.office.start(fresh=True)
+        if self.args.customized_statusbar:
+            sv.seed_custom_statusbar(self.office.profile)
+        self.office.start(fresh=not self.args.customized_statusbar)
         self.ui = self.office.service("com.sun.star.ui.test.UITest")
         wg.dismiss_startup(self.office, os.path.join(self.out, "startup-dialog.png"))
         self.doc = uno_main_thread_load.load(self.office.desktop, "private:factory/scalc", "_default")
@@ -82,8 +85,8 @@ class Run:
         tabs = sv.tabs(self.root())
         self.check("Developer tab hidden by default", DEVELOPER not in tabs and "Xem" in tabs, tabs)
         self.shot("default-ribbon-statusbar")
-        self.check("status bar has the view buttons item", sv.view_item(self.root()) is not None,
-                   sv.view_item(self.root()))
+        self.check("status bar has the view buttons item", sv.view_item(self.root(), self.from_end) is not None,
+                   sv.view_item(self.root(), self.from_end))
         self.check("starts in the normal view", self.view() == "normal", self.view())
         self.click_view(PAGE_BREAK)
         self.check("status bar: Xem ngắt trang", self.view() == "page-break", self.view())
@@ -126,8 +129,9 @@ class Run:
                    tabs)
         self.open_tab(DEVELOPER)
         self.shot("developer-tab")
-        self.check("Nhà phát triển ▸ Chèn", sv.click_named(self.root(), "Chèn") is not None,
-                   sv.buttons(self.root()))
+        buttons = sv.buttons(self.root())
+        self.check("Nhà phát triển ▸ Mã has Ghi macro (recorder on by default)", "Ghi macro" in buttons, buttons)
+        self.check("Nhà phát triển ▸ Chèn", sv.click_named(self.root(), "Chèn") is not None, buttons)
         self.shot("developer-insert-form-controls")
         self.escape()
         switch.execute(sv.named_values(Action="set", Enabled=False))
@@ -152,6 +156,8 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--port", type=int, default=2141)
     parser.add_argument("--scale", choices=("100", "125"))
+    parser.add_argument("--customized-statusbar", action="store_true",
+                        help="start from a profile whose Sheets status bar was customized before the view buttons")
     parser.add_argument("--scaled", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.scale and not args.scaled:
@@ -177,6 +183,10 @@ def main():
         run.check("harness", False, traceback.format_exc())
     finally:
         run.quit()
+    if args.customized_statusbar:
+        commands = sv.custom_statusbar_commands(run.office.profile)
+        run.check("customized status bar: buttons added once, left of the slider, the rest kept",
+                  commands == [".uno:StatusDocPos", ".uno:Zoom", ".uno:PagebreakMode", ".uno:ZoomSlider"], commands)
     return run.check.exit_code()
 
 

@@ -3,6 +3,7 @@
 """Helpers of check-windows-sheets-developer-views.py (run with the office's python.exe on an interactive desktop):
 a gated right click, the dispatch state of a command, the accessible root of a document window, its ribbon tabs and
 named buttons, and the screen centre of the status bar's view buttons item."""
+import os
 import time
 
 import windows_gui as wg
@@ -135,16 +136,50 @@ def click_named(root, name, role_names=BUTTONS):
     return None
 
 
-def view_item(root):
+def view_item(root, from_end=3):
     """(x, y, width) of the status bar's view buttons item on screen: the third item from the end, before the zoom
-    slider and the zoom percentage; None without a status bar."""
+    slider and the zoom percentage (`from_end` for another bar); None without a status bar."""
     for context, _depth in wg.walk(root):
         try:
             if context.getAccessibleRole() != role("STATUS_BAR"):
                 continue
-            item = context.getAccessibleChild(context.getAccessibleChildCount() - 3).getAccessibleContext()
+            item = context.getAccessibleChild(context.getAccessibleChildCount() - from_end).getAccessibleContext()
             point, size = item.getLocationOnScreen(), item.getSize()
             return point.X + size.Width // 2, point.Y + size.Height // 2, size.Width
         except Exception:  # noqa: BLE001
             continue
     return None
+
+
+# A Sheets status bar customized before the view buttons existed: the size field dropped, the zoom percentage moved
+# left of the slider (the migration must keep both choices and add the buttons once, left of the slider).
+CUSTOM_STATUSBAR = """<?xml version="1.0" encoding="UTF-8"?>
+<statusbar:statusbar xmlns:statusbar="http://openoffice.org/2001/statusbar" xmlns:xlink="http://www.w3.org/1999/xlink">
+ <statusbar:statusbaritem xlink:href=".uno:StatusDocPos" statusbar:align="left" statusbar:autosize="true" \
+statusbar:width="54"/>
+ <statusbar:statusbaritem xlink:href=".uno:Zoom" statusbar:align="center" statusbar:width="35"/>
+ <statusbar:statusbaritem xlink:href=".uno:ZoomSlider" statusbar:align="center" statusbar:ownerdraw="true" \
+statusbar:width="130"/>
+</statusbar:statusbar>
+"""
+
+
+def custom_statusbar_path(profile):
+    return os.path.join(profile, "user", "config", "soffice.cfg", "modules", "scalc", "statusbar", "statusbar.xml")
+
+
+def seed_custom_statusbar(profile):
+    """A new profile holding only the customized Sheets status bar."""
+    import shutil
+    shutil.rmtree(profile, ignore_errors=True)
+    path = custom_statusbar_path(profile)
+    os.makedirs(os.path.dirname(path))
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(CUSTOM_STATUSBAR)
+
+
+def custom_statusbar_commands(profile):
+    """The commands of the profile's Sheets status bar file, in order."""
+    import re
+    with open(custom_statusbar_path(profile), encoding="utf-8") as handle:
+        return re.findall(r'xlink:href="([^"]+)"', handle.read())
