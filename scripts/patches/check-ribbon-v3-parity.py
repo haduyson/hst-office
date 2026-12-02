@@ -88,6 +88,17 @@ def inventory(path):
     return commands, menus
 
 
+def replaced(app):
+    """The commands that data/ribbon/ribbon-v3-later.json's items_replace takes off app's ribbon on purpose."""
+    import collections
+    import json
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "ribbon",
+                           "ribbon-v3-later.json"), encoding="utf-8") as handle:
+        change = json.load(handle).get("apps", {}).get(app, {})
+    return collections.Counter(".uno:" + old for groups in change.get("items_replace", {}).values()
+                               for items in groups.values() for old in items)
+
+
 def check(tree, patch=PATCH, later=LATER_PATCHES):
     """[(app, message)] differences, and {app: (commands before, after)}."""
     problems, counts = [], {}
@@ -112,8 +123,9 @@ def check(tree, patch=PATCH, later=LATER_PATCHES):
             old, old_menus = inventory(os.path.join(before, rel))
             new, new_menus = inventory(os.path.join(after, rel))
             final, _ = inventory(os.path.join(tree, rel))
-            if new - final:
-                problems.append((app, f"commands lost by the later design changes: {dict(new - final)}"))
+            lost = new - final - replaced(app)
+            if lost:
+                problems.append((app, f"commands lost by the later design changes: {dict(lost)}"))
             lost, gained = old - new, new - old
             if lost:
                 problems.append((app, f"commands lost: {dict(lost)}"))

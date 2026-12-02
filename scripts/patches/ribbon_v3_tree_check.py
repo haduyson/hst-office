@@ -149,7 +149,8 @@ def _tab_label(grid):
 
 
 def later_design(data, later):
-    """The v3 data with the later changes applied (per app: groups_drop, groups_append, tabs_after; see LATER)."""
+    """The v3 data with the later changes applied (per app: groups_drop, groups_append, tabs_after, items_replace;
+    see LATER)."""
     for app in data["apps"]:
         change = later.get("apps", {}).get(app["id"])
         if not change:
@@ -158,6 +159,9 @@ def later_design(data, later):
             dropped = set(change.get("groups_drop", {}).get(tab["id"], []))
             tab["groups"] = [g for g in tab["groups"] if g["id"] not in dropped]
             tab["groups"] += change.get("groups_append", {}).get(tab["id"], [])
+            for group in tab["groups"]:
+                replace = change.get("items_replace", {}).get(tab["id"], {}).get(group["id"], {})
+                group["items"] = [replace.get(item["k"], item) for item in group["items"]]
         tabs = []
         for tab in app["tabs"]:
             tabs.append(tab)

@@ -24,9 +24,10 @@ sys.path[:0] = [HERE, os.path.join(HERE, "r1auto")]
 import uno_main_thread_load  # noqa: E402
 import windows_gui as wg  # noqa: E402
 import windows_sheets_views_support as sv  # noqa: E402
+import windows_sheets_views_statusbar as statusbar_steps  # noqa: E402
 
 DEVELOPER = "Nhà phát triển"
-NORMAL, PAGE_LAYOUT, PAGE_BREAK = 0, 1, 2
+from windows_sheets_views_statusbar import NORMAL, PAGE_LAYOUT, PAGE_BREAK  # noqa: E402,F401
 
 
 class Run:
@@ -82,30 +83,7 @@ class Run:
         time.sleep(3)
 
     def status_bar(self):
-        tabs = sv.tabs(self.root())
-        self.check("Developer tab hidden by default", DEVELOPER not in tabs and "Xem" in tabs, tabs)
-        self.shot("default-ribbon-statusbar")
-        self.check("status bar has the view buttons item", sv.view_item(self.root(), self.from_end) is not None,
-                   sv.view_item(self.root(), self.from_end))
-        self.check("starts in the normal view", self.view() == "normal", self.view())
-        self.click_view(PAGE_BREAK)
-        self.check("status bar: Xem ngắt trang", self.view() == "page-break", self.view())
-        self.shot("status-page-break")
-        left, top, right, bottom = wg.window_rect(self.hwnd)
-        sv.right_click(left + (right - left) // 3, top + (bottom - top) // 2)
-        self.shot("page-break-context-menu-print-area")
-        self.escape()
-        self.click_view(PAGE_LAYOUT)
-        self.check("status bar: Bố trí trang opens the print preview", self.view() == "preview", self.view())
-        self.shot("status-page-layout-preview")
-        self.click_view(PAGE_BREAK)  # from the preview: it closes, then the page break preview
-        time.sleep(2)
-        self.check("status bar: Xem ngắt trang from the preview", self.view() == "page-break", self.view())
-        self.click_view(PAGE_LAYOUT)
-        self.click_view(NORMAL)
-        time.sleep(2)
-        self.check("status bar: Thường from the preview", self.view() == "normal", self.view())
-        self.shot("status-normal")
+        statusbar_steps.steps(self)
 
     def ribbon(self):
         self.check("tab Bố trí trang", self.open_tab("Bố trí trang"), sv.tabs(self.root()))
@@ -114,6 +92,11 @@ class Run:
         self.shot("layout-print-area-menu")
         self.escape()
         self.open_tab("Xem")
+        self.check("Xem ▸ Bố trí trang", sv.click_named(self.root(), "Bố trí trang") is not None
+                   and self.view() == "page-layout", self.view())
+        self.shot("view-tab-page-layout")
+        self.ui.executeCommand(".uno:NormalViewMode")
+        time.sleep(2)
         self.check("Xem ▸ Macro", sv.click_named(self.root(), "Macro") is not None,
                    sv.buttons(self.root()))
         self.shot("view-macro-menu")

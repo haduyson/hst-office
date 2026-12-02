@@ -66,10 +66,14 @@ def command_state(office, frame, command):
 
 
 def view_of(office, frame):
-    """"normal", "page-break" or "preview", as the dispatch states of the print preview and page break mode tell."""
+    """"normal", "page-layout", "page-break" or "preview", as the dispatch states of the print preview, the Page
+    Layout view and the page break mode tell."""
     preview = command_state(office, frame, ".uno:PrintPreview")
     if preview and preview[0] and preview[1] is True:
         return "preview"
+    layout = command_state(office, frame, ".uno:PageLayoutMode")
+    if layout and layout[0] and layout[1] is True:
+        return "page-layout"
     breaks = command_state(office, frame, ".uno:PagebreakMode")
     return "page-break" if breaks and breaks[0] and breaks[1] is True else "normal"
 

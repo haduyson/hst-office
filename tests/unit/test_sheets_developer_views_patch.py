@@ -74,7 +74,8 @@ class SheetsDeveloperViewsPatch(unittest.TestCase):
         ui = added(PATCH, UI)
         contexts = set(re.findall(r'context="(TabbedCalc\|[^"]+)"', ui))
         po = po_entries(read("patches", "libreoffice", PATCH).replace("\n+", "\n"))
-        existing = {"TabbedCalc|labelViewHstMacros"}  # translated by an earlier patch
+        # translated by an earlier patch (btnHstViewPageLayout: its msgid and msgstr change, see test_page_layout_view)
+        existing = {"TabbedCalc|labelViewHstMacros", "TabbedCalc|btnHstViewPageLayout"}
         for context in sorted(contexts - existing):
             self.assertIn(context, po, context)
             self.assertTrue(po[context][1], context)
@@ -82,6 +83,7 @@ class SheetsDeveloperViewsPatch(unittest.TestCase):
         self.assertEqual(po["TabbedCalc|MenuHstDevInsert-CheckBox"][1], "Hộp kiểm")
         self.assertEqual(po["STR_HST_VIEW_PAGE_BREAK"][1], "Xem ngắt trang")
         self.assertEqual(po["STR_HST_VIEW_NORMAL"][1], "Thường")
+        self.assertEqual(po["STR_HST_VIEW_PAGE_LAYOUT"], ("Page Layout", "Bố trí trang"))
 
     def test_hidden_until_switched_on(self):
         schema = added(PATCH, "officecfg/registry/schema/org/openoffice/Office/HSTRibbon.xcs")
@@ -120,6 +122,31 @@ class SheetsDeveloperViewsPatch(unittest.TestCase):
         self.assertIn("DeferredViewCommand::Post(xFrame, aCommand);", control)
         self.assertIn("sc/source/ui/hst/hstviewmodecontrol \\", added(PATCH, "sc/Library_sc.mk"))
         self.assertIn("CppunitTest_sc_hst_view_mode \\", added(PATCH, "sc/Module_sc.mk"))
+
+    def test_page_layout_view(self):
+        # a view of the sheet itself (editable), not the print preview: its slot, command and label
+        self.assertIn("#define FID_PAGELAYOUTMODE      (VIEW_MENU_START + 13)", added(PATCH, "sc/inc/sc.hrc"))
+        self.assertIn("SfxBoolItem PageLayoutMode FID_PAGELAYOUTMODE", added(PATCH, "sc/sdi/scalc.sdi"))
+        self.assertIn("FID_PAGELAYOUTMODE  [ ExecMethod = Execute; StateMethod = GetState; ]",
+                      added(PATCH, "sc/sdi/tabvwsh.sdi"))
+        self.assertIn('<node oor:name=".uno:PageLayoutMode" oor:op="replace">',
+                      added(PATCH, "officecfg/registry/data/org/openoffice/Office/UI/CalcCommands.xcu"))
+        self.assertIn('msgstr "~Bố trí trang"', added(PATCH, "translations/source/vi/officecfg/registry/data/org/"
+                                                             "openoffice/Office/UI.po"))
+        # the three views exclude each other; the page data and the page edges follow the view
+        self.assertIn("case FID_PAGELAYOUTMODE:", added(PATCH, "sc/source/ui/view/tabvwsh3.cxx"))
+        self.assertIn("rSet.Put(SfxBoolItem(FID_PAGELAYOUTMODE, bPageLayout));",
+                      added(PATCH, "sc/source/ui/view/tabvwsha.cxx"))
+        self.assertIn("if (aViewData.HasPageData())", added(PATCH, "sc/source/ui/view/tabview2.cxx"))
+        self.assertIn("DrawHstPageLayout(nX1,nY1,nX2,nY2, *pContentDev);", added(PATCH, "sc/source/ui/view/gridwin4.cxx"))
+        # the status bar and Xem > Bố trí trang set it
+        self.assertIn('u".uno:PageLayoutMode"', added(PATCH, "sc/source/ui/inc/hstviewmode.hxx"))
+        ui = added(PATCH, UI)
+        self.assertIn('<property name="action-name">.uno:PageLayoutMode</property>', ui)
+        self.assertIn('{ "scalc/ViewLabel/PageLayoutMode", "P" }',
+                      added(PATCH, "sfx2/source/notebookbar/HstKeyTipOffice.hxx"))
+        self.assertIn('+msgstr "Bố trí trang"', read("patches", "libreoffice", PATCH))
+        self.assertIn("CppunitTest_sc_hst_page_layout \\", added(PATCH, "sc/Module_sc.mk"))
 
     def test_later_design_data(self):
         later = json.loads(read("data", "ribbon", "ribbon-v3-later.json"))["apps"]["sheets"]

@@ -18,12 +18,19 @@ HST Office: HST Sheets gets the Developer tab and the status bar's view buttons 
   I Chèn; Alt, W, M the View tab's Macro.
 - Status bar: three view buttons left of the zoom slider, Thường (Normal), Bố trí trang (Page Layout) and Xem ngắt trang
   (Page Break Preview), the current view drawn pressed, each named in its tip. The item is .uno:PagebreakMode and its
-  control (ScHstViewModeControl, sc/source/ui/hst/hstviewmodecontrol.cxx) also listens to .uno:PrintPreview. HST Sheets
-  has no editable page layout view, so Page Layout opens the print preview (pages with margins, header and footer);
-  from it Normal and Page Break Preview close the preview and then set that view on the sheet. The rules (current view,
-  button geometry, what a click dispatches) are in sc/source/ui/inc/hstviewmode.hxx.
+  control (ScHstViewModeControl, sc/source/ui/hst/hstviewmodecontrol.cxx) also listens to .uno:PageLayoutMode and
+  .uno:PrintPreview; from the print preview a button closes it, then sets its view once the sheet's view is back.
+  The rules (current view, button geometry, what a click dispatches) are in sc/source/ui/inc/hstviewmode.hxx.
+- Page Layout view (.uno:PageLayoutMode, FID_PAGELAYOUTMODE, also Xem > Dạng xem sổ làm việc > Bố trí trang with
+  KeyTip Alt, W, P in the place of Xem trước khi in, which stays in Tệp): the sheet stays fully editable in its own
+  view shell and is shown as the pages it prints on. ScViewData::IsPageLayoutMode excludes the page break preview
+  (the three view slots exclude each other in ScTabViewShell::Execute/GetState) and keeps the normal zoom;
+  HasPageData makes the view keep the sheet's page break data (ScTabView::UpdatePageBreakData). The grid greys what
+  is not printed once the sheet prints something and draws a narrow band of the application background, edged, at
+  every page edge (ScGridWindow::DrawHstPageLayout), sized by the display scale.
 
-Test: CppunitTest_sc_hst_view_mode (the view buttons' rules).
+Test: CppunitTest_sc_hst_view_mode (the view buttons' rules), CppunitTest_sc_hst_page_layout (the views exclude
+each other, the page data, typing in Page Layout).
 
 License: the upstream files remain under their original license (MPL-2.0); the new HST files are
 LicenseRef-HST-Proprietary.
@@ -247,7 +254,19 @@ LicenseRef-HST-Proprietary.
    <object class="GtkMenu" id="Menu HstLayoutPrintArea">
      <property name="visible">True</property>
      <property name="can-focus">False</property>
-@@ -12531,6 +12741,79 @@
+@@ -11784,8 +11994,9 @@
+                               <object class="GtkToolButton" id="btnHstViewPageLayout">
+                                 <property name="visible">True</property>
+                                 <property name="can-focus">False</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnHstViewPageLayout">Print Preview</property>
+-                                <property name="action-name">.uno:PrintPreview</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnHstViewPageLayout">Page Layout</property>
++                                <property name="action-name">.uno:PageLayoutMode</property>
++                                <property name="icon-name">cmd/lc_printlayout.png</property>
+                               </object>
+                               <packing>
+                                 <property name="expand">False</property>
+@@ -12531,6 +12742,79 @@
                          <property name="position">3</property>
                        </packing>
                      </child>
@@ -327,7 +346,7 @@ LicenseRef-HST-Proprietary.
                    </object>
                    <packing>
                      <property name="expand">True</property>
-@@ -12556,6 +12839,598 @@
+@@ -12556,6 +12840,598 @@
                </packing>
              </child>
              <child>
@@ -926,7 +945,7 @@ LicenseRef-HST-Proprietary.
                <object class="sfxlo-PriorityHBox" id="Help Tab">
                  <property name="visible">True</property>
                  <property name="can-focus">False</property>
-@@ -13752,372 +14627,6 @@
+@@ -13752,372 +14628,6 @@
                        </packing>
                      </child>
                      <child>
@@ -1313,6 +1332,17 @@ LicenseRef-HST-Proprietary.
  </statusbar:statusbar>
 --- a/translations/source/vi/sc/messages.po
 +++ b/translations/source/vi/sc/messages.po
+@@ -1846,8 +1846,8 @@
+ #. hstUX
+ #: sc/uiconfig/scalc/ui/notebookbar.ui
+ msgctxt "TabbedCalc|btnHstViewPageLayout"
+-msgid "Print Preview"
+-msgstr "Xem trước khi in"
++msgid "Page Layout"
++msgstr "Bố trí trang"
+ 
+ #. hstUX
+ #: sc/uiconfig/scalc/ui/notebookbar.ui
 @@ -2251,6 +2251,282 @@
  msgid "Developer"
  msgstr "Nhà phát triển"
@@ -1584,8 +1614,8 @@ LicenseRef-HST-Proprietary.
 +#. hstDev
 +#: sc/inc/strings.hrc
 +msgctxt "STR_HST_VIEW_PAGE_LAYOUT"
-+msgid "Page Layout (Print Preview)"
-+msgstr "Bố trí trang (xem trước khi in)"
++msgid "Page Layout"
++msgstr "Bố trí trang"
 +
 +#. hstDev
 +#: sc/inc/strings.hrc
@@ -1604,7 +1634,7 @@ LicenseRef-HST-Proprietary.
  #define STR_HST_FLASH_FILL_NO_PATTERN               NC_("STR_HST_FLASH_FILL_NO_PATTERN", "Flash Fill did not recognize a pattern. Type one or two more examples of the result in the column, then try again.")
 +// HST Office: the tips of the view buttons in the status bar (ScHstViewModeControl)
 +#define STR_HST_VIEW_NORMAL                         NC_("STR_HST_VIEW_NORMAL", "Normal")
-+#define STR_HST_VIEW_PAGE_LAYOUT                    NC_("STR_HST_VIEW_PAGE_LAYOUT", "Page Layout (Print Preview)")
++#define STR_HST_VIEW_PAGE_LAYOUT                    NC_("STR_HST_VIEW_PAGE_LAYOUT", "Page Layout")
 +#define STR_HST_VIEW_PAGE_BREAK                     NC_("STR_HST_VIEW_PAGE_BREAK", "Page Break Preview")
  
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
@@ -1620,11 +1650,12 @@ LicenseRef-HST-Proprietary.
  $(eval $(call gb_Library_add_exception_objects,sc,\
 --- a/sc/Module_sc.mk
 +++ b/sc/Module_sc.mk
-@@ -117,6 +117,7 @@
+@@ -117,6 +117,8 @@
  	CppunitTest_sc_hst_excel_parity \
  	CppunitTest_sc_hst_bond_functions \
  	CppunitTest_sc_hst_excel1900_dates \
 +	CppunitTest_sc_hst_view_mode \
++	CppunitTest_sc_hst_page_layout \
  	CppunitTest_sc_vba_macro_test \
  	CppunitTest_sc_a11y \
  	CppunitTest_sc_filter_html \
@@ -1649,6 +1680,15 @@ LicenseRef-HST-Proprietary.
  
 --- a/sfx2/source/notebookbar/HstKeyTipOffice.hxx
 +++ b/sfx2/source/notebookbar/HstKeyTipOffice.hxx
+@@ -264,7 +264,7 @@
+     { "scalc/ReviewLabel/ShareDocument", "U2" }, // Unshare Workbook
+     { "scalc/ViewLabel/NormalViewMode", "L" }, // Normal
+     { "scalc/ViewLabel/PagebreakMode", "I" }, // Page Break Preview
+-    { "scalc/ViewLabel/PrintPreview", "P" }, // Page Layout
++    { "scalc/ViewLabel/PageLayoutMode", "P" }, // Page Layout
+     { "scalc/ViewLabel/InputLineVisible", "VF" }, // Formula Bar
+     { "scalc/ViewLabel/ViewRowColumnHeaders", "VH" }, // Headings
+     { "scalc/ViewLabel/ToggleSheetGrid", "VG" }, // Gridlines
 @@ -274,6 +274,13 @@
      { "scalc/ViewLabel/FreezePanes", "F" }, // Freeze Panes
      { "scalc/ViewLabel/SplitWindow", "S" }, // Split
@@ -1718,9 +1758,434 @@ LicenseRef-HST-Proprietary.
              pNotebookBar->Show();
  
              pNotebookBar->GetParent()->Resize();
+--- a/sc/inc/sc.hrc
++++ b/sc/inc/sc.hrc
+@@ -289,7 +289,7 @@
+ #define FID_TOGGLEFORMULA       (VIEW_MENU_START + 10)
+ #define FID_NEW_SHEET_VIEW      (VIEW_MENU_START + 11)
+ #define FID_REMOVE_SHEET_VIEW   (VIEW_MENU_START + 12)
+-// FREE (VIEW_MENU_START + 13)
++#define FID_PAGELAYOUTMODE      (VIEW_MENU_START + 13) // HST: Page Layout view (sheet as pages)
+ // FREE (VIEW_MENU_START + 14)
+ #define FID_EXIT_SHEET_VIEW     (VIEW_MENU_START + 15)
+ #define FID_SELECT_SHEET_VIEW   (VIEW_MENU_START + 16)
+--- a/sc/sdi/scalc.sdi
++++ b/sc/sdi/scalc.sdi
+@@ -4360,6 +4360,25 @@
+ ]
+ 
+ 
++SfxBoolItem PageLayoutMode FID_PAGELAYOUTMODE
++
++[
++    AutoUpdate = FALSE,
++    FastCall = FALSE,
++    ReadOnlyDoc = TRUE,
++    Toggle = FALSE,
++    Container = FALSE,
++    RecordAbsolute = FALSE,
++    RecordPerSet;
++
++
++    AccelConfig = TRUE,
++    MenuConfig = TRUE,
++    ToolBoxConfig = TRUE,
++    GroupId = SfxGroupId::View;
++]
++
++
+ SfxVoidItem PageFormatDialog SID_FORMATPAGE
+ (SfxStringItem Page SID_FORMATPAGE)
+ [
+--- a/sc/sdi/tabvwsh.sdi
++++ b/sc/sdi/tabvwsh.sdi
+@@ -215,6 +215,7 @@
+     FID_SELECT_SHEET_VIEW [ ExecMethod = Execute; StateMethod = GetState; ]
+     FID_NORMALVIEWMODE  [ ExecMethod = Execute; StateMethod = GetState; ]
+     FID_PAGEBREAKMODE   [ ExecMethod = Execute; StateMethod = GetState; ]
++    FID_PAGELAYOUTMODE  [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_REPAINT         [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_CURRENTCELL     [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_CURRENTOBJECT   [ ExecMethod = Execute; StateMethod = GetState; ]
+--- a/sc/source/ui/inc/viewdata.hxx
++++ b/sc/source/ui/inc/viewdata.hxx
+@@ -329,6 +329,7 @@
+     bool                bIsRefMode:1;               // Reference input
+     bool                bDelMarkValid:1;            // Only valid at SC_REFTYPE_FILL
+     bool                bPagebreak:1;               // Page break preview mode
++    bool                bHstPageLayout:1;           // HST: Page Layout view (the sheet as printed pages)
+     bool                bSelCtrlMouseClick:1;       // special selection handling for ctrl-mouse-click
+     bool                bMoveArea:1;
+     bool                bEditHighlight:1;
+@@ -457,6 +458,11 @@
+     SCROW           GetMaxTiledRow() const                  { return pThisTab->nMaxTiledRow; }
+ 
+     bool            IsPagebreakMode() const                 { return bPagebreak; }
++    /// HST: the Page Layout view of the familiar spreadsheet application: the sheet edited in place, shown as the
++    /// pages it prints on (page edges, grey outside the printed area); excludes the page break preview
++    bool            IsPageLayoutMode() const                { return bHstPageLayout; }
++    /// the view needs the sheet's page break data (page break preview or Page Layout)
++    bool            HasPageData() const                     { return bPagebreak || bHstPageLayout; }
+     bool            IsPasteMode() const                     { return bool(nPasteFlags & ScPasteFlags::Mode); }
+     bool            ShowPasteSource() const                 { return bool(nPasteFlags & ScPasteFlags::Border); }
+ 
+@@ -479,6 +485,7 @@
+     void            SetMaxTiledRow( SCROW nRow );
+ 
+     void            SetPagebreakMode( bool bSet );
++    void            SetPageLayoutMode( bool bSet );
+     void            SetPasteMode ( ScPasteFlags nFlags )            { nPasteFlags = nFlags; }
+ 
+     void            SetZoomType( SvxZoomType eNew, bool bAll );
+--- a/sc/source/ui/view/viewdata.cxx
++++ b/sc/source/ui/view/viewdata.cxx
+@@ -818,6 +818,7 @@
+         bIsRefMode  ( false ),
+         bDelMarkValid( false ),
+         bPagebreak  ( false ),
++        bHstPageLayout ( false ),
+         bSelCtrlMouseClick( false ),
+         bMoveArea ( false ),
+         bEditHighlight ( false ),
+@@ -1139,6 +1140,12 @@
+     RefreshZoom();
+ }
+ 
++void ScViewData::SetPageLayoutMode( bool bSet )
++{
++    // the Page Layout view keeps the normal view's zoom (the page break preview has its own)
++    bHstPageLayout = bSet;
++}
++
+ ScMarkType ScViewData::GetSimpleArea( ScRange & rRange, ScMarkData & rNewMark ) const
+ {
+     ScMarkType eMarkType = SC_MARK_NONE;
+--- a/sc/source/ui/inc/tabview.hxx
++++ b/sc/source/ui/inc/tabview.hxx
+@@ -368,6 +368,7 @@
+     void            SetZoom( double fNewX, double fNewY, bool bAll );
+     SC_DLLPUBLIC void RefreshZoom(bool bRecalcScale = true);
+     void            SetPagebreakMode( bool bSet );
++    void            SetPageLayoutMode( bool bSet );
+ 
+     void            UpdateLayerLocks();
+ 
+--- a/sc/source/ui/view/tabview5.cxx
++++ b/sc/source/ui/view/tabview5.cxx
+@@ -461,6 +461,11 @@
+     ZoomChanged();
+ }
+ 
++void ScTabView::SetPageLayoutMode( bool bSet )
++{
++    aViewData.SetPageLayoutMode(bSet);
++}
++
+ void ScTabView::ResetDrawDragMode()
+ {
+     if (pDrawView)
+--- a/sc/source/ui/view/tabview2.cxx
++++ b/sc/source/ui/view/tabview2.cxx
+@@ -1680,7 +1680,7 @@
+ {
+     std::unique_ptr<ScPageBreakData> pNewData;
+ 
+-    if (aViewData.IsPagebreakMode())
++    if (aViewData.HasPageData())
+     {
+         ScDocShell* pDocSh = aViewData.GetDocShell();
+         ScDocument& rDoc = pDocSh->GetDocument();
+--- a/sc/source/ui/view/tabview3.cxx
++++ b/sc/source/ui/view/tabview3.cxx
+@@ -2094,7 +2094,7 @@
+         RepeatResize();
+     InvalidateSplit();
+ 
+-    if ( aViewData.IsPagebreakMode() )
++    if ( aViewData.HasPageData() )
+         UpdatePageBreakData();              //! asynchronously ??
+ 
+     // Form Layer must know the visible area of the new sheet
+@@ -2783,7 +2783,7 @@
+             pGridWin[i]->UpdateFormulas(nStartCol, nStartRow, nEndCol, nEndRow);
+     }
+ 
+-    if ( aViewData.IsPagebreakMode() )
++    if ( aViewData.HasPageData() )
+         UpdatePageBreakData();              //! asynchronous
+ 
+     bool bIsTiledRendering = comphelper::LibreOfficeKit::isActive();
+--- a/sc/source/ui/inc/gridwin.hxx
++++ b/sc/source/ui/inc/gridwin.hxx
+@@ -314,6 +314,11 @@
+ 
+     void            DrawHiddenIndicator( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2, vcl::RenderContext& rRenderContext);
+     void            DrawPagePreview( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2, vcl::RenderContext& rRenderContext);
++    /// HST: the Page Layout view's page edges (a narrow band of the application background between pages and
++    /// around each printed area), drawn over the cells
++    void            DrawHstPageLayout( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2, vcl::RenderContext& rRenderContext);
++    /// HST: the sheet prints at least one page (else the Page Layout view greys nothing)
++    bool            HasHstPrintedPages() const;
+ 
+     bool            HitRangeFinder( const Point& rMouse, RfCorner& rCorner, sal_uInt16* pIndex,
+                                     SCCOL* pAddX, SCROW* pAddY );
+--- a/sc/source/ui/view/gridwin4.cxx
++++ b/sc/source/ui/view/gridwin4.cxx
+@@ -83,6 +83,8 @@
+ #include <vcl/virdev.hxx>
+ #include <svx/sdrpaintwindow.hxx>
+ #include <drwlayer.hxx>
++#include <algorithm>
++#include <cmath>
+ 
+ static void lcl_LimitRect( tools::Rectangle& rRect, const tools::Rectangle& rVisible )
+ {
+@@ -716,7 +718,9 @@
+     bool bPage = rOpts.GetOption(sc::ViewOption::PAGEBREAKS) && !bIsTiledRendering;
+ 
+     bool bPageMode = mrViewData.IsPagebreakMode();
+-    if (bPageMode)                                      // after FindChanged
++    // HST: the Page Layout view also greys what is not printed, once the sheet prints something
++    const bool bPageLayout = mrViewData.IsPageLayoutMode() && HasHstPrintedPages();
++    if (bPageMode || bPageLayout)                       // after FindChanged
+     {
+         // SetPagebreakMode also initializes bPrinted Flags
+         aOutputData.SetPagebreakMode( mrViewData.GetView()->GetPageBreakData() );
+@@ -943,6 +947,14 @@
+             pContentDev->SetClipRegion();
+         }
+     }
++    else if ( bPageLayout )
++    {
++        if ( aOutputData.SetChangedClip() )
++        {
++            DrawHstPageLayout(nX1,nY1,nX2,nY2, *pContentDev);
++            pContentDev->SetClipRegion();
++        }
++    }
+     if (bIsTiledRendering)
+         pContentDev->SetMapMode(MapMode(MapUnit::MapPixel));
+ 
+@@ -1846,6 +1858,98 @@
+     } //visible
+ }
+ 
++bool ScGridWindow::HasHstPrintedPages() const
++{
++    ScPageBreakData* pPageData = mrViewData.GetView()->GetPageBreakData();
++    if (!pPageData)
++        return false;
++    for (size_t nPos = 0; nPos < pPageData->GetCount(); ++nPos)
++    {
++        const ScPrintRangeData& rData = pPageData->GetData(nPos);
++        if (rData.GetPagesX() && rData.GetPagesY())
++            return true;
++    }
++    return false;
++}
++
++void ScGridWindow::DrawHstPageLayout( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2, vcl::RenderContext& rRenderContext)
++{
++    ScPageBreakData* pPageData = mrViewData.GetView()->GetPageBreakData();
++    if (!pPageData)
++        return;
++
++    // the gap between two pages: 4 px at 100 %, as many device pixels as the display scale asks
++    const double fScale = GetDPIScaleFactor();
++    const tools::Long nGap = std::max<tools::Long>(2, std::lround(4 * fScale));
++    const tools::Long nEdge = std::max<tools::Long>(1, std::lround(fScale));
++    const svtools::ColorConfig& rColorCfg = ScModule::get()->GetColorConfig();
++    const Color aGap(rColorCfg.GetColorValue(svtools::APPBACKGROUND).nColor);
++    const Color aEdge(rColorCfg.GetColorValue(svtools::DOCBOUNDARIES).nColor);
++    const Size aWinSize = GetOutputSizePixel();
++
++    auto clampX = [&](tools::Long n) { return std::clamp<tools::Long>(n, -nGap, aWinSize.Width() + nGap); };
++    auto clampY = [&](tools::Long n) { return std::clamp<tools::Long>(n, -nGap, aWinSize.Height() + nGap); };
++    // a band of the background centred on the line at nPos (vertical when bColumn), edged on both sides
++    auto band = [&](bool bColumn, tools::Long nPos, tools::Long nFrom, tools::Long nTo)
++    {
++        const tools::Long nStart = nPos - nGap / 2;
++        tools::Rectangle aBand = bColumn ? tools::Rectangle(nStart, nFrom, nStart + nGap - 1, nTo)
++                                         : tools::Rectangle(nFrom, nStart, nTo, nStart + nGap - 1);
++        rRenderContext.SetLineColor();
++        rRenderContext.SetFillColor(aEdge);
++        rRenderContext.DrawRect(aBand);
++        if (bColumn)
++        {
++            aBand.AdjustLeft(nEdge);
++            aBand.AdjustRight(-nEdge);
++        }
++        else
++        {
++            aBand.AdjustTop(nEdge);
++            aBand.AdjustBottom(-nEdge);
++        }
++        rRenderContext.SetFillColor(aGap);
++        if (!aBand.IsEmpty())
++            rRenderContext.DrawRect(aBand);
++    };
++
++    for (size_t nPos = 0; nPos < pPageData->GetCount(); ++nPos)
++    {
++        ScPrintRangeData& rData = pPageData->GetData(nPos);
++        const ScRange aRange = rData.GetPrintRange();
++        if (!rData.GetPagesX() || !rData.GetPagesY())
++            continue;
++        if (aRange.aStart.Col() > nX2 + 1 || aRange.aEnd.Col() + 1 < nX1 || aRange.aStart.Row() > nY2 + 1
++            || aRange.aEnd.Row() + 1 < nY1)
++            continue;
++
++        const Point aStart = mrViewData.GetScrPos(aRange.aStart.Col(), aRange.aStart.Row(), eWhich, true);
++        const Point aEnd = mrViewData.GetScrPos(aRange.aEnd.Col() + 1, aRange.aEnd.Row() + 1, eWhich, true);
++        const tools::Long nTop = clampY(aStart.Y()), nBottom = clampY(aEnd.Y());
++        const tools::Long nLeft = clampX(aStart.X()), nRight = clampX(aEnd.X());
++
++        // the printed area's outer edges, then the edges between its pages
++        band(true, aStart.X(), nTop, nBottom);
++        band(true, aEnd.X(), nTop, nBottom);
++        band(false, aStart.Y(), nLeft, nRight);
++        band(false, aEnd.Y(), nLeft, nRight);
++        const SCCOL* pColEnd = rData.GetPageEndX();
++        for (size_t nCol = 0; nCol + 1 < rData.GetPagesX(); ++nCol)
++        {
++            const SCCOL nBreak = pColEnd[nCol] + 1;
++            if (nBreak >= nX1 && nBreak <= nX2 + 1)
++                band(true, mrViewData.GetScrPos(nBreak, aRange.aStart.Row(), eWhich, true).X(), nTop, nBottom);
++        }
++        const SCROW* pRowEnd = rData.GetPageEndY();
++        for (size_t nRow = 0; nRow + 1 < rData.GetPagesY(); ++nRow)
++        {
++            const SCROW nBreak = pRowEnd[nRow] + 1;
++            if (nBreak >= nY1 && nBreak <= nY2 + 1)
++                band(false, mrViewData.GetScrPos(aRange.aStart.Col(), nBreak, eWhich, true).Y(), nLeft, nRight);
++        }
++    }
++}
++
+ void ScGridWindow::DrawPagePreview( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2, vcl::RenderContext& rRenderContext)
+ {
+     ScPageBreakData* pPageData = mrViewData.GetView()->GetPageBreakData();
+--- a/sc/source/ui/view/tabvwsh3.cxx
++++ b/sc/source/ui/view/tabvwsh3.cxx
+@@ -807,26 +807,36 @@
+ 
+         case FID_NORMALVIEWMODE:
+         case FID_PAGEBREAKMODE:
++        case FID_PAGELAYOUTMODE:
+             {
+                 bool bWantPageBreak = nSlot == FID_PAGEBREAKMODE;
++                // HST: the three views of the status bar exclude each other; Page Layout is set by its own slot
++                bool bWantPageLayout = nSlot == FID_PAGELAYOUTMODE;
+ 
+                 // check whether there is an explicit argument, use it
+                 const SfxPoolItem* pItem;
+                 if ( pReqArgs && pReqArgs->GetItemState(nSlot, true, &pItem) == SfxItemState::SET )
+                 {
+                     bool bItemValue = static_cast<const SfxBoolItem*>(pItem)->GetValue();
+-                    bWantPageBreak = (nSlot == FID_PAGEBREAKMODE) == bItemValue;
++                    if (nSlot == FID_PAGELAYOUTMODE)
++                        bWantPageLayout = bItemValue;   // false: back to the normal view
++                    else
++                        bWantPageBreak = (nSlot == FID_PAGEBREAKMODE) == bItemValue;
+                 }
+ 
+-                if( GetViewData().IsPagebreakMode() != bWantPageBreak )
++                if( GetViewData().IsPagebreakMode() != bWantPageBreak
++                    || GetViewData().IsPageLayoutMode() != bWantPageLayout )
+                 {
++                    SetPageLayoutMode( bWantPageLayout );
+                     SetPagebreakMode( bWantPageBreak );
+                     UpdatePageBreakData();
+                     SetCurSubShell( GetCurObjectSelectionType(), true );
+                     PaintGrid();
+                     PaintTop();
+                     PaintLeft();
+-                    rBindings.Invalidate( nSlot );
++                    rBindings.Invalidate( FID_NORMALVIEWMODE );
++                    rBindings.Invalidate( FID_PAGEBREAKMODE );
++                    rBindings.Invalidate( FID_PAGELAYOUTMODE );
+                     rReq.AppendItem( SfxBoolItem( nSlot, true ) );
+                     rReq.Done();
+                 }
+--- a/sc/source/ui/view/tabvwsha.cxx
++++ b/sc/source/ui/view/tabvwsha.cxx
+@@ -418,16 +418,21 @@
+                 break;
+             case FID_NORMALVIEWMODE:
+             case FID_PAGEBREAKMODE:
+-                // always handle both slots - they exclude each other
++            case FID_PAGELAYOUTMODE:
++                // always handle the three slots - they exclude each other
+                 if ( bOle )
+                 {
+                     rSet.DisableItem( FID_NORMALVIEWMODE );
+                     rSet.DisableItem( FID_PAGEBREAKMODE );
++                    rSet.DisableItem( FID_PAGELAYOUTMODE );
+                 }
+                 else
+                 {
+-                    rSet.Put(SfxBoolItem(FID_NORMALVIEWMODE, !GetViewData().IsPagebreakMode()));
+-                    rSet.Put(SfxBoolItem(FID_PAGEBREAKMODE, GetViewData().IsPagebreakMode()));
++                    const bool bPageBreak = GetViewData().IsPagebreakMode();
++                    const bool bPageLayout = GetViewData().IsPageLayoutMode();
++                    rSet.Put(SfxBoolItem(FID_NORMALVIEWMODE, !bPageBreak && !bPageLayout));
++                    rSet.Put(SfxBoolItem(FID_PAGEBREAKMODE, bPageBreak));
++                    rSet.Put(SfxBoolItem(FID_PAGELAYOUTMODE, bPageLayout));
+                 }
+                 break;
+ 
+--- a/officecfg/registry/data/org/openoffice/Office/UI/CalcCommands.xcu
++++ b/officecfg/registry/data/org/openoffice/Office/UI/CalcCommands.xcu
+@@ -2176,6 +2176,17 @@
+           <value>1</value>
+         </prop>
+       </node>
++      <node oor:name=".uno:PageLayoutMode" oor:op="replace">
++        <prop oor:name="Label" oor:type="xs:string">
++          <value xml:lang="en-US">Page ~Layout</value>
++        </prop>
++        <prop oor:name="TooltipLabel" oor:type="xs:string">
++          <value xml:lang="en-US">Page Layout: edit the sheet as the pages it prints on</value>
++        </prop>
++        <prop oor:name="Properties" oor:type="xs:int">
++          <value>1</value>
++        </prop>
++      </node>
+       <node oor:name=".uno:FunctionBox" oor:op="replace">
+         <prop oor:name="Label" oor:type="xs:string">
+           <value xml:lang="en-US">F~unction List</value>
+--- a/translations/source/vi/officecfg/registry/data/org/openoffice/Office/UI.po
++++ b/translations/source/vi/officecfg/registry/data/org/openoffice/Office/UI.po
+@@ -4125,6 +4125,26 @@
+ msgid "~Page Break"
+ msgstr "Ngắt ~Trang"
+ 
++#. hstPgLy
++#: CalcCommands.xcu
++msgctxt ""
++"CalcCommands.xcu\n"
++"..CalcCommands.UserInterface.Commands..uno:PageLayoutMode\n"
++"Label\n"
++"value.text"
++msgid "Page ~Layout"
++msgstr "~Bố trí trang"
++
++#. hstPgLt
++#: CalcCommands.xcu
++msgctxt ""
++"CalcCommands.xcu\n"
++"..CalcCommands.UserInterface.Commands..uno:PageLayoutMode\n"
++"TooltipLabel\n"
++"value.text"
++msgid "Page Layout: edit the sheet as the pages it prints on"
++msgstr "Bố trí trang: sửa trang tính ngay trên các trang in"
++
+ #. 5cx7F
+ #: CalcCommands.xcu
+ msgctxt ""
 --- /dev/null
 +++ b/sc/source/ui/inc/hstviewmode.hxx
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,99 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -1734,8 +2199,9 @@ LicenseRef-HST-Proprietary.
 +// office's types so that they are unit tested on their own (CppunitTest_sc_hst_view_mode).
 +//
 +// As in the familiar spreadsheet application, three buttons sit left of the zoom slider: Normal, Page Layout and
-+// Page Break Preview. HST Sheets has no editable page layout view, so Page Layout opens the print preview, the
-+// view of the office that shows the sheet as pages (margins, header and footer, page setup).
++// Page Break Preview. Each sets its view of the sheet: .uno:NormalViewMode, .uno:PageLayoutMode (the sheet edited in
++// place as the pages it prints on) and .uno:PagebreakMode. The print preview is none of them: while it shows, no
++// button is pressed and a click first closes it.
 +
 +#include <tools/gen.hxx>
 +#include <tools/long.hxx>
@@ -1754,13 +2220,26 @@ LicenseRef-HST-Proprietary.
 +
 +constexpr int VIEW_MODE_COUNT = 3;
 +
-+/// the view the window shows: the print preview wins (its view shell replaces the sheet's), else the sheet's own
-+/// page break mode
-+constexpr ViewMode viewModeOf(bool bPreview, bool bPageBreak)
++/// the sheet's view (the slots exclude each other; Page Layout wins should both be reported during a switch)
++constexpr ViewMode viewModeOf(bool bPageBreak, bool bPageLayout)
 +{
-+    if (bPreview)
++    if (bPageLayout)
 +        return ViewMode::PageLayout;
 +    return bPageBreak ? ViewMode::PageBreak : ViewMode::Normal;
++}
++
++/// the command that sets eMode
++constexpr std::u16string_view viewModeCommand(ViewMode eMode)
++{
++    switch (eMode)
++    {
++        case ViewMode::PageLayout:
++            return u".uno:PageLayoutMode";
++        case ViewMode::PageBreak:
++            return u".uno:PagebreakMode";
++        default:
++            return u".uno:NormalViewMode";
++    }
 +}
 +
 +/// the buttons' rectangles in rArea, left to right: nButton wide and as high as the area, nGap apart, the row
@@ -1788,30 +2267,27 @@ LicenseRef-HST-Proprietary.
 +    return -1;
 +}
 +
-+/// what a click on the button of eWanted does when the window shows eCurrent: first leave the print preview
-+/// (bClosePreview, .uno:ClosePreview), then dispatch aCommand to the sheet's view (empty: nothing to do). Normal
-+/// and Page Break Preview are set, not toggled, so a click on the current one does nothing.
++/// what a click on the button of eWanted does when the sheet's view is eCurrent: first leave the print preview
++/// (bClosePreview, .uno:ClosePreview) when it shows, then dispatch aCommand to the sheet's view (empty: nothing to
++/// do). The views are set, not toggled, so a click on the current one does nothing.
 +struct ViewModeClick
 +{
 +    bool bClosePreview = false;
 +    std::u16string_view aCommand;
 +};
 +
-+constexpr ViewModeClick viewModeClick(ViewMode eCurrent, ViewMode eWanted)
++constexpr ViewModeClick viewModeClick(bool bPreview, ViewMode eCurrent, ViewMode eWanted)
 +{
-+    if (eWanted == ViewMode::PageLayout)
-+        return { false, eCurrent == ViewMode::PageLayout ? u"" : u".uno:PrintPreview" };
-+    const std::u16string_view aCommand = eWanted == ViewMode::PageBreak ? u".uno:PagebreakMode" : u".uno:NormalViewMode";
-+    if (eCurrent == ViewMode::PageLayout)
-+        return { true, aCommand };
-+    return { false, eCurrent == eWanted ? u"" : aCommand };
++    if (bPreview)
++        return { true, viewModeCommand(eWanted) };
++    return { false, eCurrent == eWanted ? u"" : viewModeCommand(eWanted) };
 +}
 +}
 +
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- /dev/null
 +++ b/sc/source/ui/inc/hstviewmodecontrol.hxx
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,52 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -1832,9 +2308,10 @@ LicenseRef-HST-Proprietary.
 +    slider as in the familiar spreadsheet application (rules in hstviewmode.hxx).
 +
 +    The item is .uno:PagebreakMode (its state: the sheet's page break mode, disabled in the print preview) and the
-+    control also listens to .uno:PrintPreview (true while the print preview shows). A click dispatches the view's
-+    command; from the print preview it first closes the preview and dispatches the command once the sheet's view
-+    is back. The current view's button is drawn pressed; each button has its name as tip. */
++    control also listens to .uno:PageLayoutMode (the sheet's Page Layout view) and .uno:PrintPreview (true while the
++    print preview shows). A click dispatches the view's command; from the print preview it first closes the preview
++    and dispatches the command once the sheet's view is back. The current view's button is drawn pressed (none in
++    the print preview); each button has its name as tip. */
 +class ScHstViewModeControl final : public SfxStatusBarControl
 +{
 +public:
@@ -1851,12 +2328,13 @@ LicenseRef-HST-Proprietary.
 +
 +private:
 +    std::array<tools::Rectangle, sc::hst::VIEW_MODE_COUNT> Buttons(const tools::Rectangle& rArea) const;
-+    sc::hst::ViewMode Mode() const { return sc::hst::viewModeOf(m_bPreview, m_bPageBreak); }
++    sc::hst::ViewMode Mode() const { return sc::hst::viewModeOf(m_bPageBreak, m_bPageLayout); }
 +    bool Enabled() const { return m_bPreview || m_bPageBreakEnabled; }
 +
 +    std::array<Image, sc::hst::VIEW_MODE_COUNT> m_aImages;
 +    bool m_bPreview = false;
 +    bool m_bPageBreak = false;
++    bool m_bPageLayout = false;
 +    bool m_bPageBreakEnabled = false;
 +    int m_nTip = -1; // the button whose name is the item's tip now
 +};
@@ -1864,7 +2342,7 @@ LicenseRef-HST-Proprietary.
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- /dev/null
 +++ b/sc/source/ui/hst/hstviewmodecontrol.cxx
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,246 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -1905,6 +2383,7 @@ LicenseRef-HST-Proprietary.
 +namespace
 +{
 +constexpr OUString PRINT_PREVIEW = u".uno:PrintPreview"_ustr;
++constexpr OUString PAGE_LAYOUT = u".uno:PageLayoutMode"_ustr;
 +constexpr OUString CLOSE_PREVIEW = u".uno:ClosePreview"_ustr;
 +
 +/** A view command for the frame, dispatched once the sheet's view is back: .uno:ClosePreview only posts the switch
@@ -1988,10 +2467,11 @@ LicenseRef-HST-Proprietary.
 +ScHstViewModeControl::ScHstViewModeControl(sal_uInt16 nSlotId, sal_uInt16 nId, StatusBar& rStatusBar)
 +    : SfxStatusBarControl(nSlotId, nId, rStatusBar)
 +    , m_aImages{ Image(StockImage::Yes, u"cmd/sc_normalviewmode.png"_ustr),
-+                 Image(StockImage::Yes, u"cmd/sc_printpreview.png"_ustr),
++                 Image(StockImage::Yes, u"cmd/sc_printlayout.png"_ustr),
 +                 Image(StockImage::Yes, u"cmd/sc_pagebreakmode.png"_ustr) }
 +{
-+    // the item is the page break mode; the print preview's state comes on this second listener
++    // the item is the page break mode; the Page Layout view's and the print preview's states come on these listeners
++    addStatusListener(PAGE_LAYOUT);
 +    addStatusListener(PRINT_PREVIEW);
 +}
 +
@@ -2003,6 +2483,8 @@ LicenseRef-HST-Proprietary.
 +    const SfxBoolItem* pBool = eState == SfxItemState::DEFAULT ? dynamic_cast<const SfxBoolItem*>(pState) : nullptr;
 +    if (nSID == SID_PRINTPREVIEW)
 +        m_bPreview = pBool && pBool->GetValue();
++    else if (nSID == FID_PAGELAYOUTMODE)
++        m_bPageLayout = pBool && pBool->GetValue();
 +    else
 +    {
 +        // disabled in the print preview (its view shell has no page break mode) and in an embedded sheet
@@ -2010,7 +2492,7 @@ LicenseRef-HST-Proprietary.
 +        m_bPageBreak = pBool && pBool->GetValue();
 +    }
 +    StatusBar& rBar = GetStatusBar();
-+    rBar.SetQuickHelpText(GetId(), Enabled() ? TipOf(static_cast<int>(Mode())) : OUString());
++    rBar.SetQuickHelpText(GetId(), Enabled() && !m_bPreview ? TipOf(static_cast<int>(Mode())) : OUString());
 +    m_nTip = -1;
 +    rBar.SetItemData(GetId(), nullptr); // repaint
 +}
@@ -2036,11 +2518,11 @@ LicenseRef-HST-Proprietary.
 +    StatusBar& rBar = GetStatusBar();
 +    const bool bCoat = hst::coat::StatusBarCoatActive(rBar);
 +
-+    // the current view's button is drawn pressed
++    // the current view's button is drawn pressed (none while the print preview shows)
 +    const tools::Rectangle& rCurrent = aButtons[nCurrent];
-+    if (bCoat)
++    if (bCoat && !m_bPreview)
 +        hst::coat::DrawStatusBarHover(*pDev, rBar, rCurrent);
-+    else
++    else if (!m_bPreview)
 +    {
 +        const StyleSettings& rStyle = rBar.GetSettings().GetStyleSettings();
 +        auto popIt = pDev->ScopedPush(vcl::PushFlags::LINECOLOR | vcl::PushFlags::FILLCOLOR);
@@ -2065,7 +2547,7 @@ LicenseRef-HST-Proprietary.
 +    if (nButton < 0)
 +        return true;
 +    const sc::hst::ViewModeClick aClick
-+        = sc::hst::viewModeClick(Mode(), static_cast<sc::hst::ViewMode>(nButton));
++        = sc::hst::viewModeClick(m_bPreview, Mode(), static_cast<sc::hst::ViewMode>(nButton));
 +    if (aClick.aCommand.empty())
 +        return true;
 +    try
@@ -2139,7 +2621,7 @@ LicenseRef-HST-Proprietary.
 +# vim: set noet sw=4 ts=4:
 --- /dev/null
 +++ b/sc/qa/unit/hstviewmode.cxx
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,106 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -2161,9 +2643,9 @@ LicenseRef-HST-Proprietary.
 +
 +namespace
 +{
-+std::u16string_view commandOf(ViewMode eCurrent, ViewMode eWanted, bool* pClose = nullptr)
++std::u16string_view commandOf(ViewMode eCurrent, ViewMode eWanted, bool* pClose = nullptr, bool bPreview = false)
 +{
-+    const sc::hst::ViewModeClick aClick = sc::hst::viewModeClick(eCurrent, eWanted);
++    const sc::hst::ViewModeClick aClick = sc::hst::viewModeClick(bPreview, eCurrent, eWanted);
 +    if (pClose)
 +        *pClose = aClick.bClosePreview;
 +    return aClick.aCommand;
@@ -2174,11 +2656,12 @@ LicenseRef-HST-Proprietary.
 +public:
 +    void testCurrentView()
 +    {
-+        // the print preview wins over the sheet's page break mode, which it keeps for when it closes
++        // the sheet's own views; Page Layout wins should both states be reported during a switch
 +        CPPUNIT_ASSERT(sc::hst::viewModeOf(false, false) == ViewMode::Normal);
-+        CPPUNIT_ASSERT(sc::hst::viewModeOf(false, true) == ViewMode::PageBreak);
-+        CPPUNIT_ASSERT(sc::hst::viewModeOf(true, false) == ViewMode::PageLayout);
++        CPPUNIT_ASSERT(sc::hst::viewModeOf(true, false) == ViewMode::PageBreak);
++        CPPUNIT_ASSERT(sc::hst::viewModeOf(false, true) == ViewMode::PageLayout);
 +        CPPUNIT_ASSERT(sc::hst::viewModeOf(true, true) == ViewMode::PageLayout);
++        CPPUNIT_ASSERT(sc::hst::viewModeCommand(ViewMode::PageLayout) == u".uno:PageLayoutMode");
 +    }
 +
 +    void testButtons()
@@ -2210,21 +2693,25 @@ LicenseRef-HST-Proprietary.
 +    void testClicks()
 +    {
 +        bool bClose = true;
-+        // in the sheet: Normal and Page Break Preview are set, a click on the current one does nothing
++        // in the sheet: every view is set, a click on the current one does nothing
 +        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::Normal, &bClose).empty());
 +        CPPUNIT_ASSERT(!bClose);
 +        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::PageBreak) == u".uno:PagebreakMode");
 +        CPPUNIT_ASSERT(commandOf(ViewMode::PageBreak, ViewMode::Normal) == u".uno:NormalViewMode");
 +        CPPUNIT_ASSERT(commandOf(ViewMode::PageBreak, ViewMode::PageBreak).empty());
-+        // Page Layout opens the print preview from either sheet view, and does nothing in it
-+        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::PageLayout, &bClose) == u".uno:PrintPreview");
++        // Page Layout is the sheet's own view now, not the print preview
++        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::PageLayout, &bClose) == u".uno:PageLayoutMode");
 +        CPPUNIT_ASSERT(!bClose);
-+        CPPUNIT_ASSERT(commandOf(ViewMode::PageBreak, ViewMode::PageLayout) == u".uno:PrintPreview");
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageBreak, ViewMode::PageLayout) == u".uno:PageLayoutMode");
 +        CPPUNIT_ASSERT(commandOf(ViewMode::PageLayout, ViewMode::PageLayout).empty());
-+        // from the print preview: close it, then set the wanted view on the sheet that comes back
-+        CPPUNIT_ASSERT(commandOf(ViewMode::PageLayout, ViewMode::Normal, &bClose) == u".uno:NormalViewMode");
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageLayout, ViewMode::Normal) == u".uno:NormalViewMode");
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageLayout, ViewMode::PageBreak) == u".uno:PagebreakMode");
++        // from the print preview: close it, then set the wanted view, even the one the sheet had before
++        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::Normal, &bClose, true) == u".uno:NormalViewMode");
 +        CPPUNIT_ASSERT(bClose);
-+        CPPUNIT_ASSERT(commandOf(ViewMode::PageLayout, ViewMode::PageBreak, &bClose) == u".uno:PagebreakMode");
++        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::PageLayout, &bClose, true) == u".uno:PageLayoutMode");
++        CPPUNIT_ASSERT(bClose);
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageLayout, ViewMode::PageBreak, &bClose, true) == u".uno:PagebreakMode");
 +        CPPUNIT_ASSERT(bClose);
 +    }
 +
@@ -2393,5 +2880,176 @@ LicenseRef-HST-Proprietary.
 +{
 +    return cppu::acquire(new hst::ribbon::lo::SheetsDeveloperTab);
 +}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sc/CppunitTest_sc_hst_page_layout.mk
+@@ -0,0 +1,65 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# This file is part of the LibreOffice project.
++#
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++#
++
++$(eval $(call gb_CppunitTest_CppunitTest,sc_hst_page_layout))
++
++$(eval $(call gb_CppunitTest_use_externals,sc_hst_page_layout, \
++	boost_headers \
++	mdds_headers \
++	libxml2 \
++))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,sc_hst_page_layout, \
++    sc/qa/unit/uicalc/hstpagelayout \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,sc_hst_page_layout, \
++    comphelper \
++    cppu \
++    cppuhelper \
++    editeng \
++    i18nlangtag \
++    sal \
++    sc \
++    scqahelper \
++    sfx \
++    sot \
++    subsequenttest \
++    svl \
++    svl \
++    svx \
++    svxcore \
++    test \
++    tl \
++    unotest \
++    utl \
++    vcl \
++    $(if $(filter -fsanitize=vptr,$(gb_CXX)),salhelper) \
++))
++
++$(eval $(call gb_CppunitTest_set_include,sc_hst_page_layout,\
++    -I$(SRCDIR)/sc/source/ui/inc \
++    -I$(SRCDIR)/sc/inc \
++    $$(INCLUDE) \
++))
++
++$(eval $(call gb_CppunitTest_use_sdk_api,sc_hst_page_layout))
++
++$(eval $(call gb_CppunitTest_use_ure,sc_hst_page_layout))
++$(eval $(call gb_CppunitTest_use_vcl,sc_hst_page_layout))
++
++$(eval $(call gb_CppunitTest_use_rdb,sc_hst_page_layout,services))
++
++$(eval $(call gb_CppunitTest_use_configuration,sc_hst_page_layout))
++
++$(eval $(call gb_CppunitTest_add_arguments,sc_hst_page_layout, \
++    -env:arg-env=$(gb_Helper_LIBRARY_PATH_VAR)"$$$${$(gb_Helper_LIBRARY_PATH_VAR)+=$$$$$(gb_Helper_LIBRARY_PATH_VAR)}" \
++))
++
++# vim: set noet sw=4 ts=4:
+--- /dev/null
++++ b/sc/qa/unit/uicalc/hstpagelayout.cxx
+@@ -0,0 +1,100 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ * Copyright (c) HASON TECH. HST Office.
++ */
++
++// HST Office: the Page Layout view of Sheets (.uno:PageLayoutMode, FID_PAGELAYOUTMODE): the sheet stays editable,
++// shown as the pages it prints on, and the three views of the status bar (Normal, Page Layout, Page Break Preview)
++// exclude each other.
++
++#include "../helper/qahelper.hxx"
++
++#include <LibreOfficeKit/LibreOfficeKitEnums.h>
++#include <com/sun/star/awt/Key.hpp>
++#include <comphelper/propertyvalue.hxx>
++#include <comphelper/servicehelper.hxx>
++#include <vcl/scheduler.hxx>
++#include <docsh.hxx>
++#include <document.hxx>
++#include <docuno.hxx>
++#include <pagedata.hxx>
++#include <tabvwsh.hxx>
++#include <viewdata.hxx>
++
++using namespace css;
++
++namespace
++{
++class ScHstPageLayoutTest : public ScModelTestBase
++{
++public:
++    ScHstPageLayoutTest()
++        : ScModelTestBase(u"sc/qa/unit/uicalc/data"_ustr)
++    {
++    }
++
++    ScViewData& viewData() { return getViewShell()->GetViewData(); }
++};
++}
++
++CPPUNIT_TEST_FIXTURE(ScHstPageLayoutTest, testViewsExcludeEachOther)
++{
++    createScDoc();
++    CPPUNIT_ASSERT(!viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(!viewData().IsPagebreakMode());
++
++    dispatchCommand(mxComponent, u".uno:PageLayoutMode"_ustr, {});
++    CPPUNIT_ASSERT(viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(!viewData().IsPagebreakMode());
++    CPPUNIT_ASSERT(viewData().HasPageData());
++
++    dispatchCommand(mxComponent, u".uno:PagebreakMode"_ustr, {});
++    CPPUNIT_ASSERT(!viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(viewData().IsPagebreakMode());
++
++    dispatchCommand(mxComponent, u".uno:PageLayoutMode"_ustr, {});
++    CPPUNIT_ASSERT(viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(!viewData().IsPagebreakMode());
++
++    dispatchCommand(mxComponent, u".uno:NormalViewMode"_ustr, {});
++    CPPUNIT_ASSERT(!viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(!viewData().IsPagebreakMode());
++    CPPUNIT_ASSERT(!viewData().HasPageData());
++
++    // an explicit false leaves Page Layout for the normal view
++    dispatchCommand(mxComponent, u".uno:PageLayoutMode"_ustr, {});
++    dispatchCommand(mxComponent, u".uno:PageLayoutMode"_ustr,
++                    { comphelper::makePropertyValue(u"PageLayoutMode"_ustr, false) });
++    CPPUNIT_ASSERT(!viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(!viewData().IsPagebreakMode());
++}
++
++CPPUNIT_TEST_FIXTURE(ScHstPageLayoutTest, testEditableWithPageData)
++{
++    createScDoc();
++    ScDocument* pDoc = getScDoc();
++    for (SCROW nRow = 0; nRow < 200; ++nRow)
++        pDoc->SetValue(ScAddress(0, nRow, 0), nRow + 1);
++
++    dispatchCommand(mxComponent, u".uno:PageLayoutMode"_ustr, {});
++    // the sheet's pages are known to the view (the page edges are drawn from them)
++    ScPageBreakData* pPages = getViewShell()->GetPageBreakData();
++    CPPUNIT_ASSERT(pPages);
++    CPPUNIT_ASSERT(pPages->GetCount() > 0);
++    CPPUNIT_ASSERT(pPages->GetData(0).GetPagesY() > 1);
++
++    // cells are typed in as in the normal view
++    goToCell(u"B5"_ustr);
++    typeString(u"Bố trí trang");
++    ScModelObj* pModel = comphelper::getFromUnoTunnel<ScModelObj>(mxComponent);
++    pModel->postKeyEvent(LOK_KEYEVENT_KEYINPUT, 0, awt::Key::RETURN);
++    pModel->postKeyEvent(LOK_KEYEVENT_KEYUP, 0, awt::Key::RETURN);
++    Scheduler::ProcessEventsToIdle();
++    CPPUNIT_ASSERT_EQUAL(u"Bố trí trang"_ustr, pDoc->GetString(ScAddress(1, 4, 0)));
++    CPPUNIT_ASSERT(viewData().IsPageLayoutMode());
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
 +
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
