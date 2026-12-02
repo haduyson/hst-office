@@ -46,8 +46,9 @@ def probe(office, app, state, main, oid, out, shot):
     dialog = None
     for _ in range(40):
         time.sleep(0.5)
-        new = [h for h in W32.windows_of(pid) if h not in known]
-        if new:
+        # the largest new window: a printer driver also shows a window of no size
+        new = sorted((h for h in W32.windows_of(pid) if h not in known), key=lambda h: -W32.area_of(h))
+        if new and W32.area_of(new[0]):
             dialog = new[0]
             break
     if not dialog:
@@ -119,7 +120,10 @@ def main():
                     if back is not None:
                         back.executeAction("CLICK", ())
             doc.setModified(False)
-            doc.close(True)
+            try:
+                doc.close(True)
+            except Exception as error:  # noqa: BLE001 - a dialog left open vetoes; reported above
+                CB.check(False, f"{app}: the document closes ({error.__class__.__name__})")
     finally:
         office.stop()
     print(f"{len(CB.failures)} failure(s)", flush=True)

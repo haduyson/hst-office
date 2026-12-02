@@ -36,6 +36,11 @@ def rect_of(hwnd, visible=False):
     return [rect.left, rect.top, rect.right, rect.bottom]
 
 
+def area_of(hwnd):
+    left, top, right, bottom = rect_of(hwnd)
+    return max(0, right - left) * max(0, bottom - top)
+
+
 def work_area(hwnd):
     info = MonitorInfo(ctypes.sizeof(MonitorInfo))
     U.GetMonitorInfoW(wintypes.HMONITOR(U.MonitorFromWindow(wintypes.HWND(hwnd), 2)), ctypes.byref(info))
