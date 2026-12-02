@@ -86,10 +86,10 @@ index ede3549..5d7d8f2 100644
  #define STR_HST_BS_PRINT_MARGINS        NC_("STR_HST_BS_PRINT_MARGINS", "Change Page Margins")
 diff --git a/sfx2/qa/cppunit/hstbackstagetemplates.cxx b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
 new file mode 100644
-index 0000000..7b2ce78
+index 0000000..9a15b25
 --- /dev/null
 +++ b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,104 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -184,7 +184,10 @@ index 0000000..7b2ce78
 +    CPPUNIT_ASSERT(std::none_of(aBefore.begin(), aBefore.end(), isOurs));
 +    // the template saved into the user's folder is offered at once, as the reference suite's
 +    // Personal templates
-+    CPPUNIT_ASSERT(std::any_of(aAfter.begin(), aAfter.end(), isOurs));
++    OUString aListed = aURL;
++    for (const BackstageTemplate& r : aAfter)
++        aListed += "\n" + r.aTarget;
++    CPPUNIT_ASSERT_MESSAGE(aListed.toUtf8().getStr(), std::any_of(aAfter.begin(), aAfter.end(), isOurs));
 +}
 +}
 +
