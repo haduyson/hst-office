@@ -202,6 +202,8 @@ def main():
         office.set_config("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance",
                           2 if args.appearance == "dark" else 1)
         office.set_config(common.MISC, "DocumentTabsWriter", True)
+        # the tip of the day opens over the first document of a fresh profile and stays on tab A
+        office.set_config(common.MISC, "ShowTipOfTheDay", False)
         desktop = office.desktop
         a = common.make_writer(desktop, os.path.join(folder, "tai-lieu-A.docx"), "Tài liệu A", True, 14.0)
         b = common.make_writer(desktop, os.path.join(folder, "tai-lieu-B.docx"), "Tài liệu B", False, 11.0)

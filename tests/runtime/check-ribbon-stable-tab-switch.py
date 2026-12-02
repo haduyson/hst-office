@@ -9,7 +9,7 @@ tab "Chèn" (Insert), then "Trang đầu" (Home). Every switch (Ctrl+Alt+. and C
   - keep the selected ribbon tab and show the ribbon states of the new document (Đậm pressed in A only);
   - show the new document within --budget-ms (default 50) of the key press, with no picture in between that shows
     neither the old nor the new state (ribbon band and document band, rows sampled with XGetImage).
-Then the HST Office window (a Start Center, documents opened from it): Writer A2, Writer B2 and Sheets C as tabs;
+Tab B dragged out of the window and back keeps the ribbon tab. Then the HST Office window (a Start Center, documents opened from it): Writer A2, Writer B2 and Sheets C as tabs;
 Writer to Writer keeps the ribbon tab, Sheets shows the Sheets ribbon and Writer its own again.
 Ribbon state is read through AT-SPI (the shown window only).
 Usage: python3 tests/runtime/check-ribbon-stable-tab-switch.py --instdir DIR [--display :93] [--out DIR]
@@ -232,6 +232,10 @@ def writer_window(office, args, keys, folder):
         judge = same_module(args, documents, ribbon_tab, False)
         rows += switches(office, args, keys, "writer", args.switches, judge)
         rows += switches(office, args, keys, "writer", args.switches, judge, timing=True)
+    ensure_shown(office, keys, "A.docx")
+    if record("ribbon tab %s selected in A before dragging" % common.INSERT,
+              select_ribbon_tab(args.display, current(office), common.INSERT)):
+        drag_out_and_back(office, args, common.INSERT)
     if args.shots:
         office.screenshot(os.path.join(args.out, "writer-after-switches.png"))
         # every distinct picture of one switch A -> B and back, from the key press on
@@ -242,6 +246,68 @@ def writer_window(office, args, keys, folder):
             pictures = probe.film(args.display, rect, keys, chord, os.path.join(args.out, "film-writer-%d" % n))
             print("INFO  film of switch %d: %d distinct pictures of %s" % (n, pictures, rect), flush=True)
     return rows
+
+
+# --- dragging a tab out of the window and back ------------------------------------------------------------------
+
+def shown_tab_span(display, frame, scale):
+    """(left, right, y) on the screen of the shown tab in the document tab strip of `frame`'s window: the module
+    colour drawn across its top. The strip lies below the ribbon (about 100 to 260 px from the window top at 100 %),
+    away from the blue File button at the top."""
+    pos = frame.getContainerWindow().getPosSize()
+    top = max(pos.Y + 100 * scale // 100, 0)
+    rect = (max(pos.X, 0), top, min(pos.X + pos.Width, SCREEN[0]), min(pos.Y + 260 * scale // 100, SCREEN[1]))
+    return probe.accent_span(display, rect)
+
+
+def drag(display, start, end, steps=12):
+    """Press the left button at `start`, move to `end` in steps (the tab bar tracks the moves), release."""
+    xdo(display, "mousemove", str(start[0]), str(start[1]))
+    time.sleep(0.2)
+    xdo(display, "mousedown", "1")
+    for k in range(1, steps + 1):
+        xdo(display, "mousemove", str(start[0] + (end[0] - start[0]) * k // steps),
+            str(start[1] + (end[1] - start[1]) * k // steps))
+        time.sleep(0.05)
+    xdo(display, "mouseup", "1")
+    time.sleep(3)
+
+
+def writer_windows(office, display):
+    return sorted(name for _w, name in hst_gui.toplevels(display, office.pid) if name.endswith("HST Writer"))
+
+
+def drag_out_and_back(office, args, ribbon_tab):
+    """Tab B dragged out of the window gets its own window with the ribbon tab of the window it came from; dropped
+    on the strip of A's window it is a tab there again, and the ribbon tab stays."""
+    frame_a = current(office)
+    span = shown_tab_span(args.display, frame_a, args.scale)
+    if not record("drag: tab strip of A's window found", span is not None, span):
+        return
+    left, right, y = span
+    tab_b = (right + (right - left) // 2, y + 10)  # B is the tab after A, its title is as long
+    drag(args.display, tab_b, (tab_b[0] + 260, tab_b[1] + 320))
+    windows = writer_windows(office, args.display)
+    record("drag: tab B dragged out is a window of its own", len(windows) == 2, windows)
+    frames = office.desktop().getFrames()
+    frame_b = next((frames.getByIndex(i) for i in range(frames.getCount())
+                    if "B.docx" in frames.getByIndex(i).Title), None)
+    if not record("drag: B's frame found", frame_b is not None):
+        return
+    selected = ribbon_state(frame_b)[0]
+    record("drag: the new window shows the ribbon tab %s" % ribbon_tab, selected == [ribbon_tab], selected)
+    # without a window manager the new window may cover A's: move it below A's tab strip
+    frame_b.getContainerWindow().setPosSize(300, 420, 960, 520, 15)
+    time.sleep(1.5)
+    span_b = shown_tab_span(args.display, frame_b, args.scale)
+    if not record("drag: tab strip of B's window found", span_b is not None, span_b):
+        return
+    drag(args.display, ((span_b[0] + span_b[1]) // 2, span_b[2] + 10), (right + 60, y + 10))
+    windows = writer_windows(office, args.display)
+    record("drag: B dropped on A's tab strip is a tab there again", len(windows) == 1, windows)
+    selected = ribbon_state(current(office))[0]
+    record("drag: after the drop the ribbon tab %s stays" % ribbon_tab, selected == [ribbon_tab],
+           "%s: %s" % (current(office).Title, selected))
 
 
 def office_window(office, args, keys, folder):

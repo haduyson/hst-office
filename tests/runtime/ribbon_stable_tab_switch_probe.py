@@ -263,3 +263,40 @@ def film(display, rect, keys, chord, folder, seconds=0.6):
             os.path.join(folder, "%02d-%04dms.png" % (n, round(when * 1000))))
     return len(distinct)
 
+
+def accent_span(display, rect, min_run=40):
+    """(left, right, y) on the screen of the longest run of saturated blue pixels in `rect` (the module colour across
+    the top of the shown document tab), or None."""
+    left, top, right, bottom = rect
+    width, height = right - left, bottom - top
+    dpy = sx.xlib.XOpenDisplay(display.encode())
+    if not dpy:
+        raise OSError("cannot open display %s" % display)
+    _ignore_x_errors()
+    try:
+        image = sx.xlib.XGetImage(dpy, sx.xlib.XDefaultRootWindow(dpy), left, top, width, height, 0xFFFFFFFF,
+                                  sx.ZPIXMAP)
+        if not image:
+            return None
+        info = sx._XImage.from_address(image)
+        data = ctypes.string_at(info.data, info.bytes_per_line * height)
+        stride = info.bytes_per_line
+        sx.xlib.XFree(info.data)
+        sx.xlib.XFree(image)
+    finally:
+        sx.xlib.XCloseDisplay(dpy)
+    best = None
+    for y in range(height):
+        run = None
+        for x in range(width + 1):
+            blue = False
+            if x < width:
+                b, g, r = data[y * stride + 4 * x], data[y * stride + 4 * x + 1], data[y * stride + 4 * x + 2]
+                blue = b > 150 and b - r > 80
+            if blue and run is None:
+                run = x
+            elif not blue and run is not None:
+                if x - run >= min_run and (best is None or x - run > best[1] - best[0]):
+                    best = (left + run, left + x - 1, top + y)
+                run = None
+    return best
