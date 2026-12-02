@@ -1966,7 +1966,7 @@ LicenseRef-HST-Proprietary.
      if (bIsTiledRendering)
          pContentDev->SetMapMode(MapMode(MapUnit::MapPixel));
  
-@@ -1846,6 +1858,98 @@
+@@ -1846,6 +1858,99 @@
      } //visible
  }
  
@@ -1990,13 +1990,14 @@ LicenseRef-HST-Proprietary.
 +    if (!pPageData)
 +        return;
 +
-+    // the gap between two pages: 4 px at 100 %, as many device pixels as the display scale asks
++    // the gap between two pages: 6 px at 100 %, as many device pixels as the display scale asks
 +    const double fScale = GetDPIScaleFactor();
-+    const tools::Long nGap = std::max<tools::Long>(2, std::lround(4 * fScale));
++    const tools::Long nGap = std::max<tools::Long>(3, std::lround(6 * fScale));
 +    const tools::Long nEdge = std::max<tools::Long>(1, std::lround(fScale));
 +    const svtools::ColorConfig& rColorCfg = ScModule::get()->GetColorConfig();
 +    const Color aGap(rColorCfg.GetColorValue(svtools::APPBACKGROUND).nColor);
-+    const Color aEdge(rColorCfg.GetColorValue(svtools::DOCBOUNDARIES).nColor);
++    // the paper's edge: a mid grey that shows on white cells and on the application background alike
++    const Color aEdge(0xA0, 0xA0, 0xA0);
 +    const Size aWinSize = GetOutputSizePixel();
 +
 +    auto clampX = [&](tools::Long n) { return std::clamp<tools::Long>(n, -nGap, aWinSize.Width() + nGap); };
