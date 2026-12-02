@@ -152,11 +152,21 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--port", type=int, default=2141)
     parser.add_argument("--scale", choices=("100", "125"))
+    parser.add_argument("--scaled", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    import scaling
-    previous = scaling.windows_scale() if args.scale else None
-    if args.scale:
+    if args.scale and not args.scaled:
+        # a process keeps the scale it started with (its coordinates are virtualised after a change), so the check
+        # runs in a new process once the display has its scale
+        import subprocess
+        import scaling
+        previous = scaling.windows_scale()
         scaling.configure(int(args.scale))
+        try:
+            python = os.path.join(os.path.abspath(args.install), "program", "python.exe")  # the office's launcher
+            return subprocess.call([python, os.path.abspath(__file__)] + sys.argv[1:] + ["--scaled"])
+        finally:
+            scaling.configure(previous)
+    wg.user32.SetProcessDPIAware()  # screen pixels, as the office's accessible coordinates are
     run = Run(args)
     try:
         run.start()
@@ -167,8 +177,6 @@ def main():
         run.check("harness", False, traceback.format_exc())
     finally:
         run.quit()
-        if previous is not None:
-            scaling.configure(previous)
     return run.check.exit_code()
 
 
