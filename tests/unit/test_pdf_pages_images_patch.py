@@ -41,6 +41,8 @@ class Series(unittest.TestCase):
             self.assertIn("xmlsecurity/source/hstpdf/%s " % name, library)
             self.assertIn("xmlsecurity/source/hstpdf/%s.cxx" % name, sections(PATCH))
         self.assertIn("pdfium", library)
+        # page import/extract (FPDF_ImportPagesByIndex) lives in fpdf_ppo, not built upstream
+        self.assertIn("UnpackedTarball/pdfium/fpdfsdk/fpdf_ppo", added(PATCH, "external/pdfium/Library_pdfium.mk"))
         ui_mk = added(PATCH, "xmlsecurity/UIConfig_xmlsec.mk")
         for ui in UIS:
             self.assertIn(ui[:-3], ui_mk)
