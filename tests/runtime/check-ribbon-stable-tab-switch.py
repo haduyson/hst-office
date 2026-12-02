@@ -32,7 +32,7 @@ import ribbon_stable_tab_switch_common as common  # noqa: E402
 import ribbon_stable_tab_switch_probe as probe  # noqa: E402
 import uno_main_thread_load as mainload  # noqa: E402
 
-PORT = 21993  # deterministic per check (see hst_gui)
+PORT = 22405  # deterministic per check (see hst_gui)
 WIDTH, HEIGHT = 1280, 900
 SCREEN = (1280, 960)  # the Xvfb screen the check expects (-screen 0 1280x960x24)
 CHORDS = (("Control_L", "Alt_L", "period"), ("Control_L", "Alt_L", "comma"))
@@ -276,7 +276,8 @@ def run(args, folder):
             appearance = ("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance",
                           "2" if args.appearance == "dark" else "1")
             office = hst_gui.Office(args.instdir, args.out, PORT, display=args.display, nodefault=nodefault,
-                                    config=[appearance], env={"SAL_FORCEDPI": str(96 * args.scale // 100)})
+                                    config=[appearance], env={"SAL_FORCEDPI": str(96 * args.scale // 100),
+                                         "GTK_THEME": "Adwaita:dark" if args.appearance == "dark" else "Adwaita"})
             office.start()
             try:
                 rows += scenario(office, args, keys, folder)
