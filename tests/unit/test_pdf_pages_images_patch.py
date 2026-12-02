@@ -80,6 +80,18 @@ class Vietnamese(unittest.TestCase):
         for key in texts:
             self.assertTrue(pairs.get(key), key)
 
+    def test_vietnamese_mnemonics_are_unique(self):
+        # one access key per item of the page menu, and per label and button of the pictures dialog
+        pairs = po_pairs()
+        for prefix, skip in (("hstpdfpagemenu|", ()), ("hstpdfimages|", ("pagesize", "quality", "tooltip_text"))):
+            keys = {}
+            for (ctx, _msgid), msgstr in pairs.items():
+                if not ctx.startswith(prefix) or any(part in ctx for part in skip) or "_" not in msgstr:
+                    continue
+                key = msgstr[msgstr.index("_") + 1].casefold()
+                self.assertNotIn(key, keys, "%s and %s share %r" % (keys.get(key), ctx, key))
+                keys[key] = ctx
+
     def test_mnemonics_and_placeholders_survive_translation(self):
         for (ctx, msgid), msgstr in po_pairs().items():
             for mark in ("%1", "%2"):
