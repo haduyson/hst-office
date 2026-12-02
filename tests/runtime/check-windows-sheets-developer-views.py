@@ -26,14 +26,12 @@ import windows_gui as wg  # noqa: E402
 import windows_sheets_views_support as sv  # noqa: E402
 
 DEVELOPER = "Nhà phát triển"
-# the view buttons' centres from the item's centre: a 16 px icon's button (24 px) and the gap (2 px), at 100 %
-BUTTON_STEP = 26
 NORMAL, PAGE_LAYOUT, PAGE_BREAK = 0, 1, 2
 
 
 class Run:
     def __init__(self, args):
-        self.args, self.step, self.scale = args, 0, int(args.scale or 100)
+        self.args, self.step = args, 0
         self.out = os.path.abspath(args.out)
         self.check = wg.Results(self.out, "sheets-developer-views-%s" % (args.scale or "as-is"))
         self.office = wg.WinOffice(os.path.abspath(args.install), os.path.join(self.out, "profile"), args.port,
@@ -58,8 +56,9 @@ class Run:
         time.sleep(1)
 
     def click_view(self, button):
-        x, y, _width = sv.view_item(self.root())
-        wg.click(x + (button - 1) * BUTTON_STEP * self.scale // 100, y)
+        x, y, width = sv.view_item(self.root())
+        wg.foreground(self.hwnd)  # the screenshot's console may have taken the foreground
+        wg.click(x + (button - 1) * width // 3, y)  # three equal buttons centred in the item
         time.sleep(3)
 
     def open_tab(self, name):
