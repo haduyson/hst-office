@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LicenseRef-HST-Proprietary
+# Copyright (C) 2026 HASON TECH
+"""A document tab switch keeps the ribbon, on an INSTALLED HST Office (Windows).
+
+The Windows counterpart of check-ribbon-stable-tab-switch.py (same documents and judgement,
+ribbon_stable_tab_switch_common.py): two 50-page Writer documents (A bold 14 pt, B regular 11 pt) are tabs of one
+maximized HST Writer window; A shows the ribbon tab "Chèn", then "Trang đầu". Every Ctrl+Alt+. / Ctrl+Alt+, switch
+(SendInput, only into a verified office window) must keep the selected ribbon tab, show the Bold state of the new
+document, show the new document within --budget-ms of the key press and show no picture in between that is neither
+the old nor the new one, in the title bar, the ribbon or the document (Desktop Duplication: every presented frame).
+Then the HST Office window with Writer A, Writer B and Sheets C as tabs: Sheets shows its own ribbon.
+Ribbon state is read through MSAA (windows-msaa-ribbon.ps1).
+
+Usage: "<install>\\program\\python.exe" tests/runtime/check-windows-ribbon-stable-tab-switch.py --install DIR
+--out DIR [--port 2171] [--switches 8] [--budget-ms 50] [--appearance light|dark]. Evidence: <out>/results.json,
+<out>/switches.jsonl, screenshots. Exit 1 on any FAIL.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import ribbon_stable_tab_switch_common as common  # noqa: E402
+import screen_dxgi_win as dx  # noqa: E402
+import uno_main_thread_load as mainload  # noqa: E402
+import windows_gui as wg  # noqa: E402
+
+MSAA = os.path.join(HERE, "windows-msaa-ribbon.ps1")
+VK_CONTROL, VK_MENU, VK_PERIOD, VK_COMMA = 0x11, 0x12, 0xBE, 0xBC
+COLS, ROWS = 16, 18  # patch grid over the whole office window
+
+
+class Office(wg.WinOffice):
+    def set_config(self, node, name, value):
+        access = self.service("com.sun.star.configuration.ConfigurationProvider").createInstanceWithArguments(
+            "com.sun.star.configuration.ConfigurationUpdateAccess", (common.prop("nodepath", node),))
+        access.setPropertyValue(name, value)
+        access.commitChanges()
+
+
+def msaa(office, *args):
+    """windows-msaa-ribbon.ps1 on the shown office window only (other windows of the office have ribbons too)."""
+    hwnd = shown_hwnd(office)
+    where = ["-Hwnd", str(hwnd)] if hwnd else ["-OfficePid", str(office.bin_pids_of_profile()[0])]
+    out = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", MSAA, *args, *where],
+                         capture_output=True, timeout=180, check=False)
+    return out.stdout.decode("utf-8", "replace")
+
+
+def ribbon_state(office):
+    """(selected ribbon tab names, shown ribbon tab names, Bold pressed or None) of the shown window."""
+    tabs, selected = [], []
+    for line in msaa(office, "-Action", "dump").splitlines():
+        if line.startswith("TABS "):
+            for item in line[5:].split(" | "):
+                name, _, state = item.rpartition("[0x")
+                if name:
+                    tabs.append(name)
+                    if int(state.rstrip("]"), 16) & 0x2:
+                        selected.append(name)
+    bold = None
+    for line in msaa(office, "-Action", "state", "-Name", common.BOLD).splitlines():
+        values = line.split()[1:] if line.startswith("STATE") else []
+        if values:
+            bold = bool(int(values[0], 16) & (0x8 | 0x10))  # PRESSED or CHECKED
+    # the ribbon's tab row is the window's top row: the document tab strip below it has page tabs too
+    top = wg.window_rect(shown_hwnd(office))[1]
+    rects = [line.split(" ", 5) for line in msaa(office, "-Action", "rects").splitlines() if line.startswith("RECT ")]
+    row = {r[5] for r in rects if len(r) == 6 and int(r[3]) > 0 and int(r[2]) < top + 70}
+    return [s for s in selected if s in row], [t for t in tabs if t in row], bold
+
+
+def views(patches, window, ribbon_bottom, document_top, document_bottom):
+    """Patch numbers of the title bar + ribbon (left 60 %: the banner on the right animates) and of the document."""
+    left, top, right, _bottom = window
+    ribbon, document = [], []
+    for n, (x, y) in enumerate(patches.points):
+        if y < ribbon_bottom and x < left + (right - left) * 0.6:
+            ribbon.append(n)
+        elif document_top < y < document_bottom:
+            document.append(n)
+    return (patches, ribbon, 0), (patches, document, 0)
+
+
+class Recorder:
+    """Every presented frame of the office window: frames [(time, [grab])]."""
+
+    def __init__(self, patches):
+        import threading
+        self.patches, self.frames, self.stop = patches, [], threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def run(self):
+        while not self.stop.is_set():
+            grab = self.patches.grab()
+            self.frames.append((time.perf_counter(), [grab]))
+
+    def __enter__(self):
+        self.thread.start()
+        time.sleep(0.5)
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.thread.join(10)
+
+
+def shown_hwnd(office):
+    frame = office.desktop.getCurrentFrame()
+    return wg.hwnd_of(frame.Title) if frame else None
+
+
+def press(office, comma):
+    hwnd = shown_hwnd(office)
+    if wg.user32.GetForegroundWindow() != hwnd:
+        wg.foreground(hwnd)
+        time.sleep(0.3)
+    start = time.perf_counter()
+    wg.chord(VK_CONTROL, VK_MENU, VK_COMMA if comma else VK_PERIOD, target=hwnd, front=False)
+    return start
+
+
+def run_switches(office, args, check, label, count, documents, ribbon_tab, patches_views, log, timing, comma=True):
+    """A timing pass samples every presented frame and reads no ribbon state (an MSAA walk keeps the office's main
+    thread busy, which would delay the next switch); a state pass reads the ribbon after each switch, then lets the
+    office settle."""
+    patches, ribbon, document = patches_views
+    rows = []
+    recorder = Recorder(patches) if timing else None
+    if recorder:
+        recorder.__enter__()
+    try:
+        for k in range(count):
+            before = office.desktop.getCurrentFrame().Title
+            start = press(office, comma and k % 2 == 1)  # Ctrl+Alt+. only: around the strip
+            time.sleep(1.5)
+            after = office.desktop.getCurrentFrame().Title
+            row = dict(scenario=label, pass_="timing" if timing else "state", ribbon_tab=ribbon_tab, before=before,
+                       after=after)
+            if recorder:
+                row.update(common.analyse(recorder.frames, ribbon, document, start, start + 1.4) or {})
+                checks = common.timing_checks(row, args.budget_ms if ribbon_tab else None)
+            else:
+                selected, tabs, bold = ribbon_state(office)
+                row.update(selected=selected, tabs=tabs, bold=bold)
+                time.sleep(1.5)
+                if ribbon_tab:
+                    checks = common.same_module_checks(before, after, selected, bold, ribbon_tab, documents)
+                else:
+                    checks = [("ribbon of the shown application", (common.SHEETS_ONLY in tabs) == ("xlsx" in after),
+                               "%s: %s" % (after, tabs[:12]))]
+            for name, ok, detail in checks:
+                check("[%s %s %s] %s" % (args.appearance, label, row["pass_"], name), ok, detail)
+            log.write(json.dumps(row, ensure_ascii=False) + "\n")
+            log.flush()
+            rows.append(row)
+    finally:
+        if recorder:
+            recorder.__exit__()
+    return rows
+
+
+def window_views(office, patches):
+    """Views for the shown, maximized office window: ribbon band from the window top to the tab row + commands."""
+    hwnd = shown_hwnd(office)
+    left, top, right, bottom = wg.window_rect(hwnd)
+    frame = office.desktop.getCurrentFrame()
+    comp = frame.getComponentWindow().getPosSize()
+    origin = wg.client_origin(hwnd)
+    document_top = origin[1] + comp.Y
+    return views(patches, (left, top, right, bottom), document_top - 40, document_top + 60,
+                 document_top + comp.Height - 60)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--install", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--port", type=int, default=2171)
+    parser.add_argument("--switches", type=int, default=8)
+    parser.add_argument("--budget-ms", type=int, default=50)
+    parser.add_argument("--appearance", default="light", choices=("light", "dark"))
+    args = parser.parse_args()
+    out = os.path.abspath(args.out)
+    folder = os.path.join(out, "docs")
+    os.makedirs(folder, exist_ok=True)
+    check = wg.Results(out, "ribbon-stable-tab-switch")
+    office = Office(args.install, os.path.join(out, "profile"), args.port, os.path.join(out, "log"))
+    log = open(os.path.join(out, "switches.jsonl"), "a", encoding="utf-8")
+    patches = None
+    try:
+        office.start(fresh=True)
+        wg.dismiss_startup(office, os.path.join(out, "startup.png"), timeout=30, settle=5)
+        office.set_config("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance",
+                          2 if args.appearance == "dark" else 1)
+        office.set_config(common.MISC, "DocumentTabsWriter", True)
+        desktop = office.desktop
+        a = common.make_writer(desktop, os.path.join(folder, "tai-lieu-A.docx"), "Tài liệu A", True, 14.0)
+        b = common.make_writer(desktop, os.path.join(folder, "tai-lieu-B.docx"), "Tài liệu B", False, 11.0)
+        c = common.make_calc(desktop, os.path.join(folder, "bang-tinh-C.xlsx"))
+        for url in (a, b):  # as from Explorer: one HST Writer window, two tabs
+            mainload.load(office.desktop, url, Referer="private:OpenEvent")
+            time.sleep(4)
+        frame = office.desktop.getCurrentFrame()
+        frame.getContainerWindow().IsMaximized = True
+        time.sleep(2)
+        wg.foreground(shown_hwnd(office))
+        time.sleep(1)
+        documents = {}
+        for _ in range(2):
+            title = office.desktop.getCurrentFrame().Title
+            documents[title] = "A.docx" in title
+            press(office, False)
+            time.sleep(2)
+        check("two Writer documents are tabs of one window", len(documents) == 2, sorted(documents))
+        patches = dx.DxgiPatches(wg.window_rect(shown_hwnd(office)), cols=COLS, rows=ROWS, size=10)
+        ribbon, document = window_views(office, patches)
+        for ribbon_tab in (common.INSERT, common.HOME):
+            if "A.docx" not in office.desktop.getCurrentFrame().Title:
+                press(office, False)
+                time.sleep(2)
+            check("ribbon tab %s selected in A" % ribbon_tab,
+                  msaa(office, "-Action", "select-tab", "-Name", ribbon_tab).startswith("OK"))
+            # MSAA's selection takes the focus into the ribbon; a user's click on a ribbon tab leaves it in the document
+            office.desktop.getCurrentFrame().getComponentWindow().setFocus()
+            time.sleep(1.5)
+            wg.screenshot(os.path.join(out, "%s-writer-A-%s.png" % (args.appearance, len(documents))))
+            for timing in (False, True):
+                run_switches(office, args, check, "writer", args.switches, documents, ribbon_tab,
+                             (patches, ribbon, document), log, timing)
+        wg.screenshot(os.path.join(out, "%s-writer-after.png" % args.appearance))
+        # from the HST Office window (the Start Center of the start): copies of A and B, and Sheets C
+        frames = office.desktop.getFrames()
+        start = next((frames.getByIndex(i) for i in range(frames.getCount())
+                      if ".docx" not in frames.getByIndex(i).Title), None)
+        check("an HST Office window (Start Center) is open", start is not None)
+        start.activate()
+        wg.foreground(wg.hwnd_of(start.Title))
+        time.sleep(2)
+        for name in ("A", "B"):
+            shutil.copy(os.path.join(folder, "tai-lieu-%s.docx" % name), os.path.join(folder, "van-phong-%s.docx" % name))
+        import uno
+        for url in [uno.systemPathToFileUrl(os.path.join(folder, "van-phong-%s.docx" % n)) for n in "AB"] + [c]:
+            mainload.load(office.desktop, url)
+            time.sleep(4)
+        office.desktop.getCurrentFrame().getContainerWindow().IsMaximized = True
+        time.sleep(2)
+        for timing in (False, True):
+            run_switches(office, args, check, "office", 8, documents, None, (patches,) + window_views(office, patches),
+                         log, timing, comma=False)
+        wg.screenshot(os.path.join(out, "%s-office-after.png" % args.appearance))
+    except Exception as error:  # noqa: BLE001 - report the harness failure as a FAIL
+        check("scenario ran", False, repr(error))
+    finally:
+        log.close()
+        office.stop()
+        if patches is not None:
+            patches.close()
+    return check.exit_code()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
