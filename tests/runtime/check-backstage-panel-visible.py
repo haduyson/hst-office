@@ -29,6 +29,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _SPEC = importlib.util.spec_from_file_location("cb", os.path.join(HERE, "check-backstage-print-cancel-back.py"))
 CB = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(CB)
+sys.path.insert(0, HERE)
+import backstage_win32 as W32  # noqa: E402
 
 MISC = "/org.openoffice.Office.Common/Misc"
 APP_KEYS = {"swriter": "Writer", "scalc": "Calc", "simpress": "Impress"}
@@ -55,38 +57,11 @@ def set_tabs(office, on):
             pass
 
 
-def win32_frame_and_work_area(container):
-    """Windows: ([l, t, r, b] of the window's visible frame, [l, t, r, b] of its monitor's work area), physical
-    screen pixels; elsewhere (None, None)."""
-    if sys.platform != "win32":
-        return None, None
-    import ctypes
-    from ctypes import wintypes
-    import uno  # the office's, loaded by VisibleOffice
-    ctypes.windll.user32.SetProcessDPIAware()
-    peer = container.queryInterface(uno.getTypeByName("com.sun.star.awt.XSystemDependentWindowPeer"))
-    hwnd = wintypes.HWND(peer.getWindowHandle(uno.ByteSequence(bytes(16)), 1))  # SYSTEM_WIN32: the HWND, an int
-    rect = wintypes.RECT()
-    # the visible frame, without the invisible resize borders of Windows 10/11 (DWMWA_EXTENDED_FRAME_BOUNDS)
-    if ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(rect), ctypes.sizeof(rect)):
-        ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rect))
-
-    class MonitorInfo(ctypes.Structure):
-        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT),
-                    ("dwFlags", wintypes.DWORD)]
-
-    info = MonitorInfo(ctypes.sizeof(MonitorInfo))
-    monitor = ctypes.windll.user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
-    ctypes.windll.user32.GetMonitorInfoW(wintypes.HMONITOR(monitor), ctypes.byref(info))
-    work = info.rcWork
-    return [rect.left, rect.top, rect.right, rect.bottom], [work.left, work.top, work.right, work.bottom]
-
-
 def measure(office, container):
     window = CB.panel_window(office)
     (left, top), out = rect(window)[:2], container.getOutputSize()  # its Size is the frame's, with the ribbon
     result = {"client": [left, top, left + out.Width, top + out.Height]}
-    result["frame"], result["work_area"] = win32_frame_and_work_area(container)
+    result["frame"], result["work_area"] = W32.frame_and_work_area(container)
     for oid in WIDGETS:
         try:
             result[oid] = rect(window.getChild(oid))
@@ -172,7 +147,7 @@ def main():
             set_tabs(office, tabs == "on")
             for app in args.apps.split(","):
                 doc = CB.load(office, app)
-                office.close_welcome()
+                W32.to_front(doc.getCurrentController().getFrame().getContainerWindow())
                 frame = doc.getCurrentController().getFrame()
                 CB.FRAME[:] = [frame]
                 container = frame.getContainerWindow()

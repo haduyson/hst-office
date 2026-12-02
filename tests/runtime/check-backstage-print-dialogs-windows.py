@@ -17,7 +17,6 @@ Usage: <office python> check-backstage-print-dialogs-windows.py --soffice PATH -
 Exit 1 on a failure.
 """
 import argparse
-import ctypes
 import importlib.util
 import json
 import os
@@ -25,70 +24,15 @@ import subprocess
 import sys
 import threading
 import time
-from ctypes import wintypes
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _SPEC = importlib.util.spec_from_file_location("panel_visible", os.path.join(HERE, "check-backstage-panel-visible.py"))
 PV = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(PV)
 CB = PV.CB
-U = ctypes.windll.user32
-U.SetProcessDPIAware()
-WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+W32, U = PV.W32, PV.W32.U
 DIALOGS = {"swriter": ("setup", "moreoptions", "printduplex"), "scalc": ("setup", "moreoptions"),
            "simpress": ("setup", "moreoptions")}
-
-
-def pid_of(hwnd):
-    pid = wintypes.DWORD()
-    U.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return pid.value
-
-
-def windows_of(pid):
-    """Visible top-level windows of the process, in z-order (topmost first)."""
-    found = []
-    U.EnumWindows(WNDENUMPROC(lambda h, _: (U.IsWindowVisible(h) and pid_of(h) == pid and found.append(h)) or True), 0)
-    return found
-
-
-def rect_of(hwnd):
-    rect = wintypes.RECT()
-    U.GetWindowRect(hwnd, ctypes.byref(rect))
-    return [rect.left, rect.top, rect.right, rect.bottom]
-
-
-def title_of(hwnd):
-    buffer = ctypes.create_unicode_buffer(256)
-    U.GetWindowTextW(hwnd, buffer, 256)
-    return buffer.value
-
-
-def above(dialog, main):
-    """True when dialog comes before main in the z-order."""
-    hwnd = dialog
-    while hwnd:
-        hwnd = U.GetWindow(hwnd, 2)  # GW_HWNDNEXT
-        if hwnd == main:
-            return True
-    return False
-
-
-def drag(hwnd, dx=150, dy=100):
-    """Drags the title bar with the mouse (real input) and returns the window's move."""
-    before = rect_of(hwnd)
-    x, y = before[0] + 120, before[1] + 12  # on the caption, clear of the icon and the buttons
-    U.SetForegroundWindow(hwnd)
-    U.SetCursorPos(x, y)
-    time.sleep(0.3)
-    U.mouse_event(0x0002, 0, 0, 0, 0)  # left down
-    for step in range(1, 11):
-        U.SetCursorPos(x + dx * step // 10, y + dy * step // 10)
-        time.sleep(0.05)
-    U.mouse_event(0x0004, 0, 0, 0, 0)  # left up
-    time.sleep(0.5)
-    after = rect_of(hwnd)
-    return after[0] - before[0], after[1] - before[1]
 
 
 def probe(office, app, state, main, oid, out, shot):
@@ -97,12 +41,12 @@ def probe(office, app, state, main, oid, out, shot):
     if widget is None:
         CB.check(False, f"{label}: the button is on the Print page")
         return
-    pid, known = pid_of(main), set(windows_of(pid_of(main)))
+    pid, known = W32.pid_of(main), set(W32.windows_of(W32.pid_of(main)))
     threading.Thread(target=lambda: widget.executeAction("CLICK", ()), daemon=True).start()
     dialog = None
     for _ in range(40):
         time.sleep(0.5)
-        new = [h for h in windows_of(pid) if h not in known]
+        new = [h for h in W32.windows_of(pid) if h not in known]
         if new:
             dialog = new[0]
             break
@@ -110,17 +54,17 @@ def probe(office, app, state, main, oid, out, shot):
         CB.check(False, f"{label}: a dialog opens")
         return
     time.sleep(1.5)
-    frame, area = PV.win32_frame_and_work_area(CB.FRAME[0].getContainerWindow())
-    box = rect_of(dialog)
+    frame, area = W32.frame_and_work_area(CB.FRAME[0].getContainerWindow())
+    box = W32.rect_of(dialog)
     notepad = subprocess.Popen(["notepad.exe"])  # another application in front, then the office again
     time.sleep(2)
     U.SetForegroundWindow(main)
     time.sleep(1)
-    record = {"app": app, "state": state, "button": oid, "title": title_of(dialog), "rect": box, "work_area": area,
-              "owner_is_document": U.GetWindow(dialog, 4) == main, "above_document": above(dialog, main),
+    record = {"app": app, "state": state, "button": oid, "title": W32.title_of(dialog), "rect": box, "work_area": area,
+              "owner_is_document": U.GetWindow(dialog, 4) == main, "above_document": W32.above(dialog, main),
               "enabled_document": bool(U.IsWindowEnabled(main))}
     shot(f"dialog-{app}-{state}-{oid}.png")
-    record["moved"] = drag(dialog)
+    record["moved"] = W32.drag(dialog)
     notepad.terminate()
     with open(os.path.join(out, "dialogs.jsonl"), "a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -151,15 +95,13 @@ def main():
     office.set_config("/org.openoffice.Office.Impress/Misc/NewDoc", "AutoPilot", False)
     PV.set_tabs(office, False)
     try:
-        import uno
         for app in args.apps.split(","):
             doc = CB.load(office, app)
-            office.close_welcome()
+            W32.to_front(doc.getCurrentController().getFrame().getContainerWindow())
             frame = doc.getCurrentController().getFrame()
             CB.FRAME[:] = [frame]
             container = frame.getContainerWindow()
-            peer = container.queryInterface(uno.getTypeByName("com.sun.star.awt.XSystemDependentWindowPeer"))
-            main_hwnd = int(peer.getWindowHandle(uno.ByteSequence(bytes(16)), 1))  # SYSTEM_WIN32: the HWND
+            main_hwnd = W32.hwnd_of(container)
             for state in ("normal", "maximized"):
                 container.IsMaximized = state == "maximized"
                 if state == "normal":
