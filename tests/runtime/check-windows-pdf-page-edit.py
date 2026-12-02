@@ -7,7 +7,7 @@ screenshots at the desktop's current scaling (light appearance).
 In the console session, under C:\\hst-test\\console-lock.txt. Opens --pdf in HST PDF and takes:
   1-trang-da-chon.png  pages 2 and 3 selected in the thumbnails, page 2 turned right: the page tools above the
                        thumbnails, Save enabled, "Page changes not saved" in the status bar;
-  2-menu-trang.png     the page commands menu (the button at the right of the page tools);
+  2-menu-trang.png     the page commands menu (context menu key on the thumbnails);
   3-tao-pdf-tu-anh.png "Create PDF from Pictures" with --pictures listed (the service pdf_open.py uses);
   4-hoi-luu.png        the question of Save (Replace File / Save a Copy / Cancel).
 Then Save over a copy of --pdf (Overwrite) and checks the page count of the saved file with HSTPdfInfo after a reload.
@@ -95,11 +95,17 @@ def main():
         check("the PDF opens in HST PDF", getattr(viewer, "ImplementationName", "") == VIEWER,
               getattr(viewer, "ImplementationName", None))
         frame = viewer.getFrame()
+        # the HST welcome of a fresh profile shows with the first document window
+        closed = wg.dismiss_startup(office, os.path.join(work, "welcome.png"), timeout=15, settle=3)
+        results["startup_dialogs"] = closed
+        check("no dialog left over the viewer", not wg.dialogs(office), wg.dialogs(office))
         window = wg.find_window(lambda title: title.endswith("HST PDF"), timeout=20)
         check("the HST PDF window is on screen", window is not None, window)
         hwnd = window[0] if window else None
         if hwnd:
             wg.foreground(hwnd)
+            left, top, right, bottom = wg.window_rect(hwnd)
+            wg.mouse_move((left + right) // 2, bottom - 60)  # no tooltip in the shots
         helper = office.service("com.sun.star.frame.DispatchHelper")
         pages = info(office, frame)["PageCount"]
 
@@ -112,19 +118,28 @@ def main():
         check("pages 2 and 3 are selected", list(state["SelectedPages"]) == [2, 3], state["SelectedPages"])
         shot(1, "trang-da-chon")
 
-        # 2: the page commands menu, opened by its button
-        root = frame.getContainerWindow()
-        button = wg.find_named(root, "Chèn ảnh hoặc trang trống, trích trang, hoàn tác") or \
-            wg.find_named(root, "Insert pictures or a blank page, extract pages, undo")
-        check("the page commands button has its accessible name", button is not None)
-        if button is not None:
-            import threading
-            threading.Thread(target=lambda: wg.press(button), daemon=True).start()
+        # 2: the page commands menu: a click on the thumbnails (below the toolbar, whose place on the screen
+        # HSTPdfInfo reports) gives them the focus, pages 2-3 are selected again, then the context menu key
+        # (Shift+F10)
+        state = info(office, frame)
+        bar = list(state.get("ToolbarScreen") or [])
+        check("the toolbar reports its place on the screen", len(bar) == 4, bar)
+        if len(bar) == 4 and hwnd:
+            # the toolbar is 69 px high at 100 %; thumbnail 3 is centred 375 px under it
+            scale = bar[3] / 69.0 if bar[3] > 0 else 1.0
+            x, y = bar[0] + int(75 * scale), bar[1] + bar[3] + int(375 * scale)
+            wg.click(x, y)
+            time.sleep(0.8)
+            helper.executeDispatch(frame, ".uno:HSTPdfSelectPages", "", 0, props(Pages=uno.Any("[]long", (2, 3))))
+            time.sleep(0.8)
+            check("pages 2-3 selected again, the thumbnails keep the focus", list(info(office, frame)["SelectedPages"]) == [2, 3],
+                  info(office, frame)["SelectedPages"])
+            wg.chord(0x10, 0x79, target=hwnd, front=False)  # Shift+F10
             time.sleep(2)
             shot(2, "menu-trang")
-            if hwnd:
-                wg.keys("escape", target=hwnd, front=False)
+            wg.keys("escape", target=hwnd, front=False)
             time.sleep(1)
+            results["menu_click"] = [x, y, scale]
 
         # 3: Create PDF from Pictures with the pictures listed
         job = office.service(PICTURES_SERVICE)
@@ -138,7 +153,18 @@ def main():
             time.sleep(1.5)
             shot(3, "tao-pdf-tu-anh")
             if dialog is not None:
-                check("the dialog closes", wg.close_dialog(dialog) != "open")
+                # as a user does: Escape in the dialog
+                found = wg.find_window(lambda title: title in ("Tạo PDF từ ảnh", "Create PDF from Pictures"),
+                                       timeout=5)
+                how = "escape"
+                if found:
+                    wg.keys("escape", target=found[0])
+                else:
+                    how = wg.close_dialog(dialog)
+                deadline = time.time() + 10
+                while wg.dialogs(office) and time.time() < deadline:
+                    time.sleep(0.3)
+                check("the dialog closes", not wg.dialogs(office), how)
             time.sleep(1)
 
         # 4: the question of Save

@@ -35,7 +35,7 @@ Ngày 02/12/2026. Phạm vi do chủ dự án duyệt (plan 261202-1125, Nhóm 5
 - Đóng cửa sổ, "Sửa tệp PDF" (HST Draw) khi còn thay đổi: hỏi Lưu / Không lưu / Huỷ.
 - Tệp có chữ ký số: trước thao tác đầu tiên cảnh báo rõ: lưu sẽ thêm bản sửa sau bản đã ký, chữ ký sẽ được báo là "tài liệu đã bị thay đổi sau khi ký" (các trang bị xoá vẫn nằm trong bản đã ký). Ghi **gia tăng** (byte gốc giữ nguyên ở đầu tệp).
 - Tệp mã hoá: lưu giữ nguyên bộ mã hoá, mật khẩu và quyền (PDFium ghi lại bằng bộ xử lý bảo mật gốc). Tệp cấm sắp xếp/sửa: báo lý do, cho nhập mật khẩu quyền (3 lần) như khi ký.
-- Trích trang: tệp mới không mã hoá (PDFium không tạo được bộ mã hoá cho tài liệu mới); ghi rõ trong trợ giúp.
+- Trích trang: tệp mới không mã hoá (PDFium không tạo được bộ mã hoá cho tài liệu mới), nên tệp cấm sao chép nội dung (bit quyền 5, trừ khi mở bằng mật khẩu chủ) thì từ chối trích và gợi ý "Lưu bản sao" (giữ bảo vệ); ghi rõ trong trợ giúp.
 
 ## Giới hạn bộ nhớ
 

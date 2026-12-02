@@ -29,17 +29,21 @@ Cả hai việc đã làm xong và chạy được trên bản build thật (Lin
 Linux (Xvfb, giao diện sáng, plugin gen; 125 % bằng `SAL_FORCEDPI=120`) trong `plans/reports/assets/hst-pdf-images-pages/`:
 `linux-100-1-trang-da-chon.png`, `linux-100-2-menu-trang.png`, `linux-100-3-tao-pdf-tu-anh.png`, `linux-100-4-hoi-luu.png` và bộ `linux-125-*` tương ứng. Các ảnh này cho thấy: chọn 2 trang, trang 2 đã xoay, nút Lưu sáng và thanh trạng thái ghi "Có thay đổi trang chưa lưu"; menu chuột phải trên ảnh thu nhỏ; hộp thoại "Tạo PDF từ ảnh"; câu hỏi "Lưu các thay đổi trang vào …" với Ghi đè tệp / Lưu bản sao / Hủy.
 
-WINDOWS_SHOTS
+Windows trên **HST3** (MSI đầy đủ build queue `q261202-154221-228b`, commit `d10f9b06`; cài kiểu quản trị `msiexec /a` vào `D:\hst-test` để không đụng bản HST Office đã cài; giữ khóa `console-lock.txt` suốt lúc chạy). Script `tests/runtime/check-windows-pdf-page-edit.py` đạt 14/14 kiểm tra ở cả 100 % và 125 %. Tỉ lệ 125 % là tỉ lệ màn hình thật, đặt bằng `tests/runtime/r1auto/scaling.py` rồi trả về 100 % ngay sau khi chạy (tệp `dpi.txt` ghi `125 -> 1.25`, `100 -> 1.0`). Ảnh: `win-hst3-100-*.png`, `win-hst3-125-*.png`, kết quả `win-hst3-results-{100,125}.json`. Các ảnh cho thấy cùng bốn cảnh như trên Linux: menu trang mở bằng phím menu ngữ cảnh (Shift+F10) sau khi bấm vào ảnh thu nhỏ, hộp thoại "Tạo PDF từ ảnh" được mở qua dịch vụ `PdfFromImages` (chính đường `pdf_open.py` dùng), và câu hỏi Ghi đè tệp / Lưu bản sao / Hủy. Sau đó script lưu đè, xóa một trang, lưu lại rồi mở lại tệp, thấy còn 5 trang.
+
+Bản MSI được build trước hai commit cuối: sửa phím tắt trùng (chỉ đổi `.ui` và `.po`) và chặn trích trang khi tệp cấm sao chép. Hai thay đổi này đã qua CppUnit và runtime Linux trên overlay `q261202-161646-668d`, nhưng chưa được chụp lại trên Windows.
+
+HST5 bị các agent khác giữ khóa suốt lúc chờ, nên chỉ chụp trên HST3. Thư mục thử trên HST3 và HST5 đã xóa, khóa đã trả.
 
 ## Việc chưa xong / lưu ý
 
-- Bản Linux dùng để chạy runtime là deb `feat_light-default-1.0.5` cộng overlay `pdfium,xmlsecurity` của nhánh này. Overlay không có `services.rdb`, nên dịch vụ `PdfFromImages` (đường đi từ hộp thoại mở của HST PDF khi chọn ảnh) chưa chạy được trên Linux. Phần Python của đường này có unit test, còn phần C++ được kiểm trên Windows với MSI đầy đủ (xem trên).
+- Bản Linux dùng để chạy runtime là deb `feat_light-default-1.0.5` cộng overlay `pdfium,xmlsecurity` của nhánh này. Overlay không có `services.rdb`, nên dịch vụ `PdfFromImages` (đường đi từ hộp thoại mở của HST PDF khi chọn ảnh) chưa chạy được trên Linux. Phần Python của đường này có unit test, còn phần C++ đã chạy được trên Windows với MSI đầy đủ (xem mục ảnh nghiệm thu).
 - Trên Xvfb không có trình quản lý cửa sổ, cú nhấp chuột phải đầu tiên vào cửa sổ chưa được kích hoạt không mở menu. Sau một cú nhấp trái thì mở bình thường, và Shift+F10 cũng mở được. Đây là đặc điểm của Xvfb, không phải lỗi của tính năng.
-- Trang trích ra là một tài liệu PDF mới nên không có mật khẩu. Bản thiết kế và trợ giúp đều đã ghi rõ điều này. Muốn giữ mật khẩu thì dùng "Lưu bản sao" rồi xóa bớt trang.
+- Trang trích ra là một tài liệu PDF mới nên không có mật khẩu. Vì vậy tệp không cho phép sao chép nội dung (bit quyền 5) thì HST PDF từ chối trích và gợi ý "Lưu bản sao", vì bản sao vẫn giữ bảo vệ. Mở bằng mật khẩu chủ thì vẫn trích được. Bản thiết kế và trợ giúp F1 đều đã ghi rõ.
 - Sửa thêm một lỗi có từ trước: hộp nhập mật khẩu của HST PDF (khi mở tệp, khi nhập mật khẩu quyền lúc ký) đòi tối thiểu 5 ký tự, nên tệp PDF có mật khẩu ngắn không mở được. Nay nhận từ 1 ký tự. Trình xem cũng nhận mật khẩu truyền kèm lúc mở (`Password` trong MediaDescriptor).
 
 ## Câu hỏi còn mở
 
 1. Có cần gộp/tách tệp PDF ngay ở 1.0.5 không? Hiện "Chèn trang từ PDF khác" mới có ở lõi (`insertPagesFrom`) và đang dùng cho chèn ảnh; chưa có lệnh "Chèn tệp PDF…" hay "Tách" trên giao diện.
-2. Trang trích ra hiện là tệp không có mật khẩu. Nếu tệp gốc có mật khẩu, có nên hỏi người dùng trước khi trích, hoặc chặn trích khi tệp không cho phép sao chép nội dung không?
+2. Tôi đã chọn chặn trích khi tệp cấm sao chép nội dung. Tệp có mật khẩu mở nhưng cho phép sao chép thì vẫn trích ra tệp không mật khẩu. Chủ dự án có muốn hỏi thêm một câu xác nhận trong trường hợp này không?
 3. Nút **Lưu** đang ở nhóm Mở/In/Lưu bản sao của thanh công cụ. Chủ dự án có muốn nút này chỉ hiện khi có thay đổi không? Hiện nút luôn hiện nhưng bị làm mờ khi chưa có gì để lưu.
