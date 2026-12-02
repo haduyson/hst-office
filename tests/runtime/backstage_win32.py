@@ -66,6 +66,13 @@ def to_front(container):
         time.sleep(0.5)
 
 
+def focus_taskbar():
+    """The shell's task bar takes the foreground: a switch to another application that opens no window."""
+    U.keybd_event(0x12, 0, 0, 0)
+    U.keybd_event(0x12, 0, 2, 0)
+    U.SetForegroundWindow(U.FindWindowW("Shell_TrayWnd", None))
+
+
 def pid_of(hwnd):
     pid = wintypes.DWORD()
     U.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))

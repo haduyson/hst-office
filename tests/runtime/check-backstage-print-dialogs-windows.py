@@ -11,7 +11,7 @@ Per application and window state (normal, maximized), .uno:Print opens the Print
 window of the office must: be owned by the document window (an owned window is always above its owner, also after
 switching to another application and back), lie on its monitor's work area with its buttons, and move when its
 title bar is dragged with the mouse (real input: the console session only, with C:\\hst-test\\console-lock.txt held).
-Another application (Notepad) is activated in between and the document window again. The dialog is closed with
+Another application (the task bar) is activated in between and the document window again. The dialog is closed with
 WM_CLOSE (Cancel). One JSON line per dialog in --out/dialogs.jsonl.
 Usage: <office python> check-backstage-print-dialogs-windows.py --soffice PATH --out DIR [--apps swriter,scalc]
 Exit 1 on a failure.
@@ -57,7 +57,7 @@ def probe(office, app, state, main, oid, out, shot):
     time.sleep(1.5)
     frame, area = W32.frame_and_work_area(CB.FRAME[0].getContainerWindow())
     box = W32.rect_of(dialog)
-    notepad = subprocess.Popen(["notepad.exe"])  # another application in front, then the office again
+    W32.focus_taskbar()  # another application (the shell's task bar) takes the focus, then the office again
     time.sleep(2)
     U.SetForegroundWindow(main)
     time.sleep(1)
@@ -67,7 +67,6 @@ def probe(office, app, state, main, oid, out, shot):
               "enabled_document": bool(U.IsWindowEnabled(main))}
     shot(f"dialog-{app}-{state}-{oid}.png")
     record["moved"] = W32.drag(dialog)
-    notepad.terminate()
     with open(os.path.join(out, "dialogs.jsonl"), "a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
     owned = main in [h for h, _, _ in record["owners"]]  # a driver may own its dialog by a window of its own
