@@ -17,6 +17,9 @@ is centred on its capitals.
   fonts and pulled the letters off the middle. Every text of one style shares its baseline.
 - The search entry's letters are centred on the field the same way: the capitals' ink of its font is
   measured and the entry is moved by the difference between it and the entry's centred line.
+- The worker reading the recent files' times takes the solar mutex before its guard, the main
+  thread's order: holding the guard while waiting for the solar mutex, it deadlocked with a Start
+  Center closing at that moment (the window's Cancel() holds the solar mutex and waits for the guard).
 - Tests: the capitals' ink of every type size at 100 % and 125 % within a pixel of the middle, accented
   capitals and descenders on the same baseline, a Vietnamese line centred; the typed search text
   centred on the field.
@@ -407,6 +410,21 @@ is centred on its capitals.
      });
      AddLeft();
      AddCentre();
+--- a/sfx2/source/startcenter/hststartcenterrecent.cxx
++++ b/sfx2/source/startcenter/hststartcenterrecent.cxx
+@@ -101,7 +101,11 @@
+         }
+         auto pResult = std::make_unique<TimesResult>(
+             TimesResult{ mpGuard, std::move(maCallback), std::move(aTimes) });
+-        // posting under the guard: once Cancel() returned (before VCL shuts down) nothing is posted
++        // Posting under the guard: once Cancel() returned (before VCL shuts down) nothing is posted.
++        // The locks are taken in the main thread's order, the solar mutex first: Cancel() runs with
++        // it held and waits for the guard, and posting needs it, so a worker holding the guard while
++        // waiting for the solar mutex deadlocked with a window closing at that moment.
++        SolarMutexGuard aSolarGuard;
+         std::scoped_lock aLock(mpGuard->aMutex);
+         if (mpGuard->bCancelled)
+             return;
 --- a/sfx2/source/startcenter/hststartcenterwindow.cxx
 +++ b/sfx2/source/startcenter/hststartcenterwindow.cxx
 @@ -39,6 +39,9 @@
