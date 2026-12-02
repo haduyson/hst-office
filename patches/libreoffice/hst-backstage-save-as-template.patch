@@ -8,8 +8,10 @@ Shift+F11 had been given to another command.
   template folder (Template_writable, "My Templates").
 - sfx2 hstbackstagewindow.cxx: a template format opens the save dialog in that folder (Word opens
   "Custom Office Templates"), so the template is offered under New and in the Templates dialog.
-- GetTemplateList (New page) updates the template list first (SfxDocumentTemplates::Update, which rescans only
-  when a template folder changed), so a template saved in this session is listed without restarting.
+- GetTemplateList (New page): when a template folder changed (svt::TemplateFolderCache), the templates service reads
+  the folders again (XDocumentTemplates::update) and the list is read from it again, so a template saved in this
+  session is listed without restarting. SfxDocumentTemplates::Update could not do it: it stores the folder state
+  before the service looks at it.
 
 License: these upstream files remain under their original license (MPL-2.0); the new test is HST's own (LicenseRef-HST-Proprietary).
 Test: CppunitTest_sfx2_hst_backstage_templates
@@ -100,10 +102,10 @@ index ede3549..5d7d8f2 100644
  #define STR_HST_BS_PRINT_MARGINS        NC_("STR_HST_BS_PRINT_MARGINS", "Change Page Margins")
 diff --git a/sfx2/qa/cppunit/hstbackstagetemplates.cxx b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
 new file mode 100644
-index 0000000..7b2ce78
+index 0000000..9a15b25
 --- /dev/null
 +++ b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,104 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -198,7 +200,10 @@ index 0000000..7b2ce78
 +    CPPUNIT_ASSERT(std::none_of(aBefore.begin(), aBefore.end(), isOurs));
 +    // the template saved into the user's folder is offered at once, as the reference suite's
 +    // Personal templates
-+    CPPUNIT_ASSERT(std::any_of(aAfter.begin(), aAfter.end(), isOurs));
++    OUString aListed = aURL;
++    for (const BackstageTemplate& r : aAfter)
++        aListed += "\n" + r.aTarget;
++    CPPUNIT_ASSERT_MESSAGE(aListed.toUtf8().getStr(), std::any_of(aAfter.begin(), aAfter.end(), isOurs));
 +}
 +}
 +
@@ -206,10 +211,26 @@ index 0000000..7b2ce78
 +
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/sfx2/source/backstage/hstbackstagedata.cxx b/sfx2/source/backstage/hstbackstagedata.cxx
-index a30b6de..325999c 100644
+index a30b6de..958c12b 100644
 --- a/sfx2/source/backstage/hstbackstagedata.cxx
 +++ b/sfx2/source/backstage/hstbackstagedata.cxx
-@@ -73,15 +73,22 @@ const SaveFormat aSaveFormats[] = {
+@@ -15,6 +15,7 @@
+ 
+ #include <com/sun/star/document/XDocumentProperties.hpp>
+ #include <com/sun/star/document/XDocumentPropertiesSupplier.hpp>
++#include <com/sun/star/frame/DocumentTemplates.hpp>
+ #include <com/sun/star/frame/XModel.hpp>
+ #include <com/sun/star/util/XPathSettings.hpp>
+ #include <com/sun/star/util/thePathSettings.hpp>
+@@ -30,6 +31,7 @@
+ #include <sfx2/signaturestate.hxx>
+ #include <sfx2/templatelocalview.hxx>
+ #include <svtools/imagemgr.hxx>
++#include <svtools/templatefoldercache.hxx>
+ #include <tools/urlobj.hxx>
+ #include <unotools/historyoptions.hxx>
+ #include <unotools/moduleoptions.hxx>
+@@ -73,15 +75,22 @@ const SaveFormat aSaveFormats[] = {
      { BackstageApp::Writer, u"MS Word 2007 XML"_ustr, STR_HST_BS_FMT_DOCX },
      { BackstageApp::Writer, u"writer8"_ustr, STR_HST_BS_FMT_ODT },
      { BackstageApp::Writer, u"MS Word 97"_ustr, STR_HST_BS_FMT_DOC },
@@ -232,16 +253,32 @@ index a30b6de..325999c 100644
      { BackstageApp::Draw, u"draw8"_ustr, STR_HST_BS_FMT_ODG },
  };
  
-@@ -254,6 +261,8 @@ std::vector<BackstageTemplate> GetTemplateList(BackstageApp eApp)
+@@ -254,6 +263,24 @@ std::vector<BackstageTemplate> GetTemplateList(BackstageApp eApp)
      std::vector<BackstageTemplate> aTemplates;
      // the same source and folder order as the Templates dialog
      SfxDocumentTemplates aDocTemplates;
-+    // a template saved since the list was built (Save As > template format) shows up at once
-+    aDocTemplates.Update();
++    // a template saved since the list was read (Save As > a template format) is listed at once: when a
++    // template folder changed, the templates service reads the folders again and the list follows it
++    // (SfxDocumentTemplates::Update stores the folder state before the service looks at it, so the
++    // service found nothing to do)
++    ::svt::TemplateFolderCache aFolderState(/*_bAutoStoreState=*/false);
++    if (aFolderState.needsUpdate())
++    {
++        try
++        {
++            frame::DocumentTemplates::create(comphelper::getProcessComponentContext())->update();
++            aDocTemplates.ReInitFromComponent();
++            aFolderState.storeState();
++        }
++        catch (const uno::Exception&)
++        {
++            TOOLS_WARN_EXCEPTION("sfx.backstage", "updating the template list");
++        }
++    }
      for (sal_uInt16 nRegion = 0; nRegion < aDocTemplates.GetRegionCount(); ++nRegion)
      {
          const OUString aGroup = aDocTemplates.GetFullRegionName(nRegion);
-@@ -426,6 +435,23 @@ std::vector<BackstageFormat> GetSaveFormats(BackstageApp eApp)
+@@ -426,6 +453,23 @@ std::vector<BackstageFormat> GetSaveFormats(BackstageApp eApp)
      return aFormats;
  }
  
