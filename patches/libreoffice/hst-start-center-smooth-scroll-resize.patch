@@ -84,7 +84,7 @@ is centred on its capitals.
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- a/sfx2/qa/cppunit/hststartcenter.cxx
 +++ b/sfx2/qa/cppunit/hststartcenter.cxx
-@@ -962,6 +962,105 @@
+@@ -962,6 +962,106 @@
      CPPUNIT_ASSERT_EQUAL(0, nStray);
  }
  
@@ -146,8 +146,9 @@ is centred on its capitals.
 +                    const auto [nLowTop, nLowBottom] = draw(u"gyp"_ustr, aStyle, fCentre);
 +                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nLowBottom > nCapBottom);
 +                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nLowTop > nCapTop);
-+                    // a line of Vietnamese: its letters on the capitals' baseline, its accents above
-+                    const auto [nTop, nBottom] = draw(u"Tài liệu mới của tôi"_ustr, aStyle, fCentre);
++                    // a line of Vietnamese with accents above only (a dot below, as in "ệ", and
++                    // descenders reach below): its letters on the capitals' baseline
++                    const auto [nTop, nBottom] = draw(u"Bản mới của tôi"_ustr, aStyle, fCentre);
 +                    CPPUNIT_ASSERT_EQUAL_MESSAGE(aWhere.getStr(), nCapBottom, nBottom);
 +                    CPPUNIT_ASSERT_MESSAGE(aWhere.getStr(), nTop <= nCapTop);
 +                }
@@ -190,7 +191,7 @@ is centred on its capitals.
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCachesBounded)
  {
      // a window resized through many sizes shapes many texts and blurs many shadows: the caches keep
-@@ -973,19 +1072,26 @@
+@@ -973,19 +1073,26 @@
      CPPUNIT_ASSERT_GREATER(size_t(0), scene::GetCacheSizes().nRuns);
  
      const tools::Rectangle aAll(Point(0, 0), Size(120, 120));
