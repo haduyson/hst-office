@@ -55,13 +55,13 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
  };
  
  void Test::setUp()
-@@ -633,6 +645,100 @@
+@@ -633,6 +645,103 @@
                          { u"P4"_ustr, u"P5"_ustr } },
                        aSides);
  }
 +
 +/// A spreadsheet whose first sheet holds one cell ("S1") and whose second sheet a column of 40
-+/// cells ("S2"), so a picture of the second sheet is much taller than one of the first.
++/// cells ("S2"), so the two sheets print differently.
 +void Test::fillTwoSheets()
 +{
 +    uno::Reference<sheet::XSpreadsheetDocument> xDocument(mxComponent, uno::UNO_QUERY_THROW);
@@ -102,7 +102,7 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
 +    fillTwoSheets();
 +
 +    // When exporting a picture (no selection) while the first, then the second sheet is shown:
-+    std::vector<Size> aSizes;
++    std::vector<sal_uInt64> aSizes;
 +    for (sal_Int32 nSheet : { 0, 1 })
 +    {
 +        showSheet(nSheet);
@@ -111,11 +111,13 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
 +        Graphic aGraphic;
 +        CPPUNIT_ASSERT(GraphicFilter::GetGraphicFilter().ImportGraphic(aGraphic, u"", aStream)
 +                       == ERRCODE_NONE);
-+        aSizes.push_back(aGraphic.GetSizePixel());
++        aSizes.push_back(aStream.TellEnd());
 +    }
 +
-+    // Then the picture is that of the sheet shown: before, it was always the first sheet.
-+    CPPUNIT_ASSERT_GREATER(aSizes[0].Height() * 10, aSizes[1].Height());
++    // Then the picture is that of the sheet shown. Both pictures are a whole page, but the page
++    // with 40 lines of text compresses worse than the one with a single cell. Before, both were
++    // the first sheet, rendered to the same file.
++    CPPUNIT_ASSERT_GREATER(aSizes[0] + aSizes[0] / 10, aSizes[1]);
 +}
 +
 +CPPUNIT_TEST_FIXTURE(Test, testCalcPdfActiveSheets)
@@ -150,7 +152,8 @@ Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfAct
 +        if (pObject->getType() == vcl::pdf::PDFPageObjectType::Text)
 +            aText += pObject->getText(pTextPage).trim();
 +    }
-+    CPPUNIT_ASSERT(aText.startsWith(u"S2"));
++    // (the text also holds the page header and footer, so it does not start with the cells)
++    CPPUNIT_ASSERT(aText.indexOf(u"S2") >= 0);
 +    CPPUNIT_ASSERT_EQUAL(sal_Int32(-1), aText.indexOf(u"S1"));
 +}
  }

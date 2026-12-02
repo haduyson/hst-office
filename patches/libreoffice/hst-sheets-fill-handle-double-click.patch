@@ -10,7 +10,7 @@ that column, or a shorter column there, left most of the table unfilled (tdf#126
   contiguous cells with data around it, diagonals included, the region Ctrl+* selects), and still
   stops above data already in the filled columns, so nothing is overwritten (tdf#108209). Nothing
   next to the selection: nothing is filled. When the cells right below hold data the selection is
-  filled over them to the end of that data, as before.
+  filled over them to the end of that data, as before. FillCrossDblClick is exported for the test.
 
 License: the upstream files remain under their original license (MPL-2.0); the hst* files are HST's.
 Test: CppunitTest_sc_hst_fill_double_click
@@ -216,6 +216,17 @@ Test: CppunitTest_sc_hst_fill_double_click
 +CPPUNIT_PLUGIN_IMPLEMENT();
 +
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/source/ui/inc/viewfunc.hxx
++++ b/sc/source/ui/inc/viewfunc.hxx
+@@ -253,7 +253,7 @@
+     SC_DLLPUBLIC void
+                     FillAuto( FillDir eDir, SCCOL nStartCol, SCROW nStartRow,
+                                 SCCOL nEndCol, SCROW nEndRow, sal_uLong nCount );
+-    void            FillCrossDblClick();
++    SC_DLLPUBLIC void FillCrossDblClick();
+     void            ConvertFormulaToValue();
+ 
+     void            TransliterateText( TransliterationFlags nType );
 --- a/sc/source/ui/view/viewfun2.cxx
 +++ b/sc/source/ui/view/viewfun2.cxx
 @@ -1768,10 +1768,9 @@
