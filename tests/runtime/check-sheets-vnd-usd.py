@@ -36,22 +36,22 @@ FIXTURES = os.path.join(hst_gui.ROOT, "tests", "fixtures", "excel-addins")
 OTHER = fx.Link("file:///C:\\Tools\\Other.xlam", ["Other"])
 RESULTS = []
 
-# cell -> expected text, for the files below (A1 = 1500,25; A2 = 309848560)
+# cell -> expected text, for the files below (A1 = 1500,25; A2 = 309848560). VND reads whole đồng like DOCTIEN
+# whatever its arguments, so every add-in VND call shows that reading once rewritten.
 VNTOOLS_CELLS = {
-    "B1": (("[1]!VND(A1)", "Một ngàn năm trăm phẩy hai mươi lăm"), "Một ngàn năm trăm phẩy hai mươi lăm"),
-    "B2": (("[1]!VND(A1,TRUE)", "x"), "Một ngàn năm trăm đồng hai mươi lăm xu"),
-    "B3": (('[1]!VND(A1,TRUE,1,"đồng","xu")', "x"), "Một ngàn năm trăm đồng hai mươi lăm xu"),
+    "B1": (("[1]!VND(A1)", "x"), "Một nghìn năm trăm đồng"),
+    "B2": (("[1]!VND(A1,TRUE)", "x"), "Một nghìn năm trăm đồng"),
+    "B3": (('[1]!VND(A1,TRUE,1,"đồng","xu")', "x"), "Một nghìn năm trăm đồng"),
     "B4": (("[1]!USD(A1,TRUE)", "x"), "One thousand five hundred dollars and twenty-five cents"),
-    "B5": (("LEN([1]!VND(A2))", "x"), str(len("Ba trăm lẻ chín triệu tám trăm bốn mươi tám ngàn năm trăm sáu mươi"))),
+    "B5": (("LEN([1]!VND(A2))", "x"), str(len("Ba trăm lẻ chín triệu tám trăm bốn mươi tám nghìn năm trăm sáu mươi đồng"))),
 }
 XLL_CELLS = {
-    "B1": (("_xll.VND(A1)", "x"), "Một ngàn năm trăm đồng hai mươi lăm xu"),
+    "B1": (("_xll.VND(A1)", "x"), "Một nghìn năm trăm đồng"),
     "B2": (("_xll.USD(A2)", "x"), "Three hundred and nine million eight hundred and forty-eight thousand five hundred "
                                   "and sixty dollars"),
-    "B3": (("_xll.VND(A2,,,,,TRUE)", "x"),
-           "Ba trăm lẻ chín triệu, tám trăm bốn mươi tám ngàn, năm trăm sáu mươi đồng"),
-    "B4": (('_xll.VND(A1,3,"đồng","hào",10)', "x"), "Một ngàn năm trăm đồng ba hào"),
-    "B5": (("VND(A1,TRUE)", "x"), "Một nghìn năm trăm đồng"),  # no add-in prefix: the HST short form, like DOCTIEN
+    "B3": (("_xll.VND(A2,,,,,TRUE)", "x"), "Ba trăm lẻ chín triệu tám trăm bốn mươi tám nghìn năm trăm sáu mươi đồng"),
+    "B4": (('_xll.VND(A1,3,"đồng","hào",10)', "x"), "Một nghìn năm trăm đồng"),
+    "B5": (("VND(A1,TRUE)", "x"), "Một nghìn năm trăm đồng"),  # no add-in prefix: reaches the HST function at import
 }
 
 
@@ -108,11 +108,11 @@ def infobar(doc):
 def typed(office):
     doc = office.load("private:factory/scalc")
     sheet = doc.Sheets.getByIndex(0)
-    cases = {"A1": ('=VND(15,79; TRUE; ; "đồng"; "xu")', "Mười lăm đồng bảy mươi chín xu"),
+    cases = {"A1": ('=VND(15,79; TRUE; ; "đồng"; "xu")', "Mười sáu đồng"),
              "A2": ("=VND(1234)", "Một nghìn hai trăm ba mươi bốn đồng"),
-             "A3": ('=VND(12,5; ; "đồng"; "hào"; 10)', "Mười hai đồng năm hào"),
+             "A3": ('=VND(12,5; ; "đồng"; "hào"; 10)', "Mười ba đồng"),
              "A4": ("=USD(123,45; TRUE)", "One hundred and twenty-three dollars and forty-five cents"),
-             "A5": ("=VND(-9; FALSE)", "Âm chín"),
+             "A5": ("=VND(-9; FALSE)", "Âm chín đồng"),
              "A6": ("=VND(1500,75; TRUE)", "Một nghìn năm trăm lẻ một đồng"),
              "A7": ("=DOCTIEN(1500,75)", "Một nghìn năm trăm lẻ một đồng")}
     for ref, (formula, text) in cases.items():
@@ -134,10 +134,10 @@ def opened_files(office, files):
             VNTOOLS_CELLS), [fx.Link("Ufunctions.xlam", ["USD", "VND"], fx.XLSTARTUP)]), VNTOOLS_CELLS, None),
         ("AccHelper .xlsx", fx.write_xlsx(os.path.join(files, "acchelper.xlsx"), values(XLL_CELLS)), XLL_CELLS, None),
     ]
-    xls_expected = {"B1": "Một ngàn năm trăm phẩy hai mươi lăm", "B2": "Một ngàn năm trăm đồng hai mươi lăm xu",
+    xls_expected = {"B1": "Một nghìn năm trăm đồng", "B2": "Một nghìn năm trăm đồng",
                     "B3": "One thousand five hundred dollars and twenty-five cents",
-                    "B4": "Một ngàn năm trăm đồng hai mươi lăm xu", "B5": "One thousand five hundred point two five",
-                    "B6": "Ba trăm lẻ chín triệu, tám trăm bốn mươi tám ngàn, năm trăm sáu mươi đồng"}
+                    "B4": "Một nghìn năm trăm đồng", "B5": "One thousand five hundred point two five",
+                    "B6": "Ba trăm lẻ chín triệu tám trăm bốn mươi tám nghìn năm trăm sáu mươi đồng"}
     for label, path, cells, other in cases:
         doc = open_file(office, path)
         check_document(label, doc, {ref: text for ref, (_, text) in cells.items()}, other)

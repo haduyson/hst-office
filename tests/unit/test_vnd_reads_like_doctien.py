@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: LicenseRef-HST-Proprietary
 # Copyright (C) 2026 HASON TECH
-"""=VND(number) and =VND(number; TRUE) give exactly the result of =DOCTIEN(number) in the same document (its default
-units and reading options too), the reading ends with the unit and never with "chẵn"; a written FALSE or any further
-argument keeps the add-in reading. Checked through the Sheets function component itself (UNO stubbed)."""
+"""=VND(...) gives exactly the result of =DOCTIEN(number) in the same document, its reading options ("ngàn", ...)
+included: whole đồng only, never "xu" and never "chẵn", whatever arguments follow the amount. A file default that
+makes DOCTIEN read another unit, a sub-unit or English does not reach VND, which always reads Vietnamese đồng. Checked through the Sheets
+function component itself (UNO stubbed)."""
 import unittest
 
 import _paths  # noqa: F401
 from test_component_lazy_registration import run
-
-from hst_office.number_words_addin import reads_like_doctien
 
 TRUE, FALSE = 1.0, 0.0  # Calc passes booleans to add-in functions as numbers
 
@@ -75,17 +74,24 @@ class SameResult(unittest.TestCase):
     def test_too_many_digits_is_an_error_in_all_three(self):
         self.assertEqual(calls([[1e15, None]]), [["IllegalArgumentException"] * 3])
 
-    def test_file_defaults_apply_to_both(self):
+    def test_file_reading_options_apply_to_both(self):
+        results = calls([[1234, {"HST.DocTien.CachDoc": "ngàn"}], [105, {"HST.DocTien.CachDoc": "linh"}]])
+        self.assertEqual(results, [["Một ngàn hai trăm ba mươi bốn đồng"] * 3, ["Một trăm linh năm đồng"] * 3])
+
+    def test_vnd_stays_in_whole_dong(self):
+        # DOCTIEN follows the file's sub-unit, unit or English; VND stays at Vietnamese whole đồng
         results = calls([
-            [1234, {"HST.DocTien.CachDoc": "ngàn"}],
             [1500.75, {"HST.DocTien.DonVi": "đồng", "HST.DocTien.DonViLe": "xu"}],
+            [1500.75, {"HST.DocTien.DonVi": "VNĐ", "HST.DocTien.DonViLe": ""}],
             [1500.75, {"HST.DocTien.CachDoc": "en"}],
         ])
-        self.assertEqual(results, [["Một ngàn hai trăm ba mươi bốn đồng"] * 3,
-                                   ["Một nghìn năm trăm đồng bảy mươi lăm xu"] * 3,
-                                   ["One thousand five hundred dollars and seventy-five cents"] * 3])
+        self.assertEqual([row[0] for row in results], ["Một nghìn năm trăm đồng bảy mươi lăm xu",
+                                                       "Một nghìn năm trăm lẻ một VNĐ",
+                                                       "One thousand five hundred dollars and seventy-five cents"])
+        for row in results:
+            self.assertEqual(row[1:], ["Một nghìn năm trăm lẻ một đồng"] * 2)
 
-    def test_explicit_arguments_keep_the_addin_reading(self):
+    def test_addin_arguments_are_ignored(self):
         results = addin_calls([
             [1234, [FALSE, None, None, None, None]],
             [9.5, [FALSE, None, None, None, None]],
@@ -94,21 +100,9 @@ class SameResult(unittest.TestCase):
             [12.5, [None, "đồng", "hào", 10.0, None]],
             [2500000, [None, "đồng", "xu", None, TRUE]],
         ])
-        self.assertEqual(results, ["Một ngàn hai trăm ba mươi bốn", "Chín phẩy năm mươi",
-                                   "Một ngàn năm trăm đồng bảy mươi lăm xu", "Một ngàn năm trăm lẻ một đồng",
-                                   "Mười hai đồng năm hào", "Hai triệu, năm trăm ngàn đồng"])
-
-
-class Rule(unittest.TestCase):
-    def test_reads_like_doctien(self):
-        self.assertTrue(reads_like_doctien())
-        self.assertTrue(reads_like_doctien(TRUE))
-        self.assertTrue(reads_like_doctien(""))
-        self.assertTrue(reads_like_doctien(2.0))  # a charset number counts as TRUE, as before
-        self.assertFalse(reads_like_doctien(FALSE))
-        self.assertFalse(reads_like_doctien(TRUE, None, "đồng"))
-        self.assertFalse(reads_like_doctien(None, "giờ"))
-        self.assertFalse(reads_like_doctien(None, None, None, None, TRUE))
+        self.assertEqual(results, ["Một nghìn hai trăm ba mươi bốn đồng", "Mười đồng",
+                                   "Một nghìn năm trăm lẻ một đồng", "Một nghìn năm trăm lẻ một đồng",
+                                   "Mười ba đồng", "Hai triệu năm trăm nghìn đồng"])
 
 
 if __name__ == "__main__":

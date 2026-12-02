@@ -84,10 +84,15 @@ def implementation():
             return vietnamese_text.given_name(text)
 
         def vnd(self, document, number, option, option3, option4, option5, option6):
-            from .number_words_addin import reads_like_doctien, vnd
-            if self._guard(lambda: reads_like_doctien(option, option3, option4, option5, option6)):
-                return self.doctien(document, number, None, None, None)
-            return self._guard(lambda: vnd(number, option, option3, option4, option5, option6))
+            # Whole đồng in Vietnamese, read like DOCTIEN(number) with the file's reading options ("ngàn", "linh",
+            # ...): never a sub-unit, another unit or English, whatever the file default says. The add-in arguments
+            # after the amount are accepted and ignored (number_words_addin.py).
+            from .number_words_defaults import money_args
+            def read():
+                _unit, _sub_unit, options = money_args(_file_layer(document), None, None, None)
+                options.language = "vi"
+                return number_words.read_money(number, number_words.DEFAULT_UNIT, "", options)
+            return self._guard(read)
 
         def usd(self, number, option, option3, option4, option5):
             from .number_words_addin import usd
