@@ -57,14 +57,15 @@ is centred on its capitals.
  /** A soft drop shadow below a card: blurred, offset down, in a colour of some opacity. */
  struct Shadow
  {
-@@ -128,6 +149,11 @@
+@@ -128,6 +149,12 @@
      void TextBlock(const OUString& rText, const TextStyle& rStyle, const Color& rColor,
                     const tools::Rectangle& rBox, int nMaxLines = 0);
  
 +    /** rLayer's image of rBounds, rendered by rPaint when it has none for nKey (or for the device's
-+        current resolution) and drawn from the cache otherwise. */
++        current resolution) and drawn from the cache otherwise. An opaque layer, whose rPaint covers
++        every pixel of rBounds, is copied without blending. */
 +    void DrawLayer(CachedLayer& rLayer, const tools::Rectangle& rBounds, sal_uInt64 nKey,
-+                   const std::function<void(Painter&)>& rPaint);
++                   const std::function<void(Painter&)>& rPaint, bool bOpaque = false);
 +
      /** Everything until the matching Restore() is clipped to rClip (intersected with the current clip). */
      void SaveClip(const tools::Rectangle& rClip);
@@ -191,7 +192,7 @@ is centred on its capitals.
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCachesBounded)
  {
      // a window resized through many sizes shapes many texts and blurs many shadows: the caches keep
-@@ -973,24 +1073,79 @@
+@@ -973,24 +1073,123 @@
      CPPUNIT_ASSERT_GREATER(size_t(0), scene::GetCacheSizes().nRuns);
  
      const tools::Rectangle aAll(Point(0, 0), Size(120, 120));
@@ -228,6 +229,50 @@ is centred on its capitals.
      CPPUNIT_ASSERT_GREATER(sal_uInt8(0xA0), aBelow.GetLuminance());
  }
  
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneLayerCached)
++{
++    // a cached layer renders once per key and draws the same pixels as painting directly, opaque or not
++    namespace scene = ::hst::scene;
++    const tools::Rectangle aAll(Point(0, 0), Size(160, 100));
++    const tools::Rectangle aInner(Point(10, 10), Size(140, 80));
++    const auto paint = [&](scene::Painter& rPainter) {
++        rPainter.LinearGradient(aAll, Color(0xECF3FC), Color(0x1A2231), 60);
++        rPainter.RoundRect(aInner, 12, Color(0xFBFCFE), Color(0x3B6FD8));
++    };
++    ScopedVclPtrInstance<VirtualDevice> xDirect;
++    xDirect->SetOutputSizePixel(aAll.GetSize());
++    scene::Scene aDirect;
++    aDirect.Add(aAll, paint);
++    scene::present::Present(*xDirect, { aAll }, aDirect);
++    for (bool bOpaque : { true, false })
++    {
++        scene::CachedLayer aLayer;
++        int nRendered = 0;
++        sal_uInt64 nKey = 1;
++        scene::Scene aCached;
++        aCached.Add(aAll, [&](scene::Painter& rPainter) {
++            if (!bOpaque)
++                rPainter.FillRect(aAll, COL_WHITE);
++            rPainter.DrawLayer(aLayer, aAll, nKey, [&](scene::Painter& rLayer) {
++                ++nRendered;
++                paint(rLayer);
++            }, bOpaque);
++        });
++        ScopedVclPtrInstance<VirtualDevice> xDev;
++        xDev->SetOutputSizePixel(aAll.GetSize());
++        for (int i = 0; i < 3; ++i)
++            scene::present::Present(*xDev, { aAll }, aCached);
++        CPPUNIT_ASSERT_EQUAL(1, nRendered);
++        for (tools::Long nY = 0; nY < aAll.GetHeight(); nY += 3)
++            for (tools::Long nX = 0; nX < aAll.GetWidth(); nX += 3)
++                CPPUNIT_ASSERT_EQUAL(xDirect->GetPixel(Point(nX, nY)), xDev->GetPixel(Point(nX, nY)));
++        nKey = 2;
++        scene::present::Present(*xDev, { aAll }, aCached);
++        CPPUNIT_ASSERT_EQUAL(2, nRendered);
++        CPPUNIT_ASSERT_EQUAL(Size(160, 100), aLayer.GetSizePixel());
++    }
++}
++
 +CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneShadowSmooth)
 +{
 +    // a large card's shadow, drawn in pieces: no seam where the pieces meet (from outside in, the
@@ -526,35 +571,52 @@ is centred on its capitals.
  constexpr AppIcon TILE_ICONS[TILE_COUNT] = { AppIcon::Writer, AppIcon::Sheets, AppIcon::Slides };
  
 +/** The step the background's size is rounded up to (layout pixels). */
-+constexpr tools::Long BACKGROUND_STEP = 64;
++constexpr tools::Long BACKGROUND_STEP = 128;
 +
  tools::Rectangle centred(const tools::Rectangle& rIn, tools::Long nSize, tools::Long nLeft = -1)
  {
      const tools::Long nX = nLeft >= 0 ? nLeft : rIn.Left() + (rIn.GetWidth() - nSize) / 2;
-@@ -126,8 +131,21 @@
+@@ -126,8 +131,29 @@
      mbSceneValid = true;
      const Layout& L = maLayout;
      const tools::Rectangle aAll(Point(0, 0), L.aSize);
 -    maScene.Add(aAll, [this, aAll](scene::Painter& rPainter) {
 -        background(rPainter, aAll, maPalette, maLayout.fScale);
 +    maScene.Add(aAll, [this](scene::Painter& rPainter) {
-+        // rendered for the size rounded up to BACKGROUND_STEP and kept: a resize within the step and
-+        // every repaint of an item copy it (the window shows its top left part)
++        // the background with the left panel's: rendered for the size rounded up to BACKGROUND_STEP
++        // and kept, so a resize within the step and every repaint of an item copy it (the window
++        // shows its top left part)
 +        const auto up = [](tools::Long n) { return (n + BACKGROUND_STEP - 1) / BACKGROUND_STEP * BACKGROUND_STEP; };
 +        const tools::Rectangle aRounded(Point(0, 0), Size(up(maLayout.aSize.Width()), up(maLayout.aSize.Height())));
++        const tools::Rectangle aSide(Point(0, 0), Size(maLayout.aLeft.GetWidth(), aRounded.GetHeight()));
 +        const double fScale = maLayout.fScale;
 +        size_t nKey = 0;
 +        o3tl::hash_combine(nKey, aRounded.GetWidth());
 +        o3tl::hash_combine(nKey, aRounded.GetHeight());
++        o3tl::hash_combine(nKey, aSide.GetWidth());
 +        o3tl::hash_combine(nKey, fScale);
-+        for (const Color& rColor : { maPalette.aBackTop, maPalette.aBackBottom, maPalette.aWave, maPalette.aWaveLine })
++        for (const Color& rColor : { maPalette.aBackTop, maPalette.aBackBottom, maPalette.aWave, maPalette.aWaveLine,
++                                     maPalette.aSide, maPalette.aSideBottom })
 +            o3tl::hash_combine(nKey, sal_uInt32(rColor));
-+        rPainter.DrawLayer(maBackground, aRounded, nKey, [this, aRounded, fScale](scene::Painter& rLayer) {
-+            background(rLayer, aRounded, maPalette, fScale);
-+        });
++        rPainter.DrawLayer(
++            maBackground, aRounded, nKey,
++            [this, aRounded, aSide, fScale](scene::Painter& rLayer) {
++                background(rLayer, aRounded, maPalette, fScale);
++                rLayer.LinearGradient(aSide, maPalette.aSide, maPalette.aSideBottom, 90);
++            },
++            true);
      });
      AddLeft();
      AddCentre();
+@@ -143,7 +169,7 @@
+     // the panel, the logo, the separator and the heading of the HASON TECH block
+     maScene.Add(L.aLeft, [this](scene::Painter& rPainter) {
+         const Layout& rL = maLayout;
+-        rPainter.LinearGradient(rL.aLeft, maPalette.aSide, maPalette.aSideBottom, 90);
++        // the panel's own background is part of the window's
+         rPainter.SaveClip(rL.aLeft);
+         const scene::Image& rLogo = Logo(maPalette.bDark);
+         if (!rL.bCompact && !rLogo.IsEmpty())
 --- a/sfx2/source/startcenter/hststartcenterrecent.cxx
 +++ b/sfx2/source/startcenter/hststartcenterrecent.cxx
 @@ -101,7 +101,11 @@
@@ -752,12 +814,12 @@ is centred on its capitals.
      SkPaint aPaint;
      aPaint.setAntiAlias(true);
      aPaint.setColor(skColor(rColor));
-@@ -410,6 +475,39 @@
+@@ -410,6 +475,40 @@
      }
  }
  
 +void Painter::DrawLayer(CachedLayer& rLayer, const tools::Rectangle& rBounds, sal_uInt64 nKey,
-+                        const std::function<void(Painter&)>& rPaint)
++                        const std::function<void(Painter&)>& rPaint, bool bOpaque)
 +{
 +    if (rBounds.IsEmpty())
 +        return;
@@ -768,7 +830,8 @@ is centred on its capitals.
 +    {
 +        const int nW = static_cast<int>(std::ceil(rBounds.GetWidth() * fScale));
 +        const int nH = static_cast<int>(std::ceil(rBounds.GetHeight() * fScale));
-+        sk_sp<SkSurface> xSurface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(nW, nH));
++        sk_sp<SkSurface> xSurface = SkSurfaces::Raster(
++            SkImageInfo::MakeN32(nW, nH, bOpaque ? kOpaque_SkAlphaType : kPremul_SkAlphaType));
 +        if (!xSurface)
 +        {
 +            rPaint(*this); // no memory for the image: paint it directly
@@ -792,7 +855,7 @@ is centred on its capitals.
  void Painter::SaveClip(const tools::Rectangle& rClip)
  {
      mrImpl.pCanvas->save();
-@@ -448,58 +546,66 @@
+@@ -448,58 +547,66 @@
  
  namespace
  {
