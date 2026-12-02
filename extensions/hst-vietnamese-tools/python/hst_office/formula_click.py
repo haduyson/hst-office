@@ -74,7 +74,9 @@ def is_mathtype_selected(ctx, controller, selected=None):
     from . import formula_convert, formula_ole
     selected = selected_object(controller) if selected is None else selected
     if selected is None or class_id_of(selected) in formula_ole.OFFICE_CLASSES:
-        return False  # the office's own object is no equation: not stored (a large chart or sheet took ~0.2-0.4 s)
+        # The office's own object is no equation and is not stored: storing one took 0.2-0.4 s for a sheet, and a
+        # double-click inside a sheet being edited in place in Writer stored it mid-edit and crashed 1.0.4 on Windows.
+        return False
     return formula_ole.is_mathtype(formula_convert.ole_data(ctx, selected.EmbeddedObject))
 
 
