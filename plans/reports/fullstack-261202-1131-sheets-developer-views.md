@@ -66,3 +66,42 @@ Vùng in đã có sẵn tại **Bố trí trang ▸ Thiết lập trang ▸ Vùn
 - Hồ sơ người dùng đã tùy biến thanh trạng thái của Sheets có thể không hiện mục nút chế độ xem mới. Có cần di trú cấu hình không?
 - Nút "Ghi macro" bị ẩn vì LibreOffice tắt trình ghi macro theo mặc định (`Common/Misc/MacroRecorderMode=false`), nên nhóm Mã có một khoảng trống. Excel luôn hiện Record Macro. Có bật trình ghi macro theo mặc định không? Thay đổi này cũng ảnh hưởng đến menu Công cụ.
 - Chủ dự án có chấp nhận phương án "Bố trí trang = xem trước khi in" hay muốn đầu tư chế độ Page Layout sửa được trong bản sau?
+
+## Bổ sung 02/12 tối: quyết định của chủ dự án (B1, B2, B3)
+
+**B2, đã xong.** Trình ghi macro được bật theo mặc định (`StartupDefaults.xcu`, `Common/Misc/MacroRecorderMode=true`; giá trị người dùng hoặc quản trị viên đặt vẫn được ưu tiên). Nút Ghi macro hiện ở Nhà phát triển ▸ Mã như Excel. Đã kiểm trên HST5 ở 100 % và 125 %.
+
+**B3, đã xong.** Job `SheetsStatusbarViewsJob` (`hst_office/sheets_statusbar_views.py`) chạy ở mỗi lần khởi động (OnStartApp):
+- Thanh trạng thái gốc: không làm gì, vì thanh gốc đã có ba nút.
+- Hồ sơ đã tùy biến mà chưa có ba nút: lấy đúng mục `.uno:PagebreakMode` của thanh gốc, chèn vào trái thanh thu phóng (nếu không có thì trái ô phần trăm, nếu không nữa thì cuối thanh) rồi lưu.
+- Các tùy biến khác được giữ nguyên. Nếu đã có ba nút thì không thêm lần nữa.
+
+Lần thử đầu trên Windows bị lỗi kiểu PyUNO (phải gửi mục dưới dạng `Sequence<PropertyValue>`), đã sửa. Thử lại trên HST5 với hồ sơ có thanh trạng thái đã tùy biến (bỏ ô kích thước, ô phần trăm dời sang trái thanh thu phóng): 19/19 đạt. Ba nút được thêm đúng một lần, đứng trái thanh thu phóng, phần còn lại giữ nguyên.
+
+**B1, bước 1 đã xong.** Chế độ Bố trí trang là chế độ thật của trang tính, không còn là xem trước khi in. Tôi đã nhờ kongming tư vấn kiến trúc.
+- Lệnh mới `.uno:PageLayoutMode` (FID_PAGELAYOUTMODE). Ba chế độ Thường / Bố trí trang / Xem ngắt trang loại trừ nhau.
+- Trang tính vẫn sửa bình thường: gõ, chọn, định dạng, dán. Phần không được in tô xám. Mỗi mép trang có một dải hở 6 px ở 100 % (theo tỉ lệ màn hình), viền xám.
+- Nút trên thanh trạng thái và nút Xem ▸ Dạng xem sổ làm việc ▸ Bố trí trang (KeyTip Alt, W, P) đều mở chế độ này. Nút này thay chỗ "Xem trước khi in"; xem trước khi in vẫn có trong Tệp.
+- Kiểm thử: `CppunitTest_sc_hst_page_layout` (ba chế độ loại trừ nhau, có dữ liệu trang, gõ được ô) và `CppunitTest_sc_hst_view_mode`.
+- Trên HST5, bản dựng 2852bd4b: 18/18 đạt ở 100 % và 18/18 đạt ở 125 %. Các kiểm tra gồm: gõ 42 vào D5 trong Bố trí trang; từ màn xem trước trở về Bố trí trang hoặc Thường; Xem ▸ Bố trí trang.
+- Sau đó tôi làm đậm mép trang (commit 72277972). Bản dựng Windows q261202-231157-03a4 chứa thay đổi này đang dựng và chưa được nghiệm thu.
+
+**B1, các bước còn lại** (ước tính của kongming, theo ngày công):
+- Bước 2 (5–7 ngày): khoảng hở thật giữa các trang theo chiều dọc, có lề trên/dưới và dải đầu trang/chân trang, chèn vào phép ánh xạ toạ độ trong ScViewData. Khi ở chế độ này thì tắt cố định ngăn.
+- Bước 3 (3–4 ngày): bấm vào dải đầu trang/chân trang thì mở hộp thoại Đầu trang/Chân trang, con trỏ đặt sẵn ở phần (trái/giữa/phải) vừa bấm; trang trống "Bấm để thêm dữ liệu".
+- Bước 4 (3–4 ngày): thước ngang và dọc (chỉ đọc).
+- Bước 5 (4–6 ngày): khoảng hở theo chiều ngang.
+
+**Phần Excel làm được mà Calc khó làm trong 1.0.5** (lý do, rồi phương án gần nhất):
+- Hình, biểu đồ và điều khiển nằm đúng vị trí qua các khoảng hở: lớp vẽ chỉ có một gốc toạ độ tuyến tính cho mỗi cửa sổ lưới (gridwin3.cxx:346). Phương án gần nhất: khóa thao tác với hình ở dưới khoảng hở đầu tiên, hoặc tự chuyển về Thường khi chọn hình.
+- Sửa đầu trang/chân trang ngay trên trang: ScEditWindow là widget weld, không đặt được lên lưới. Phương án gần nhất: hộp thoại mở sẵn đúng phần vừa bấm.
+- Khoảng hở ngang giữa các cột trang: gấp đôi khối lượng ánh xạ. Phương án gần nhất: chỉ kẻ mép trang, không có khoảng hở.
+- Kéo lề trên thước: tương tác mới, nhiều việc. Phương án gần nhất: thước chỉ đọc, lề chỉnh trong hộp thoại Trang.
+- Cố định ngăn trong chế độ này: Excel cũng tắt cố định ngăn khi vào Page Layout.
+
+**Quy ước khóa mới.** Kịch bản `hst-ui-run.sh` (trong scratchpad) giữ cả khóa console lẫn khóa `desktop-lock.ps1`. Nếu hết thời gian chờ mà chưa có đủ hai khóa thì DỪNG và không chạy gì. Mọi lượt chạy giao diện sau quyết định này đều đi qua kịch bản đó.
+
+### Câu hỏi thêm cho chủ dự án
+- Có làm tiếp bước 2–4 của B1 (khoảng 12–18 ngày công) trong 1.0.5 không, hay dời sang 1.0.6?
+- Hình nằm dưới khoảng hở đầu tiên: khóa thao tác, hay tự chuyển về Thường khi chọn hình?
+- Có lưu chế độ Bố trí trang vào tệp theo từng trang tính không? Hiện tại thì không lưu.
