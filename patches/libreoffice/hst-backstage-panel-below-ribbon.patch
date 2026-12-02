@@ -22,9 +22,9 @@ reached.
   client window's top, so its height ends at the window's bottom and the banner, now above it, leaves the panel the
   window's width as below the document tab strip.
 - sfx2/uiconfig/ui/hstbackstage.ui: "content" (the pages and the footer) is inside a GtkScrolledWindow and a
-  GtkViewport (automatic scroll bars, no frame); the ids and the pages are unchanged.
-- sfx2/source/backstage/hstbackstagewindow.{hxx,cxx}: the scrolled window and the viewport take the panel's colour
-  like "content" (on GTK the content's margins, which are theirs, were left unpainted).
+  GtkViewport (automatic scroll bars, no frame); its margins move to a box inside it ("contentmargins"), so they keep
+  the panel's colour that the code gives "content" (GTK leaves the margins of a viewport's child unpainted, black);
+  the ids and the pages are unchanged.
 
 License: these upstream-derived files remain under their original license (MPL-2.0).
 Test: tests/unit/test_backstage_panel_placement.py; tests/runtime/check-backstage-panel-visible.py (document tabs off
@@ -49,26 +49,7 @@ visible part of the document window, its other controls too or in the scrolled p
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- a/sfx2/source/backstage/hstbackstagewindow.cxx
 +++ b/sfx2/source/backstage/hstbackstagewindow.cxx
-@@ -303,6 +303,8 @@
-     , m_xNavBox(m_xBuilder->weld_container(u"nav"_ustr))
-     , m_xNavSeparator(m_xBuilder->weld_container(u"navsep"_ustr))
-     , m_xContent(m_xBuilder->weld_container(u"content"_ustr))
-+    , m_xContentScroll(m_xBuilder->weld_scrolled_window(u"contentscroll"_ustr))
-+    , m_xContentView(m_xBuilder->weld_widget(u"contentview"_ustr))
-     , m_xPageHome(m_xBuilder->weld_container(u"pagehome"_ustr))
-     , m_xPageNew(m_xBuilder->weld_container(u"pagenew"_ustr))
-     , m_xPageOpen(m_xBuilder->weld_container(u"pageopen"_ustr))
-@@ -676,6 +678,9 @@
-     m_xNavSeparator->set_background(m_aColors.aNavSeparator);
-     m_xAccent->set_background(m_aColors.aAccent);
-     m_xContent->set_background(m_aColors.aPanel);
-+    // the content's margins are the viewport's and the scrolled window's area (GTK left them unpainted, black)
-+    m_xContentScroll->set_background(m_aColors.aPanel);
-+    m_xContentView->set_background(m_aColors.aPanel);
-     m_xPanel->set_background(m_aColors.aPanel);
-     for (const auto& rCard : m_aCards)
-         rCard->set_background(m_aColors.aCard);
-@@ -1251,6 +1256,14 @@
+@@ -1251,6 +1251,14 @@
          if (aBelow.Y() > aEdgeTop.Y())
              aEdgeTop = AbsoluteScreenPixelPoint(aEdge.X(), aBelow.Y());
      }
@@ -83,29 +64,9 @@ visible part of the document window, its other controls too or in the scrolled p
      // the anchor is in the coordinates of the window behind m_pFrameWeld: GTK takes them in the
      // frame window (GtkInstancePopover), the other plugins in the frame window's client window
      // (SalFrame::GetFrameWeld, SalInstancePopover)
---- a/sfx2/source/backstage/hstbackstagewindow.hxx
-+++ b/sfx2/source/backstage/hstbackstagewindow.hxx
-@@ -32,6 +32,7 @@
- #include <vcl/weld/LinkButton.hxx>
- #include <vcl/weld/Menu.hxx>
- #include <vcl/weld/Notebook.hxx>
-+#include <vcl/weld/ScrolledWindow.hxx>
- #include <vcl/weld/TreeView.hxx>
- 
- class KeyEvent;
-@@ -224,6 +225,9 @@
-     std::unique_ptr<weld::Container> m_xNavBox;
-     std::unique_ptr<weld::Container> m_xNavSeparator;
-     std::unique_ptr<weld::Container> m_xContent;
-+    /// around m_xContent: the pages scroll when the panel is too small for them; painted as the panel
-+    std::unique_ptr<weld::ScrolledWindow> m_xContentScroll;
-+    std::unique_ptr<weld::Widget> m_xContentView;
-     /// the blocks of the pages drawn as cards in the coat: the tiles, the properties, the export choices
-     std::vector<std::unique_ptr<weld::Container>> m_aCards;
-     std::vector<NavItem> m_aNav;
 --- a/sfx2/uiconfig/ui/hstbackstage.ui
 +++ b/sfx2/uiconfig/ui/hstbackstage.ui
-@@ -340,6 +340,23 @@
+@@ -340,15 +340,41 @@
        </packing>
      </child>
      <child>
@@ -129,14 +90,41 @@ visible part of the document window, its other controls too or in the scrolled p
        <object class="GtkBox" id="content">
          <property name="visible">True</property>
          <property name="can-focus">False</property>
-@@ -2102,6 +2119,10 @@
+         <property name="hexpand">True</property>
+         <property name="vexpand">True</property>
+         <property name="orientation">vertical</property>
+-        <property name="margin-start">24</property>
+-        <property name="margin-end">24</property>
+-        <property name="margin-top">16</property>
++        <child>
++          <!-- the margins of the pages: inside "content", which has the panel's colour (GTK leaves the margins of a
++               viewport's child unpainted) -->
++          <object class="GtkBox" id="contentmargins">
++            <property name="visible">True</property>
++            <property name="can-focus">False</property>
++            <property name="hexpand">True</property>
++            <property name="vexpand">True</property>
++            <property name="orientation">vertical</property>
++            <property name="margin-start">24</property>
++            <property name="margin-end">24</property>
++            <property name="margin-top">16</property>
+         <child>
+           <object class="GtkBox" id="pagehome">
+             <property name="visible">True</property>
+@@ -2101,6 +2127,16 @@
+             <property name="fill">True</property>
            </packing>
          </child>
-       </object>
++          </object>
++          <packing>
++            <property name="expand">True</property>
++            <property name="fill">True</property>
++          </packing>
++        </child>
++      </object>
 +            </child>
 +          </object>
 +        </child>
-+      </object>
+       </object>
        <packing>
          <property name="expand">True</property>
-         <property name="fill">True</property>
