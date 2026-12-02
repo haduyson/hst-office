@@ -92,7 +92,7 @@ class Staging(unittest.TestCase):
         self.assertEqual(len(kinds), len(headers))
         self.assertEqual(rows[0][0], "Lê Hoàng Ánh")
         self.assertEqual(rows[0][3], "0901234569")
-        self.assertEqual(rows[1][5], "Một triệu năm trăm nghìn đồng chẵn")
+        self.assertEqual(rows[1][5], "Một triệu năm trăm nghìn đồng")
         self.assertEqual(rows[1][-1], "Phiếu lương - Nguyễn Văn An")
 
 

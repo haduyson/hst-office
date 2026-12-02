@@ -21,6 +21,8 @@ import re
 import xml.etree.ElementTree as ET
 from urllib.parse import unquote
 
+from .number_words_addin import VND_SUB_UNIT, VND_UNIT
+
 PROGRAMMATIC = "ORG.HST.OFFICE.VI.CALCFUNCTIONS."  # the add-in service: the API grammar names its functions so
 FUNCTIONS = ("VND", "USD")
 # file names of the add-ins whose VND()/USD() HST provides (compared ignoring case): the VBA add-in workbook and the
@@ -65,11 +67,11 @@ def _known_function(name):
     return upper if upper in FUNCTIONS else None
 
 
-def _single_argument_end(formula, start):
-    """For the call whose "(" is at or after `start`: the index of its ")" when it has exactly one non-empty argument,
-    else None. String literals and quoted names are skipped; nested parentheses are followed."""
+def _arguments(formula, start):
+    """For the call whose "(" is at or after `start`: (number of arguments, index of its ")"), 0 arguments for "()";
+    None when the parentheses do not close. String literals and quoted names are skipped; nested calls are followed."""
     index = formula.index("(", start)
-    depth, begin, quote = 0, index + 1, None
+    depth, count, quote = 0, 1, None
     for position in range(index, len(formula)):
         char = formula[position]
         if quote:
@@ -82,10 +84,18 @@ def _single_argument_end(formula, start):
         elif char in ")]}":
             depth -= 1
             if depth == 0:
-                return position if formula[begin:position].strip() else None
+                return (count if formula[index + 1:position].strip() else 0), position
         elif char == ";" and depth == 1:
-            return None
+            count += 1
     return None
+
+
+# Arguments added to an add-in call so that it keeps the add-in's reading: the HST VND(number) and VND(number; TRUE)
+# read like DOCTIEN ("nghìn", whole đồng), the add-ins read "ngàn" and "xu" (number_words_addin.py). The add-in
+# workbook's VND(number) reads only the number; the XLL add-in reads the unit even then, and so do its USD(number).
+_UNITS = ';"%s";"%s"' % (VND_UNIT, VND_SUB_UNIT)
+_KEEP_READING = {("VND", False, 1): ";FALSE()", ("VND", True, 1): ";TRUE();" + _UNITS,
+                 ("VND", False, 2): ";" + _UNITS, ("VND", True, 2): ";" + _UNITS, ("USD", True, 1): ";TRUE()"}
 
 
 def rewrite(formula, link_files=None, plain=False):
@@ -94,8 +104,9 @@ def rewrite(formula, link_files=None, plain=False):
     "VND(" / "USD(", which the API grammar only shows when the name did not resolve to the HST function (an .ods
     written by another program); the caller passes False when the document's own macros define such a function.
 
-    The XLL add-in reads the unit even for VND(amount)/USD(amount), where HST's VND/USD (the add-in workbook's
-    reading) read only the number: its one-argument calls get the argument TRUE() that asks HST for the unit."""
+    One- and two-argument calls get the explicit arguments that keep the add-in's own reading (_KEEP_READING):
+    VND(A1) of the add-in workbook becomes VND(A1;FALSE()), _xll.VND(A1) VND(A1;TRUE();;"đồng";"xu"),
+    VND(A1;TRUE()) VND(A1;TRUE();;"đồng";"xu"), _xll.USD(A1) USD(A1;TRUE())."""
     if not formula or not HINT.search(formula):
         return formula
     edits = []  # (start, end, replacement) on the original text
@@ -116,9 +127,10 @@ def rewrite(formula, link_files=None, plain=False):
         if not name:
             continue
         edits.append((match.start(), match.end(), PROGRAMMATIC + name))
-        end = _single_argument_end(formula, match.end()) if xll else None
-        if end is not None:
-            edits.append((end, end, ";TRUE()"))
+        call = _arguments(formula, match.end()) if match.group("plain") is None else None
+        suffix = _KEEP_READING.get((name, xll, call[0])) if call else None
+        if suffix:
+            edits.append((call[1], call[1], suffix))
     for start, end, text in sorted(edits, reverse=True):
         formula = formula[:start] + text + formula[end:]
     return formula

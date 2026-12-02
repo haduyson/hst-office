@@ -1,0 +1,602 @@
+HST Office: Sheets export the shown sheet, and the PDF options offer Excel's "Publish what".
+
+Excel saves a PDF of the Selection, the Active sheet(s) (its default) or the Entire workbook, and
+the pages of it. HST Sheets did not have "Active sheet(s)": "Selection/Selected sheet(s)" was the
+selected cells as soon as a range was selected, so a sheet could only be exported whole after
+clicking one cell. Pictures (PNG, JPG, ...) of a spreadsheet were always of the first sheet.
+
+- PDF Options, General, Range (spreadsheets only): "Entire workbook" (the "All" button),
+  "Active sheet(s)" (new, the default: the sheets selected in the sheet tabs, passed to the PDF
+  filter as its "SheetRange"), "Selection" (a range of cells or drawing objects; a cell cursor
+  alone is not one, so the button is off then), next to Pages and Sheets. Writer, Impress and
+  Draw keep their dialog. vi filter/messages.po: Toàn bộ sổ làm việc, Trang tính đang chọn,
+  Vùng chọn.
+- svtools DocumentToGraphicRenderer: a new constructor flag renders the current sheet of a
+  spreadsheet when there is no selection to render (a sheet object: its used area, as for a cell
+  cursor alone); the graphic export filter and the Export dialog's size preview set it.
+  Redaction keeps rendering the whole document.
+- filter.suppr: the two hidden labels that carry the spreadsheet texts, as for selectedsheets.
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: CppunitTest_filter_pdf (testCalcPictureExportsCurrentSheet, testCalcPdfActiveSheets).
+---
+--- a/filter/qa/pdf.cxx
++++ b/filter/qa/pdf.cxx
+@@ -19,6 +19,12 @@
+ #include <com/sun/star/style/XStyleFamiliesSupplier.hpp>
+ #include <com/sun/star/text/ControlCharacter.hpp>
+ #include <com/sun/star/text/XTextDocument.hpp>
++#include <com/sun/star/frame/XModel.hpp>
++#include <com/sun/star/frame/XStorable.hpp>
++#include <com/sun/star/sheet/XSpreadsheet.hpp>
++#include <com/sun/star/sheet/XSpreadsheetDocument.hpp>
++#include <com/sun/star/sheet/XSpreadsheetView.hpp>
++#include <com/sun/star/table/XCell.hpp>
+ 
+ #include <basegfx/matrix/b2dhommatrix.hxx>
+ #include <basegfx/vector/b2dsize.hxx>
+@@ -29,6 +35,8 @@
+ #include <tools/stream.hxx>
+ #include <unotools/streamwrap.hxx>
+ #include <vcl/filter/PDFiumLibrary.hxx>
++#include <vcl/graph.hxx>
++#include <vcl/graphicfilter.hxx>
+ #include <vcl/ITiledRenderable.hxx>
+ #include <vcl/vectorgraphicdata.hxx>
+ #include <vcl/pdf/PDFPageObjectType.hxx>
+@@ -56,6 +64,10 @@
+     std::vector<std::pair<OUString, OUString>> exportBookletSides(vcl::pdf::PDFium& rPDFium);
+     void checkBookletSides(const std::vector<std::pair<OUString, OUString>>& rExpected,
+                            const std::vector<std::pair<OUString, OUString>>& rActual);
++    void fillTwoSheets();
++    void showSheet(sal_Int32 nSheet);
++    void storeTo(const OUString& rFilterName,
++                 const uno::Sequence<beans::PropertyValue>& rFilterData = {});
+ };
+ 
+ void Test::setUp()
+@@ -633,6 +645,103 @@
+                         { u"P4"_ustr, u"P5"_ustr } },
+                       aSides);
+ }
++
++/// A spreadsheet whose first sheet holds one cell ("S1") and whose second sheet a column of 40
++/// cells ("S2"), so the two sheets print differently.
++void Test::fillTwoSheets()
++{
++    uno::Reference<sheet::XSpreadsheetDocument> xDocument(mxComponent, uno::UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheets> xSheets = xDocument->getSheets();
++    xSheets->insertNewByName(u"Second"_ustr, 1);
++    uno::Reference<container::XIndexAccess> xIndex(xSheets, uno::UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheet> xFirst(xIndex->getByIndex(0), uno::UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheet> xSecond(xIndex->getByIndex(1), uno::UNO_QUERY_THROW);
++    xFirst->getCellByPosition(0, 0)->setFormula(u"S1"_ustr);
++    for (sal_Int32 nRow = 0; nRow < 40; ++nRow)
++        xSecond->getCellByPosition(0, nRow)->setFormula(u"S2"_ustr);
++}
++
++void Test::showSheet(sal_Int32 nSheet)
++{
++    uno::Reference<sheet::XSpreadsheetDocument> xDocument(mxComponent, uno::UNO_QUERY_THROW);
++    uno::Reference<container::XIndexAccess> xIndex(xDocument->getSheets(), uno::UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheet> xSheet(xIndex->getByIndex(nSheet), uno::UNO_QUERY_THROW);
++    uno::Reference<frame::XModel> xModel(mxComponent, uno::UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheetView> xView(xModel->getCurrentController(),
++                                                  uno::UNO_QUERY_THROW);
++    xView->setActiveSheet(xSheet);
++}
++
++void Test::storeTo(const OUString& rFilterName,
++                   const uno::Sequence<beans::PropertyValue>& rFilterData)
++{
++    uno::Reference<frame::XStorable> xStorable(mxComponent, uno::UNO_QUERY_THROW);
++    xStorable->storeToURL(maTempFile.GetURL(),
++                          { comphelper::makePropertyValue(u"FilterName"_ustr, rFilterName),
++                            comphelper::makePropertyValue(u"FilterData"_ustr, rFilterData) });
++}
++
++CPPUNIT_TEST_FIXTURE(Test, testCalcPictureExportsCurrentSheet)
++{
++    // Given a spreadsheet with a small first sheet and a tall second sheet:
++    loadFromURL(u"private:factory/scalc"_ustr);
++    fillTwoSheets();
++
++    // When exporting a picture (no selection) while the first, then the second sheet is shown:
++    std::vector<sal_uInt64> aSizes;
++    for (sal_Int32 nSheet : { 0, 1 })
++    {
++        showSheet(nSheet);
++        storeTo(u"calc_png_Export"_ustr);
++        SvFileStream aStream(maTempFile.GetURL(), StreamMode::READ);
++        Graphic aGraphic;
++        CPPUNIT_ASSERT(GraphicFilter::GetGraphicFilter().ImportGraphic(aGraphic, u"", aStream)
++                       == ERRCODE_NONE);
++        aSizes.push_back(aStream.TellEnd());
++    }
++
++    // Then the picture is that of the sheet shown. Both pictures are a whole page, but the page
++    // with 40 lines of text compresses worse than the one with a single cell. Before, both were
++    // the first sheet, rendered to the same file.
++    CPPUNIT_ASSERT_GREATER(aSizes[0] + aSizes[0] / 10, aSizes[1]);
++}
++
++CPPUNIT_TEST_FIXTURE(Test, testCalcPdfActiveSheets)
++{
++    std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
++    if (!pPDFium)
++        return;
++
++    // Given a spreadsheet of two sheets whose second sheet is shown:
++    loadFromURL(u"private:factory/scalc"_ustr);
++    fillTwoSheets();
++    showSheet(1);
++
++    // When exporting the selected sheets as the dialog's "Active sheet(s)" does (sheet range "2"):
++    storeTo(u"calc_pdf_Export"_ustr,
++            { comphelper::makePropertyValue(u"SheetRange"_ustr, u"2"_ustr) });
++
++    // Then only the second sheet is in the PDF.
++    SvFileStream aFile(maTempFile.GetURL(), StreamMode::READ);
++    SvMemoryStream aMemory;
++    aMemory.WriteStream(aFile);
++    std::unique_ptr<vcl::pdf::PDFiumDocument> pPdfDocument
++        = pPDFium->openDocument(aMemory.GetData(), aMemory.GetSize(), OString());
++    CPPUNIT_ASSERT(pPdfDocument);
++    CPPUNIT_ASSERT_EQUAL(1, pPdfDocument->getPageCount());
++    std::unique_ptr<vcl::pdf::PDFiumPage> pPdfPage = pPdfDocument->openPage(0);
++    std::unique_ptr<vcl::pdf::PDFiumTextPage> pTextPage = pPdfPage->getTextPage();
++    OUString aText;
++    for (int i = 0; i < pPdfPage->getObjectCount(); ++i)
++    {
++        std::unique_ptr<vcl::pdf::PDFiumPageObject> pObject = pPdfPage->getObject(i);
++        if (pObject->getType() == vcl::pdf::PDFPageObjectType::Text)
++            aText += pObject->getText(pTextPage).trim();
++    }
++    // (the text also holds the page header and footer, so it does not start with the cells)
++    CPPUNIT_ASSERT(aText.indexOf(u"S2") >= 0);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(-1), aText.indexOf(u"S1"));
++}
+ }
+ 
+ CPPUNIT_PLUGIN_IMPLEMENT();
+--- a/filter/source/graphic/GraphicExportFilter.cxx
++++ b/filter/source/graphic/GraphicExportFilter.cxx
+@@ -173,7 +173,7 @@
+ 
+ bool GraphicExportFilter::filterRenderDocument() const
+ {
+-    DocumentToGraphicRenderer aRenderer( mxDocument, mbSelectionOnly );
++    DocumentToGraphicRenderer aRenderer( mxDocument, mbSelectionOnly, /*bCurrentSheet=*/true );
+     sal_Int32 nCurrentPage = aRenderer.getCurrentPage();
+     Size aDocumentSizePixel = aRenderer.getDocumentSizeInPixels(nCurrentPage);
+ 
+--- a/filter/source/pdf/impdialog.cxx
++++ b/filter/source/pdf/impdialog.cxx
+@@ -46,6 +46,9 @@
+ #include <com/sun/star/container/XIndexAccess.hpp>
+ #include <com/sun/star/frame/XController.hpp>
+ #include <com/sun/star/view/XSelectionSupplier.hpp>
++#include <rtl/ustrbuf.hxx>
++#include <com/sun/star/sheet/XSelectedSheetsSupplier.hpp>
++#include <com/sun/star/table/XCell.hpp>
+ #include <com/sun/star/security/DocumentDigitalSignatures.hpp>
+ #include <com/sun/star/beans/XMaterialHolder.hpp>
+ #include <com/sun/star/lang/XServiceInfo.hpp>
+@@ -60,6 +63,33 @@
+     They should be the same in  PDFFilter::implExport and  in PDFExport::PDFExport
+  */
+ static bool bDialogUsedThisSession = false;
++
++/// HST: the selected sheets of a spreadsheet's view as the "SheetRange" of the PDF export ("2", "1,3"),
++/// empty when the view does not tell them.
++static OUString lcl_ActiveSheetsRange( const Reference< XComponent >& rxDoc )
++{
++    try
++    {
++        Reference< frame::XModel > xModel( rxDoc, UNO_QUERY );
++        if ( !xModel.is() )
++            return OUString();
++        Reference< sheet::XSelectedSheetsSupplier > xSheets( xModel->getCurrentController(), UNO_QUERY );
++        if ( !xSheets.is() )
++            return OUString();
++        OUStringBuffer aRange;
++        for ( sal_Int32 nSheet : xSheets->getSelectedSheets() )
++        {
++            if ( !aRange.isEmpty() )
++                aRange.append(',');
++            aRange.append( nSheet + 1 );
++        }
++        return aRange.makeStringAndClear();
++    }
++    catch ( const RuntimeException& )
++    {
++        return OUString();
++    }
++}
+ ImpPDFTabDialog::ImpPDFTabDialog(weld::Window* pParent, const Sequence< PropertyValue >& rFilterData,
+     const Reference< XComponent >& rxDoc)
+     : SfxTabDialogController(pParent, u"filter/ui/pdfoptionsdialog.ui"_ustr, u"PdfOptionsDialog"_ustr)
+@@ -122,6 +152,15 @@
+     {
+     }
+ 
++    // HST: in a spreadsheet, as in Excel's "Publish what", the selection is a range of cells or
++    // drawing objects; the cell cursor alone (one cell) is not one, the sheet is "Active sheet(s)"
++    if ( mbIsSpreadsheet )
++    {
++        if ( mbSelectionPresent && Reference< table::XCell >( maSelection, UNO_QUERY ).is() )
++            mbSelectionPresent = false;
++        msActiveSheets = lcl_ActiveSheetsRange( rxDoc );
++    }
++
+     // get the CTL (Complex Text Layout) from general options, returns sal_True if we have a CTL font on our hands.
+     mbUseCTLFont = maConfigI18N.ReadBool( u"CTLFont"_ustr, false );
+ 
+@@ -495,6 +534,7 @@
+     , mxRbPageRange(m_xBuilder->weld_radio_button(u"pagerange"_ustr))
+     , mxRbSheetRange(m_xBuilder->weld_radio_button(u"sheetrange"_ustr))
+     , mxRbSelection(m_xBuilder->weld_radio_button(u"selection"_ustr))
++    , mxRbActiveSheets(m_xBuilder->weld_radio_button(u"activesheets"_ustr))
+     , mxEdPages(m_xBuilder->weld_entry(u"pages"_ustr))
+     , mxEdSheets(m_xBuilder->weld_entry(u"sheets"_ustr))
+     , mxRbLosslessCompression(m_xBuilder->weld_radio_button(u"losslesscompress"_ustr))
+@@ -528,6 +568,8 @@
+     , mxEdWatermark(m_xBuilder->weld_entry(u"watermarkentry"_ustr))
+     , mxSlidesFt(m_xBuilder->weld_label(u"slides"_ustr))
+     , mxSheetsSelectionFt(m_xBuilder->weld_label(u"selectedsheets"_ustr))
++    , mxWorkbookFt(m_xBuilder->weld_label(u"wholeworkbook"_ustr))
++    , mxSelectedCellsFt(m_xBuilder->weld_label(u"selectedcells"_ustr))
+ {
+ }
+ 
+@@ -718,9 +760,16 @@
+ 
+     if( mbIsSpreadsheet )
+     {
+-        mxRbSelection->set_label(mxSheetsSelectionFt->get_label());
+-        // tdf#105965 Make Selection/Selected sheets the default PDF export range setting for spreadsheets
+-        mxRbSelection->set_active(true);
++        // HST: Excel's "Publish what": Entire workbook, Active sheet(s) (the default) and Selection
++        // (a range of cells or objects), next to the page and sheet ranges
++        mxRbAll->set_label(mxWorkbookFt->get_label());
++        mxRbSelection->set_label(mxSelectedCellsFt->get_label());
++        mxRbActiveSheets->show();
++        mxRbActiveSheets->set_sensitive(!pParent->msActiveSheets.isEmpty());
++        if (pParent->msActiveSheets.isEmpty())
++            mxRbSelection->set_active(pParent->mbSelectionPresent);
++        else
++            mxRbActiveSheets->set_active(true);
+ 
+         mxRbSheetRange->show();
+         mxEdSheets->show();
+@@ -735,6 +784,8 @@
+     {
+         mxCbSinglePageSheets->hide();
+         mxCbSinglePageSheets->set_active(false);
++        mxRbActiveSheets->hide();
++        mxRbActiveSheets->set_active(false);
+         mxRbSheetRange->hide();
+         mxRbSheetRange->set_active(false);
+         mxEdSheets->hide();
+@@ -793,6 +844,11 @@
+         pParent->mbIsSheetRangeChecked = true;
+         pParent->msSheetRange = mxEdSheets->get_text();
+     }
++    else if ( mxRbActiveSheets->get_active() )
++    {
++        pParent->mbIsSheetRangeChecked = true;
++        pParent->msSheetRange = pParent->msActiveSheets;
++    }
+     else if( mxRbSelection->get_active() )
+     {
+         pParent->mbSelectionIsChecked = mxRbSelection->get_active();
+@@ -945,6 +1001,7 @@
+         mxRbPageRange->set_sensitive( false );
+         mxRbSheetRange->set_sensitive( false );
+         mxRbSelection->set_sensitive( false );
++        mxRbActiveSheets->set_sensitive( false );
+         mxEdPages->set_sensitive( false );
+         mxRbAll->set_sensitive( false );
+     }
+@@ -953,7 +1010,8 @@
+         mxRbAll->set_sensitive(true);
+         mxRbPageRange->set_sensitive(true);
+         mxRbSheetRange->set_sensitive(true);
+-        mxRbSelection->set_sensitive(true);
++        mxRbSelection->set_sensitive(mpParent && mpParent->mbSelectionPresent);
++        mxRbActiveSheets->set_sensitive(mpParent && !mpParent->msActiveSheets.isEmpty());
+     }
+ }
+ 
+@@ -963,7 +1021,8 @@
+     mxRbAll->set_sensitive(!bSinglePageSheets);
+     mxRbPageRange->set_sensitive(!bSinglePageSheets);
+     mxRbSheetRange->set_sensitive(!bSinglePageSheets);
+-    mxRbSelection->set_sensitive(!bSinglePageSheets);
++    mxRbSelection->set_sensitive(!bSinglePageSheets && mpParent && mpParent->mbSelectionPresent);
++    mxRbActiveSheets->set_sensitive(!bSinglePageSheets && mpParent && !mpParent->msActiveSheets.isEmpty());
+     mxEdPages->set_sensitive(!bSinglePageSheets && mxRbPageRange->get_active());
+     mxEdSheets->set_sensitive(!bSinglePageSheets && mxRbSheetRange->get_active());
+ }
+--- a/filter/source/pdf/impdialog.hxx
++++ b/filter/source/pdf/impdialog.hxx
+@@ -141,6 +141,8 @@
+     OUString msPageRange = OUString(' ');
+     bool mbIsSheetRangeChecked = false;
+     OUString msSheetRange = OUString(' ');
++    /// HST: the selected sheets of a spreadsheet as a sheet range ("2", "1,3"): Excel's "Active sheet(s)"
++    OUString msActiveSheets;
+     bool mbSelectionIsChecked = false;
+ 
+     bool mbExportRelativeFsysLinks = false;
+@@ -198,6 +200,8 @@
+     std::unique_ptr<weld::RadioButton> mxRbPageRange;
+     std::unique_ptr<weld::RadioButton> mxRbSheetRange;
+     std::unique_ptr<weld::RadioButton> mxRbSelection;
++    // HST: Sheets offer Excel's "Active sheet(s)" next to the selection
++    std::unique_ptr<weld::RadioButton> mxRbActiveSheets;
+     std::unique_ptr<weld::Entry> mxEdPages;
+     std::unique_ptr<weld::Entry> mxEdSheets;
+     std::unique_ptr<weld::RadioButton> mxRbLosslessCompression;
+@@ -231,6 +235,8 @@
+     std::unique_ptr<weld::Entry> mxEdWatermark;
+     std::unique_ptr<weld::Label> mxSlidesFt;
+     std::unique_ptr<weld::Label> mxSheetsSelectionFt;
++    std::unique_ptr<weld::Label> mxWorkbookFt;
++    std::unique_ptr<weld::Label> mxSelectedCellsFt;
+ 
+     DECL_LINK(ToggleAllHdl, weld::Toggleable&, void);
+     DECL_LINK(TogglePagesHdl, weld::Toggleable&, void);
+--- a/filter/uiconfig/ui/pdfgeneralpage.ui
++++ b/filter/uiconfig/ui/pdfgeneralpage.ui
+@@ -29,7 +29,7 @@
+             <property name="label-xalign">0</property>
+             <property name="shadow-type">none</property>
+             <child>
+-              <!-- n-columns=2 n-rows=6 -->
++              <!-- n-columns=2 n-rows=7 -->
+               <object class="GtkGrid" id="grid1">
+                 <property name="visible">True</property>
+                 <property name="can-focus">False</property>
+@@ -127,6 +127,28 @@
+                   </object>
+                   <packing>
+                     <property name="left-attach">0</property>
++                    <property name="top-attach">4</property>
++                    <property name="width">2</property>
++                  </packing>
++                </child>
++                <child>
++                  <object class="GtkRadioButton" id="activesheets">
++                    <property name="label" translatable="yes" context="pdfgeneralpage|activesheets">A_ctive sheet(s)</property>
++                    <property name="can-focus">True</property>
++                    <property name="receives-default">False</property>
++                    <property name="no-show-all">True</property>
++                    <property name="halign">start</property>
++                    <property name="use-underline">True</property>
++                    <property name="draw-indicator">True</property>
++                    <property name="group">all</property>
++                    <child internal-child="accessible">
++                      <object class="AtkObject" id="activesheets-atkobject">
++                        <property name="AtkObject::accessible-description" translatable="yes" context="pdfgeneralpage|extended_tip|activesheets">Exports the sheets selected in the sheet tabs, the current sheet if only one is selected.</property>
++                      </object>
++                    </child>
++                  </object>
++                  <packing>
++                    <property name="left-attach">0</property>
+                     <property name="top-attach">3</property>
+                     <property name="width">2</property>
+                   </packing>
+@@ -202,7 +224,7 @@
+                   </object>
+                   <packing>
+                     <property name="left-attach">0</property>
+-                    <property name="top-attach">4</property>
++                    <property name="top-attach">5</property>
+                     <property name="width">2</property>
+                   </packing>
+                 </child>
+@@ -223,7 +245,7 @@
+                   </object>
+                   <packing>
+                     <property name="left-attach">0</property>
+-                    <property name="top-attach">5</property>
++                    <property name="top-attach">6</property>
+                     <property name="width">2</property>
+                   </packing>
+                 </child>
+@@ -239,6 +261,30 @@
+                     <property name="top-attach">2</property>
+                   </packing>
+                 </child>
++                <child>
++                  <object class="GtkLabel" id="wholeworkbook">
++                    <property name="can-focus">False</property>
++                    <property name="no-show-all">True</property>
++                    <property name="halign">start</property>
++                    <property name="label" translatable="yes" context="pdfgeneralpage|wholeworkbook">Entire _workbook</property>
++                  </object>
++                  <packing>
++                    <property name="left-attach">1</property>
++                    <property name="top-attach">0</property>
++                  </packing>
++                </child>
++                <child>
++                  <object class="GtkLabel" id="selectedcells">
++                    <property name="can-focus">False</property>
++                    <property name="no-show-all">True</property>
++                    <property name="halign">start</property>
++                    <property name="label" translatable="yes" context="pdfgeneralpage|selectedcells">_Selection</property>
++                  </object>
++                  <packing>
++                    <property name="left-attach">1</property>
++                    <property name="top-attach">3</property>
++                  </packing>
++                </child>
+               </object>
+             </child>
+             <child type="label">
+--- a/include/svtools/DocumentToGraphicRenderer.hxx
++++ b/include/svtools/DocumentToGraphicRenderer.hxx
+@@ -75,7 +75,11 @@
+     sal_Int32 getCurrentPageWriter();
+ 
+ public:
+-    DocumentToGraphicRenderer(const css::uno::Reference<css::lang::XComponent>& xDocument, bool bSelectionOnly);
++    /** bCurrentSheet (HST): without a selection to render, a spreadsheet renders its current sheet
++        (the one shown, as the image export of the leading application does) instead of the first.
++     */
++    DocumentToGraphicRenderer(const css::uno::Reference<css::lang::XComponent>& xDocument, bool bSelectionOnly,
++                              bool bCurrentSheet = false);
+     ~DocumentToGraphicRenderer();
+ 
+     sal_Int32 getCurrentPage();
+--- a/solenv/sanitizers/ui/filter.suppr
++++ b/solenv/sanitizers/ui/filter.suppr
+@@ -1,5 +1,7 @@
+ filter/uiconfig/ui/pdfgeneralpage.ui://GtkLabel[@id='slides'] orphan-label
+ filter/uiconfig/ui/pdfgeneralpage.ui://GtkLabel[@id='selectedsheets'] orphan-label
++filter/uiconfig/ui/pdfgeneralpage.ui://GtkLabel[@id='wholeworkbook'] orphan-label
++filter/uiconfig/ui/pdfgeneralpage.ui://GtkLabel[@id='selectedcells'] orphan-label
+ filter/uiconfig/ui/pdfsecuritypage.ui://GtkLabel[@id='label5'] orphan-label
+ filter/uiconfig/ui/pdfsecuritypage.ui://GtkLabel[@id='label6'] orphan-label
+ filter/uiconfig/ui/pdfsecuritypage.ui://GtkLabel[@id='label7'] orphan-label
+--- a/svtools/source/filter/DocumentToGraphicRenderer.cxx
++++ b/svtools/source/filter/DocumentToGraphicRenderer.cxx
+@@ -41,6 +41,8 @@
+ #include <com/sun/star/drawing/XShapes.hpp>
+ #include <com/sun/star/drawing/XShape.hpp>
+ #include <com/sun/star/frame/XModel.hpp>
++#include <com/sun/star/sheet/XSpreadsheet.hpp>
++#include <com/sun/star/sheet/XSpreadsheetView.hpp>
+ 
+ #include <toolkit/helper/vclunohelper.hxx>
+ 
+@@ -49,7 +51,8 @@
+ using namespace css::lang;
+ using namespace css::beans;
+ 
+-DocumentToGraphicRenderer::DocumentToGraphicRenderer( const Reference<XComponent>& rxDocument, bool bSelectionOnly ) :
++DocumentToGraphicRenderer::DocumentToGraphicRenderer( const Reference<XComponent>& rxDocument, bool bSelectionOnly,
++                                                      bool bCurrentSheet ) :
+     mxDocument(rxDocument),
+     mxModel( mxDocument, uno::UNO_QUERY ),
+     mxController( mxModel->getCurrentController() ),
+@@ -76,29 +79,48 @@
+     {
+     }
+ 
+-    if (!(bSelectionOnly && mxController.is()))
+-        return;
+-
+-    try
++    if (bSelectionOnly && mxController.is())
+     {
+-        uno::Reference< view::XSelectionSupplier > xSelSup( mxController, uno::UNO_QUERY);
+-        if (xSelSup.is())
++        try
+         {
+-            uno::Any aViewSelection( xSelSup->getSelection());
+-            if (aViewSelection.hasValue())
++            uno::Reference< view::XSelectionSupplier > xSelSup( mxController, uno::UNO_QUERY);
++            if (xSelSup.is())
+             {
+-                /* FIXME: Writer always has a selection even if nothing is
+-                 * selected, but passing a selection to
+-                 * XRenderable::render() it always renders an empty page.
+-                 * So disable the selection already here. The current page
+-                 * the cursor is on is rendered. */
+-                if (!isWriter())
+-                    maSelection = std::move(aViewSelection);
++                uno::Any aViewSelection( xSelSup->getSelection());
++                if (aViewSelection.hasValue())
++                {
++                    /* FIXME: Writer always has a selection even if nothing is
++                     * selected, but passing a selection to
++                     * XRenderable::render() it always renders an empty page.
++                     * So disable the selection already here. The current page
++                     * the cursor is on is rendered. */
++                    if (!isWriter())
++                        maSelection = std::move(aViewSelection);
++                }
+             }
+         }
++        catch (const uno::Exception&)
++        {
++        }
+     }
+-    catch (const uno::Exception&)
++
++    // HST: the current sheet, not page 1 of the whole document (the first sheet); a sheet object
++    // renders the used area of that sheet, like a cell cursor alone (ScModelObj::FillRenderMarkData)
++    if (bCurrentSheet && !maSelection.hasValue() && isCalc() && mxController.is())
+     {
++        try
++        {
++            uno::Reference< sheet::XSpreadsheetView > xView( mxController, uno::UNO_QUERY);
++            if (xView.is())
++            {
++                uno::Reference< sheet::XSpreadsheet > xSheet( xView->getActiveSheet());
++                if (xSheet.is())
++                    maSelection <<= xSheet;
++            }
++        }
++        catch (const uno::Exception&)
++        {
++        }
+     }
+ }
+ 
+--- a/svtools/source/filter/exportdialog.cxx
++++ b/svtools/source/filter/exportdialog.cxx
+@@ -368,7 +368,7 @@
+     }
+     else if (!mbGraphicsSource)
+     {
+-        DocumentToGraphicRenderer aRenderer( mxSourceDocument, mbExportSelection);
++        DocumentToGraphicRenderer aRenderer( mxSourceDocument, mbExportSelection, /*bCurrentSheet=*/true);
+         const sal_Int32 nCurrentPage = aRenderer.getCurrentPage();
+         const Size aSize = aRenderer.getDocumentSizeIn100mm( nCurrentPage);
+         return awt::Size( aSize.Width(), aSize.Height());
+@@ -441,7 +441,7 @@
+             if (!mbGraphicsSource && !mxGraphic.is())
+             {
+                 // Create a Graphic to be used below.
+-                DocumentToGraphicRenderer aRenderer( mxSourceDocument, mbExportSelection);
++                DocumentToGraphicRenderer aRenderer( mxSourceDocument, mbExportSelection, /*bCurrentSheet=*/true);
+                 const sal_Int32 nCurrentPage = aRenderer.getCurrentPage();
+                 const Size aDocumentSizePixel = aRenderer.getDocumentSizeInPixels( nCurrentPage);
+ 
+--- a/translations/source/vi/filter/messages.po
++++ b/translations/source/vi/filter/messages.po
+@@ -465,6 +465,30 @@
+ msgid "Open the exported document in the system default PDF viewer."
+ msgstr "Mở tài liệu đã xuất trong trình xem PDF mặc định của hệ thống."
+ 
++#. hstAs
++#: filter/uiconfig/ui/pdfgeneralpage.ui
++msgctxt "pdfgeneralpage|activesheets"
++msgid "A_ctive sheet(s)"
++msgstr "Trang tính đang chọn (_C)"
++
++#. hstAt
++#: filter/uiconfig/ui/pdfgeneralpage.ui
++msgctxt "pdfgeneralpage|extended_tip|activesheets"
++msgid "Exports the sheets selected in the sheet tabs, the current sheet if only one is selected."
++msgstr "Xuất các trang tính đang chọn ở thanh thẻ trang tính, hoặc trang tính hiện tại nếu chỉ chọn một."
++
++#. hstWb
++#: filter/uiconfig/ui/pdfgeneralpage.ui
++msgctxt "pdfgeneralpage|wholeworkbook"
++msgid "Entire _workbook"
++msgstr "Toàn bộ sổ làm việc (_A)"
++
++#. hstSc
++#: filter/uiconfig/ui/pdfgeneralpage.ui
++msgctxt "pdfgeneralpage|selectedcells"
++msgid "_Selection"
++msgstr "Vùng chọn (_S)"
++
+ #. hstBk
+ #: filter/uiconfig/ui/pdfgeneralpage.ui
+ msgctxt "pdfgeneralpage|booklet"

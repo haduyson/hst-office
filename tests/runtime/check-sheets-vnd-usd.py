@@ -51,7 +51,7 @@ XLL_CELLS = {
     "B3": (("_xll.VND(A2,,,,,TRUE)", "x"),
            "Ba trăm lẻ chín triệu, tám trăm bốn mươi tám ngàn, năm trăm sáu mươi đồng"),
     "B4": (('_xll.VND(A1,3,"đồng","hào",10)', "x"), "Một ngàn năm trăm đồng ba hào"),
-    "B5": (("VND(A1,TRUE)", "x"), "Một ngàn năm trăm đồng hai mươi lăm xu"),
+    "B5": (("VND(A1,TRUE)", "x"), "Một nghìn năm trăm đồng"),  # no add-in prefix: the HST short form, like DOCTIEN
 }
 
 
@@ -108,11 +108,13 @@ def infobar(doc):
 def typed(office):
     doc = office.load("private:factory/scalc")
     sheet = doc.Sheets.getByIndex(0)
-    cases = {"A1": ("=VND(15,79; TRUE)", "Mười lăm đồng bảy mươi chín xu"),
-             "A2": ("=VND(1234)", "Một ngàn hai trăm ba mươi bốn"),
+    cases = {"A1": ('=VND(15,79; TRUE; ; "đồng"; "xu")', "Mười lăm đồng bảy mươi chín xu"),
+             "A2": ("=VND(1234)", "Một nghìn hai trăm ba mươi bốn đồng"),
              "A3": ('=VND(12,5; ; "đồng"; "hào"; 10)', "Mười hai đồng năm hào"),
              "A4": ("=USD(123,45; TRUE)", "One hundred and twenty-three dollars and forty-five cents"),
-             "A5": ("=VND(-9)", "Âm chín")}
+             "A5": ("=VND(-9; FALSE)", "Âm chín"),
+             "A6": ("=VND(1500,75; TRUE)", "Một nghìn năm trăm lẻ một đồng"),
+             "A7": ("=DOCTIEN(1500,75)", "Một nghìn năm trăm lẻ một đồng")}
     for ref, (formula, text) in cases.items():
         cell = sheet.getCellRangeByName(ref)
         cell.setPropertyValue("FormulaLocal", formula)
@@ -193,7 +195,7 @@ def saved_files(office, files):
     doc.close(True)
     with zipfile.ZipFile(kept) as package:
         sheet = package.read("xl/worksheets/sheet1.xml").decode("utf-8")
-    check(".xlsx with formulas: bare VND(", "VND(A1)" in sheet, re.findall(r"<f[^>]*>([^<]*)</f>", sheet))
+    check(".xlsx with formulas: bare VND(", "VND(A1," in sheet and "_xll" not in sheet, re.findall(r"<f[^>]*>([^<]*)</f>", sheet))
     saved = open_file(office, kept)
     check_document(".xlsx with formulas reopened", saved, expected)
     saved.close(True)

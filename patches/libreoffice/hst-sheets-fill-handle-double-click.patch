@@ -1,0 +1,309 @@
+HST Office: a double-click on the fill handle fills down to the end of the table, like Excel.
+
+Excel (2013 and later) fills a formula or series down to the bottom of the block of data around
+the selection when the fill handle is double-clicked. Calc used only the column immediately left
+of the selection (else the one right of it) and stopped at its first empty cell: one blank cell in
+that column, or a shorter column there, left most of the table unfilled (tdf#126189).
+
+- sc ScViewFunc::FillCrossDblClick: when the cells right below the selection are empty, the fill
+  goes down to the last row of the selection's current region (ScDocument::GetDataArea: the
+  contiguous cells with data around it, diagonals included, the region Ctrl+* selects), and still
+  stops above data already in the filled columns, so nothing is overwritten (tdf#108209). Nothing
+  next to the selection: nothing is filled. When the cells right below hold data the selection is
+  filled over them to the end of that data, as before. FillCrossDblClick is exported for the test.
+
+License: the upstream files remain under their original license (MPL-2.0); the hst* files are HST's.
+Test: CppunitTest_sc_hst_fill_double_click
+---
+--- a/sc/Module_sc.mk
++++ b/sc/Module_sc.mk
+@@ -113,6 +113,7 @@
+ 	CppunitTest_sc_uicalc2 \
+ 	CppunitTest_sc_hst_dynamic_arrays \
+ 	CppunitTest_sc_hst_set_as_default \
++	CppunitTest_sc_hst_fill_double_click \
+ 	CppunitTest_sc_hst_table_input \
+ 	CppunitTest_sc_hst_excel_parity \
+ 	CppunitTest_sc_hst_bond_functions \
+--- /dev/null
++++ b/sc/CppunitTest_sc_hst_fill_double_click.mk
+@@ -0,0 +1,62 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++# SPDX-License-Identifier: LicenseRef-HST-Proprietary
++# Copyright (C) 2026 HASON TECH
++#
++# A double-click on the fill handle fills down to the bottom of the block of data, like Excel.
++
++$(eval $(call gb_CppunitTest_CppunitTest,sc_hst_fill_double_click))
++
++$(eval $(call gb_CppunitTest_use_externals,sc_hst_fill_double_click, \
++	boost_headers \
++	mdds_headers \
++	libxml2 \
++))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,sc_hst_fill_double_click, \
++    sc/qa/unit/uicalc/hstfilldoubleclick \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,sc_hst_fill_double_click, \
++    comphelper \
++    cppu \
++    cppuhelper \
++    editeng \
++    i18nlangtag \
++    sal \
++    sc \
++    scqahelper \
++    sfx \
++    sot \
++    subsequenttest \
++    svl \
++    svl \
++    svx \
++    svxcore \
++    test \
++    tl \
++    unotest \
++    utl \
++    vcl \
++    $(if $(filter -fsanitize=vptr,$(gb_CXX)),salhelper) \
++))
++
++$(eval $(call gb_CppunitTest_set_include,sc_hst_fill_double_click,\
++    -I$(SRCDIR)/sc/source/ui/inc \
++    -I$(SRCDIR)/sc/inc \
++    $$(INCLUDE) \
++))
++
++$(eval $(call gb_CppunitTest_use_sdk_api,sc_hst_fill_double_click))
++
++$(eval $(call gb_CppunitTest_use_ure,sc_hst_fill_double_click))
++$(eval $(call gb_CppunitTest_use_vcl,sc_hst_fill_double_click))
++
++$(eval $(call gb_CppunitTest_use_rdb,sc_hst_fill_double_click,services))
++
++$(eval $(call gb_CppunitTest_use_configuration,sc_hst_fill_double_click))
++
++$(eval $(call gb_CppunitTest_add_arguments,sc_hst_fill_double_click, \
++    -env:arg-env=$(gb_Helper_LIBRARY_PATH_VAR)"$$$${$(gb_Helper_LIBRARY_PATH_VAR)+=$$$$$(gb_Helper_LIBRARY_PATH_VAR)}" \
++))
++
++# vim: set noet sw=4 ts=4:
+--- /dev/null
++++ b/sc/qa/unit/uicalc/hstfilldoubleclick.cxx
+@@ -0,0 +1,123 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ * Copyright (C) 2026 HASON TECH
++ *
++ * A double-click on the fill handle fills the selection down like Excel 2013 and later: to the
++ * bottom of the block of data around it (ScViewFunc::FillCrossDblClick).
++ */
++
++#include "../helper/qahelper.hxx"
++
++#include <algorithm>
++#include <initializer_list>
++
++#include <document.hxx>
++#include <tabvwsh.hxx>
++
++namespace
++{
++class ScHstFillDoubleClickTest : public ScModelTestBase
++{
++public:
++    ScHstFillDoubleClickTest()
++        : ScModelTestBase(u"sc/qa/unit/uicalc/data"_ustr)
++    {
++    }
++
++    /// Numbers 1..nRows in column nCol from row 0, skipping the rows in aGaps.
++    void fillColumn(SCCOL nCol, SCROW nRows, std::initializer_list<SCROW> aGaps = {})
++    {
++        for (SCROW nRow = 0; nRow < nRows; ++nRow)
++            if (std::find(aGaps.begin(), aGaps.end(), nRow) == aGaps.end())
++                getScDoc()->SetValue(ScAddress(nCol, nRow, 0), nRow + 1);
++    }
++
++    /// Double-clicks the fill handle of rCell (a formula is put there first).
++    void doubleClickFill(const OUString& rCell, const OUString& rFormula)
++    {
++        ScAddress aPos;
++        aPos.Parse(rCell, *getScDoc());
++        getScDoc()->SetString(aPos, rFormula);
++        goToCell(rCell);
++        getViewShell()->FillCrossDblClick();
++    }
++
++    /// The last row (0-based) of the formulas filled down column nCol from row 0.
++    SCROW lastFormulaRow(SCCOL nCol)
++    {
++        SCROW nRow = 0;
++        while (getScDoc()->GetCellType(ScAddress(nCol, nRow + 1, 0)) == CELLTYPE_FORMULA)
++            ++nRow;
++        return nRow;
++    }
++};
++}
++
++// A1:A10 numbers, a formula in B1: B1:B10 (as before).
++CPPUNIT_TEST_FIXTURE(ScHstFillDoubleClickTest, testFillToEndOfLeftColumn)
++{
++    createScDoc();
++    fillColumn(0, 10);
++    doubleClickFill(u"B1"_ustr, u"=A1*2"_ustr);
++    CPPUNIT_ASSERT_EQUAL(SCROW(9), lastFormulaRow(1));
++    CPPUNIT_ASSERT_EQUAL(20.0, getScDoc()->GetValue(ScAddress(1, 9, 0)));
++    CPPUNIT_ASSERT(!getScDoc()->HasData(1, 10, 0));
++}
++
++// A gap in the column left of the formula (A5 empty) does not stop the fill while the table goes
++// on (column C to row 10), as in Excel; upstream stopped at B4.
++CPPUNIT_TEST_FIXTURE(ScHstFillDoubleClickTest, testGapInLeftColumn)
++{
++    createScDoc();
++    fillColumn(0, 10, { 4 });
++    fillColumn(2, 10);
++    doubleClickFill(u"B1"_ustr, u"=C1+1"_ustr);
++    CPPUNIT_ASSERT_EQUAL(SCROW(9), lastFormulaRow(1));
++}
++
++// Data left (A1:A5) and right (C1:C12) of the formula: the fill reaches the bottom of the block
++// (row 12), not the end of the left column; upstream stopped at B5.
++CPPUNIT_TEST_FIXTURE(ScHstFillDoubleClickTest, testDataLeftAndRightOfDifferentLength)
++{
++    createScDoc();
++    fillColumn(0, 5);
++    fillColumn(2, 12);
++    doubleClickFill(u"B1"_ustr, u"=A1+C1"_ustr);
++    CPPUNIT_ASSERT_EQUAL(SCROW(11), lastFormulaRow(1));
++}
++
++// The fill never overwrites: it stops above data already in the filled column (tdf#108209).
++CPPUNIT_TEST_FIXTURE(ScHstFillDoubleClickTest, testStopsAboveDataBelow)
++{
++    createScDoc();
++    fillColumn(0, 10);
++    getScDoc()->SetString(ScAddress(1, 6, 0), u"x"_ustr);
++    doubleClickFill(u"B1"_ustr, u"=A1*2"_ustr);
++    CPPUNIT_ASSERT_EQUAL(SCROW(5), lastFormulaRow(1));
++    CPPUNIT_ASSERT_EQUAL(u"x"_ustr, getScDoc()->GetString(ScAddress(1, 6, 0)));
++}
++
++// Nothing next to the selection: nothing is filled.
++CPPUNIT_TEST_FIXTURE(ScHstFillDoubleClickTest, testAloneDoesNothing)
++{
++    createScDoc();
++    fillColumn(0, 10);
++    doubleClickFill(u"C1"_ustr, u"=1"_ustr);
++    CPPUNIT_ASSERT(!getScDoc()->HasData(2, 1, 0));
++}
++
++// Cells right below the selection hold data: the selection is filled over them down to the end
++// of that data, as before.
++CPPUNIT_TEST_FIXTURE(ScHstFillDoubleClickTest, testOverwriteWhenDataBelow)
++{
++    createScDoc();
++    fillColumn(0, 10);
++    fillColumn(1, 6);
++    doubleClickFill(u"B1"_ustr, u"=A1*2"_ustr);
++    CPPUNIT_ASSERT_EQUAL(SCROW(5), lastFormulaRow(1));
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/source/ui/inc/viewfunc.hxx
++++ b/sc/source/ui/inc/viewfunc.hxx
+@@ -253,7 +253,7 @@
+     SC_DLLPUBLIC void
+                     FillAuto( FillDir eDir, SCCOL nStartCol, SCROW nStartRow,
+                                 SCCOL nEndCol, SCROW nEndRow, sal_uLong nCount );
+-    void            FillCrossDblClick();
++    SC_DLLPUBLIC void FillCrossDblClick();
+     void            ConvertFormulaToValue();
+ 
+     void            TransliterateText( TransliterationFlags nType );
+--- a/sc/source/ui/view/viewfun2.cxx
++++ b/sc/source/ui/view/viewfun2.cxx
+@@ -1768,10 +1768,9 @@
+     below the selection, overwriting cells below the selection up to the
+     minimum row of already filled cells.
+ 
+-    Or, extends a current selection down to the last non-empty cell of an
+-    adjacent column when the lower-right corner of the selection is
+-    double-clicked. It uses a left-adjoining non-empty column as a guide if
+-    such is available, otherwise a right-adjoining non-empty column is used.
++    Or, extends a current selection down to the last row of the block of data
++    around it (HST: like Excel 2013 and later; upstream used the column left of
++    the selection, else the one right of it, as the guide).
+ 
+     @return No return value
+ 
+@@ -1838,47 +1837,28 @@
+ 
+     // Non-overwriting fill follows.
+ 
+-    const bool bDataLeft = (nStartX > 0);
+-    if (!bDataLeft && nEndX >= rDoc.MaxCol())
+-        // Absolutely no data left or right of selection.
++    // HST: like Excel 2013 and later, the fill goes down to the bottom of the block of data around
++    // the selection (its "current region": the contiguous cells with data, diagonals included,
++    // ScDocument::GetDataArea), not only to the end of the column immediately left (or right) of
++    // it. A gap in that column, or an empty column next to the selection, no longer stops the fill
++    // while the other columns of the table go on. Cells below the selection must be empty, and
++    // the fill stops above data already in the filled columns, as before (tdf#108209).
++    if (!rDoc.IsEmptyData( nStartX, nEndY + 1, nEndX, nEndY + 1, nTab ))
+         return;
+ 
+-    // Check that there is
+-    // 1) data immediately left (preferred) or right of start (row) of selection
+-    // 2) data there below
+-    // 3) no data immediately below selection
+-
+-    SCCOL nMovX = (bDataLeft ? nStartX - 1 : nEndX + 1);
+-    SCROW nMovY = nStartY;
+-    bool bDataFound = (rDoc.HasData( nMovX, nStartY, nTab) && rDoc.HasData( nMovX, nStartY + 1, nTab));
+-    if (!bDataFound && bDataLeft && nEndX < rDoc.MaxCol())
+-    {
+-        nMovX = nEndX + 1;  // check right
+-        bDataFound = (rDoc.HasData( nMovX, nStartY, nTab) && rDoc.HasData( nMovX, nStartY + 1, nTab));
+-    }
+-
+-    if (!(bDataFound && rDoc.IsEmptyData( nStartX, nEndY + 1, nEndX, nEndY + 1, nTab )))
+-        return;
++    SCCOL nAreaStartX = nStartX;
++    SCROW nAreaStartY = nStartY;
++    SCCOL nAreaEndX = nEndX;
++    SCROW nAreaEndY = nEndY;
++    rDoc.GetDataArea( nTab, nAreaStartX, nAreaStartY, nAreaEndX, nAreaEndY, true, false );
+ 
+-    // Get end of data left or right.
+-    rDoc.FindAreaPos( nMovX, nMovY, nTab, SC_MOVE_DOWN);
+-    // Find minimum end row of below empty area and data right.
+-    for (SCCOL nX = nStartX; nX <= nEndX; ++nX)
++    SCROW nMovY = nAreaEndY;
++    for (SCCOL nX = nStartX; nX <= nEndX && nMovY > nEndY; ++nX)
+     {
++        // The next row with data in this column, if any.
+         SCROW nY = nEndY + 1;
+-        // Get next row with data in this column.
+         rDoc.FindAreaPos( nX, nY, nTab, SC_MOVE_DOWN);
+-        if (nMovY == rDoc.MaxRow() && nY == rDoc.MaxRow())
+-        {
+-            // FindAreaPos() returns MAXROW also if there is no data at all
+-            // from the start, so check if that contains data if the nearby
+-            // (left or right) data ends there and increment if no data
+-            // here, pretending the next data would be thereafter so nMovY
+-            // will not be decremented.
+-            if (!rDoc.HasData( nX, nY, nTab))
+-                ++nY;
+-        }
+-        if (nMovY > nY - 1)
++        if (rDoc.HasData( nX, nY, nTab) && nMovY > nY - 1)
+             nMovY = nY - 1;
+     }
+ 

@@ -35,7 +35,7 @@ def dialogs(office, doc, args):
         gui.keys(office.display, wid, "Return", "Return")  # Q1 holds the words: the first Return asks to "Ghi đè"
         thread.join(30)
         record("dialog writes a DOCTIEN formula", "DOCTIEN" in cell("Q1").getFormula().upper()
-               and cell("Q1").getString() == "Mười triệu đồng chẵn", (cell("Q1").getFormula(), cell("Q1").getString()))
+               and cell("Q1").getString() == "Mười triệu đồng", (cell("Q1").getFormula(), cell("Q1").getString()))
 
 
 def save_warning(office, doc, args):
