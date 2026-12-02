@@ -1,0 +1,368 @@
+HST Office: File > Save As saves the document as a template, as the reference suite's "Word Template".
+
+Since the File panel replaced the ribbon's File tab (its content, with "Save As Template", is never shown), no
+command of Writer, Sheets or Slides saved a template any more: the Save As page listed only document formats and
+Shift+F11 had been given to another command.
+- sfx2 hstbackstagedata.cxx: the Save As page lists DOTX and ODF text templates (Writer), XLTX and ODF spreadsheet
+  templates (Sheets), POTX and ODF presentation templates (Slides). GetUserTemplateFolder() is the user's writable
+  template folder (Template_writable, "My Templates").
+- sfx2 hstbackstagewindow.cxx: a template format opens the save dialog in that folder (Word opens
+  "Custom Office Templates"), so the template is offered under New and in the Templates dialog.
+- GetTemplateList (New page) updates the template list first (SfxDocumentTemplates::Update, which rescans only
+  when a template folder changed), so a template saved in this session is listed without restarting.
+
+License: these upstream files remain under their original license (MPL-2.0); the new test is MPL-2.0 too.
+Test: CppunitTest_sfx2_hst_backstage_templates
+---
+diff --git a/sfx2/CppunitTest_sfx2_hst_backstage_templates.mk b/sfx2/CppunitTest_sfx2_hst_backstage_templates.mk
+new file mode 100644
+index 0000000..6f8841b
+--- /dev/null
++++ b/sfx2/CppunitTest_sfx2_hst_backstage_templates.mk
+@@ -0,0 +1,51 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# This file is part of HST Office, based on LibreOffice.
++#
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++#
++# HST Office: the File panel saves the document as a template (DOTX, ODF templates) into the user's
++# template folder, and a template saved there is listed on the New page at once.
++
++$(eval $(call gb_CppunitTest_CppunitTest,sfx2_hst_backstage_templates))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,sfx2_hst_backstage_templates, \
++    sfx2/qa/cppunit/hstbackstagetemplates \
++))
++
++$(eval $(call gb_CppunitTest_set_include,sfx2_hst_backstage_templates,\
++    -I$(SRCDIR)/sfx2/inc \
++    -I$(SRCDIR)/sfx2/source/backstage \
++    $$(INCLUDE) \
++))
++
++$(eval $(call gb_CppunitTest_use_externals,sfx2_hst_backstage_templates,\
++    boost_headers \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,sfx2_hst_backstage_templates, \
++    comphelper \
++    cppu \
++    cppuhelper \
++    sal \
++    sfx \
++    subsequenttest \
++    test \
++    tl \
++    unotest \
++    utl \
++    vcl \
++))
++
++$(eval $(call gb_CppunitTest_use_sdk_api,sfx2_hst_backstage_templates))
++
++$(eval $(call gb_CppunitTest_use_ure,sfx2_hst_backstage_templates))
++$(eval $(call gb_CppunitTest_use_vcl,sfx2_hst_backstage_templates))
++
++$(eval $(call gb_CppunitTest_use_rdb,sfx2_hst_backstage_templates,services))
++
++$(eval $(call gb_CppunitTest_use_configuration,sfx2_hst_backstage_templates))
++
++# vim: set noet sw=4 ts=4:
+diff --git a/sfx2/Module_sfx2.mk b/sfx2/Module_sfx2.mk
+index 1d768df..91a48d3 100644
+--- a/sfx2/Module_sfx2.mk
++++ b/sfx2/Module_sfx2.mk
+@@ -43,6 +43,7 @@ $(eval $(call gb_Module_add_check_targets,sfx2,\
+     CppunitTest_sfx2_hst_backstagecoat \
+     CppunitTest_sfx2_hst_sidebar_coat \
+     CppunitTest_sfx2_hst_autosave \
++    CppunitTest_sfx2_hst_backstage_templates \
+ ))
+ 
+ $(eval $(call gb_Module_add_subsequentcheck_targets,sfx2,\
+diff --git a/sfx2/inc/backstage/hstbackstage.hrc b/sfx2/inc/backstage/hstbackstage.hrc
+index ede3549..5d7d8f2 100644
+--- a/sfx2/inc/backstage/hstbackstage.hrc
++++ b/sfx2/inc/backstage/hstbackstage.hrc
+@@ -61,6 +61,12 @@
+ #define STR_HST_BS_FMT_PPT              NC_("STR_HST_BS_FMT_PPT", "PPT 97–2003 presentation (.ppt)")
+ #define STR_HST_BS_FMT_ODP              NC_("STR_HST_BS_FMT_ODP", "ODF presentation (.odp)")
+ #define STR_HST_BS_FMT_ODG              NC_("STR_HST_BS_FMT_ODG", "ODF drawing (.odg)")
++#define STR_HST_BS_FMT_DOTX             NC_("STR_HST_BS_FMT_DOTX", "DOTX template (.dotx)")
++#define STR_HST_BS_FMT_OTT              NC_("STR_HST_BS_FMT_OTT", "ODF text document template (.ott)")
++#define STR_HST_BS_FMT_XLTX             NC_("STR_HST_BS_FMT_XLTX", "XLTX template (.xltx)")
++#define STR_HST_BS_FMT_OTS              NC_("STR_HST_BS_FMT_OTS", "ODF spreadsheet template (.ots)")
++#define STR_HST_BS_FMT_POTX             NC_("STR_HST_BS_FMT_POTX", "POTX template (.potx)")
++#define STR_HST_BS_FMT_OTP              NC_("STR_HST_BS_FMT_OTP", "ODF presentation template (.otp)")
+ #define STR_HST_BS_DEFAULT_FORMAT       NC_("STR_HST_BS_DEFAULT_FORMAT", "%1 — default")
+ // the undo step of the margins box of the Print page
+ #define STR_HST_BS_PRINT_MARGINS        NC_("STR_HST_BS_PRINT_MARGINS", "Change Page Margins")
+diff --git a/sfx2/qa/cppunit/hstbackstagetemplates.cxx b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
+new file mode 100644
+index 0000000..88ad68a
+--- /dev/null
++++ b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
+@@ -0,0 +1,103 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * This file is part of HST Office, based on LibreOffice.
++ *
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++
++// HST Office: File > Save As offers the template formats (as the reference suite offers "Word
++// Template"), starts them in the user's template folder, and a template saved there is listed on
++// the New page without restarting.
++
++#include <test/unoapi_test.hxx>
++
++#include <hstbackstagedata.hxx>
++
++#include <com/sun/star/frame/XStorable.hpp>
++#include <comphelper/propertyvalue.hxx>
++#include <osl/file.hxx>
++#include <sfx2/docfilt.hxx>
++
++#include <algorithm>
++#include <vector>
++
++using namespace css;
++using namespace sfx2::hst;
++
++namespace
++{
++class HstBackstageTemplatesTest : public UnoApiTest
++{
++public:
++    HstBackstageTemplatesTest()
++        : UnoApiTest(u"/sfx2/qa/cppunit/data/"_ustr)
++    {
++    }
++};
++
++bool lcl_offers(const std::vector<BackstageFormat>& rFormats, std::u16string_view aFilter)
++{
++    return std::any_of(rFormats.begin(), rFormats.end(),
++                       [&](const BackstageFormat& r) { return r.aFilterName == aFilter; });
++}
++
++CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testSaveAsOffersTemplateFormats)
++{
++    const struct
++    {
++        BackstageApp eApp;
++        std::u16string_view aOoxml, aOdf;
++    } aCases[] = {
++        { BackstageApp::Writer, u"MS Word 2007 XML Template", u"writer8_template" },
++        { BackstageApp::Calc, u"Calc MS Excel 2007 XML Template", u"calc8_template" },
++        { BackstageApp::Impress, u"Impress MS PowerPoint 2007 XML Template", u"impress8_template" },
++    };
++    for (const auto& rCase : aCases)
++    {
++        const std::vector<BackstageFormat> aFormats = GetSaveFormats(rCase.eApp);
++        for (std::u16string_view aFilter : { rCase.aOoxml, rCase.aOdf })
++        {
++            CPPUNIT_ASSERT_MESSAGE(OUString(aFilter).toUtf8().getStr(), lcl_offers(aFormats, aFilter));
++            // the flag that starts the file dialog in the user's template folder
++            std::shared_ptr<const SfxFilter> pFilter = SfxFilter::GetFilterByName(OUString(aFilter));
++            CPPUNIT_ASSERT(pFilter);
++            CPPUNIT_ASSERT(pFilter->IsOwnTemplateFormat());
++        }
++    }
++    // the document formats are not templates
++    CPPUNIT_ASSERT(!SfxFilter::GetFilterByName(u"MS Word 2007 XML"_ustr)->IsOwnTemplateFormat());
++    CPPUNIT_ASSERT(!GetUserTemplateFolder().isEmpty());
++}
++
++CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testSavedTemplateIsListed)
++{
++    const OUString aFolder = GetUserTemplateFolder();
++    CPPUNIT_ASSERT(!aFolder.isEmpty());
++    osl::Directory::createPath(aFolder);
++
++    // the New page was shown once before the template exists
++    const std::vector<BackstageTemplate> aBefore = GetTemplateList(BackstageApp::Writer);
++
++    loadFromURL(u"private:factory/swriter"_ustr);
++    const OUString aURL = aFolder + "/hst-mau-cua-toi.ott";
++    uno::Reference<frame::XStorable> xStorable(mxComponent, uno::UNO_QUERY_THROW);
++    xStorable->storeToURL(
++        aURL, { comphelper::makePropertyValue(u"FilterName"_ustr, u"writer8_template"_ustr) });
++
++    const std::vector<BackstageTemplate> aAfter = GetTemplateList(BackstageApp::Writer);
++    osl::File::remove(aURL);
++
++    const auto isOurs
++        = [](const BackstageTemplate& r) { return r.aTarget.endsWith("/hst-mau-cua-toi.ott"); };
++    CPPUNIT_ASSERT(std::none_of(aBefore.begin(), aBefore.end(), isOurs));
++    // the template saved into the user's folder is offered at once, as the reference suite's
++    // Personal templates
++    CPPUNIT_ASSERT(std::any_of(aAfter.begin(), aAfter.end(), isOurs));
++}
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+diff --git a/sfx2/source/backstage/hstbackstagedata.cxx b/sfx2/source/backstage/hstbackstagedata.cxx
+index a30b6de..325999c 100644
+--- a/sfx2/source/backstage/hstbackstagedata.cxx
++++ b/sfx2/source/backstage/hstbackstagedata.cxx
+@@ -73,15 +73,22 @@ const SaveFormat aSaveFormats[] = {
+     { BackstageApp::Writer, u"MS Word 2007 XML"_ustr, STR_HST_BS_FMT_DOCX },
+     { BackstageApp::Writer, u"writer8"_ustr, STR_HST_BS_FMT_ODT },
+     { BackstageApp::Writer, u"MS Word 97"_ustr, STR_HST_BS_FMT_DOC },
++    // templates, as the reference suite's "Word Template": saved into the user's template folder
++    { BackstageApp::Writer, u"MS Word 2007 XML Template"_ustr, STR_HST_BS_FMT_DOTX },
++    { BackstageApp::Writer, u"writer8_template"_ustr, STR_HST_BS_FMT_OTT },
+     { BackstageApp::Writer, u"Rich Text Format"_ustr, STR_HST_BS_FMT_RTF },
+     { BackstageApp::Writer, u"Text"_ustr, STR_HST_BS_FMT_TXT },
+     { BackstageApp::Calc, u"Calc MS Excel 2007 XML"_ustr, STR_HST_BS_FMT_XLSX },
+     { BackstageApp::Calc, u"calc8"_ustr, STR_HST_BS_FMT_ODS },
+     { BackstageApp::Calc, u"MS Excel 97"_ustr, STR_HST_BS_FMT_XLS },
++    { BackstageApp::Calc, u"Calc MS Excel 2007 XML Template"_ustr, STR_HST_BS_FMT_XLTX },
++    { BackstageApp::Calc, u"calc8_template"_ustr, STR_HST_BS_FMT_OTS },
+     { BackstageApp::Calc, u"Text - txt - csv (StarCalc)"_ustr, STR_HST_BS_FMT_CSV },
+     { BackstageApp::Impress, u"Impress MS PowerPoint 2007 XML"_ustr, STR_HST_BS_FMT_PPTX },
+     { BackstageApp::Impress, u"impress8"_ustr, STR_HST_BS_FMT_ODP },
+     { BackstageApp::Impress, u"MS PowerPoint 97"_ustr, STR_HST_BS_FMT_PPT },
++    { BackstageApp::Impress, u"Impress MS PowerPoint 2007 XML Template"_ustr, STR_HST_BS_FMT_POTX },
++    { BackstageApp::Impress, u"impress8_template"_ustr, STR_HST_BS_FMT_OTP },
+     { BackstageApp::Draw, u"draw8"_ustr, STR_HST_BS_FMT_ODG },
+ };
+ 
+@@ -254,6 +261,8 @@ std::vector<BackstageTemplate> GetTemplateList(BackstageApp eApp)
+     std::vector<BackstageTemplate> aTemplates;
+     // the same source and folder order as the Templates dialog
+     SfxDocumentTemplates aDocTemplates;
++    // a template saved since the list was built (Save As > template format) shows up at once
++    aDocTemplates.Update();
+     for (sal_uInt16 nRegion = 0; nRegion < aDocTemplates.GetRegionCount(); ++nRegion)
+     {
+         const OUString aGroup = aDocTemplates.GetFullRegionName(nRegion);
+@@ -426,6 +435,23 @@ std::vector<BackstageFormat> GetSaveFormats(BackstageApp eApp)
+     return aFormats;
+ }
+ 
++OUString GetUserTemplateFolder()
++{
++    try
++    {
++        uno::Reference<util::XPathSettings> xPaths
++            = util::thePathSettings::get(comphelper::getProcessComponentContext());
++        OUString aFolder;
++        xPaths->getPropertyValue(u"Template_writable"_ustr) >>= aFolder;
++        return aFolder;
++    }
++    catch (const uno::Exception&)
++    {
++        TOOLS_WARN_EXCEPTION("sfx.backstage", "reading the user's template folder");
++    }
++    return OUString();
++}
++
+ int GetCurrentHour() { return DateTime(DateTime::SYSTEM).GetHour(); }
+ }
+ 
+diff --git a/sfx2/source/backstage/hstbackstagedata.hxx b/sfx2/source/backstage/hstbackstagedata.hxx
+index 92adf1b..702b434 100644
+--- a/sfx2/source/backstage/hstbackstagedata.hxx
++++ b/sfx2/source/backstage/hstbackstagedata.hxx
+@@ -13,6 +13,7 @@
+ 
+ #include <com/sun/star/frame/XFrame.hpp>
+ #include <rtl/ustring.hxx>
++#include <sfx2/dllapi.h>
+ #include <tools/datetime.hxx>
+ 
+ /* HST Office: the data shown by the File view (backstage): "create new" choices, recent files
+@@ -84,7 +85,7 @@ std::vector<BackstageTemplate> GetNewDocumentChoices(BackstageApp eApp);
+ 
+ /// Every installed template of the application, folder by folder, as the Templates dialog lists
+ /// them (the compact list of the New page).
+-std::vector<BackstageTemplate> GetTemplateList(BackstageApp eApp);
++SFX2_DLLPUBLIC std::vector<BackstageTemplate> GetTemplateList(BackstageApp eApp);
+ 
+ /// The recent documents list (most recent first) with dates of the files on disk.
+ std::vector<BackstageRecentFile> GetRecentFiles();
+@@ -100,7 +101,11 @@ BackstageDocumentInfo GetDocumentInfo(const css::uno::Reference<css::frame::XFra
+ 
+ /// Save formats of the application, the OOXML format first; the format Save uses for new
+ /// documents is marked as default; filters that are not installed are left out.
+-std::vector<BackstageFormat> GetSaveFormats(BackstageApp eApp);
++SFX2_DLLPUBLIC std::vector<BackstageFormat> GetSaveFormats(BackstageApp eApp);
++
++/// The user's own template folder ("My Templates"): Save As in a template format starts there, so
++/// the template is listed on the New page, in the Templates dialog and on the Start Center.
++SFX2_DLLPUBLIC OUString GetUserTemplateFolder();
+ 
+ int GetCurrentHour();
+ }
+diff --git a/sfx2/source/backstage/hstbackstagewindow.cxx b/sfx2/source/backstage/hstbackstagewindow.cxx
+index 9c40ba4..6d22114 100644
+--- a/sfx2/source/backstage/hstbackstagewindow.cxx
++++ b/sfx2/source/backstage/hstbackstagewindow.cxx
+@@ -1823,7 +1823,10 @@ IMPL_LINK_NOARG(BackstageWindow, SaveAsFormatHdl, void*, void)
+                                    FileDialogFlags::NONE, m_pFrameWeld);
+     aDialog.AddFilter(pFilter->GetUIName(), pFilter->GetWildcard().getGlob());
+     aDialog.SetCurrentFilter(pFilter->GetUIName());
+-    if (!aInfo.aFolderURL.isEmpty())
++    const OUString aTemplateFolder = pFilter->IsOwnTemplateFormat() ? GetUserTemplateFolder() : OUString();
++    if (!aTemplateFolder.isEmpty())
++        aDialog.SetDisplayFolder(aTemplateFolder);
++    else if (!aInfo.aFolderURL.isEmpty())
+         aDialog.SetDisplayFolder(aInfo.aFolderURL);
+     aDialog.SetFileName(aInfo.aBaseName + "." + aExtension);
+     if (aDialog.Execute() != ERRCODE_NONE)
+diff --git a/translations/source/vi/sfx2/messages.po b/translations/source/vi/sfx2/messages.po
+index 8d19d24..e26a7d9 100644
+--- a/translations/source/vi/sfx2/messages.po
++++ b/translations/source/vi/sfx2/messages.po
+@@ -10562,6 +10562,42 @@ msgctxt "STR_HST_BS_FMT_ODG"
+ msgid "ODF drawing (.odg)"
+ msgstr "Bản vẽ ODF (.odg)"
+ 
++#. hstBS
++#: sfx2/inc/backstage/hstbackstage.hrc
++msgctxt "STR_HST_BS_FMT_DOTX"
++msgid "DOTX template (.dotx)"
++msgstr "Mẫu DOTX (.dotx)"
++
++#. hstBS
++#: sfx2/inc/backstage/hstbackstage.hrc
++msgctxt "STR_HST_BS_FMT_OTT"
++msgid "ODF text document template (.ott)"
++msgstr "Mẫu văn bản ODF (.ott)"
++
++#. hstBS
++#: sfx2/inc/backstage/hstbackstage.hrc
++msgctxt "STR_HST_BS_FMT_XLTX"
++msgid "XLTX template (.xltx)"
++msgstr "Mẫu XLTX (.xltx)"
++
++#. hstBS
++#: sfx2/inc/backstage/hstbackstage.hrc
++msgctxt "STR_HST_BS_FMT_OTS"
++msgid "ODF spreadsheet template (.ots)"
++msgstr "Mẫu bảng tính ODF (.ots)"
++
++#. hstBS
++#: sfx2/inc/backstage/hstbackstage.hrc
++msgctxt "STR_HST_BS_FMT_POTX"
++msgid "POTX template (.potx)"
++msgstr "Mẫu POTX (.potx)"
++
++#. hstBS
++#: sfx2/inc/backstage/hstbackstage.hrc
++msgctxt "STR_HST_BS_FMT_OTP"
++msgid "ODF presentation template (.otp)"
++msgstr "Mẫu trình chiếu ODF (.otp)"
++
+ #. hstBS
+ #: sfx2/inc/backstage/hstbackstage.hrc
+ msgctxt "STR_HST_BS_ND30"
