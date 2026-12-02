@@ -4,6 +4,9 @@ is centred on its capitals.
 - A wheel notch or a scroll bar click on the Recent table or the Pinned card moves their rows only:
   the layout keeps its measures, the scene is rebuilt and the list's area alone is repainted. The left
   column's scroll lays out once, at the current share of the design's size, and repaints the column.
+- When the rows move under a still mouse, the row now under it takes the hover at once, without the
+  hover's easing: a wheel notch repaints the list once. A hover change repaints a row or a menu item
+  with its focus ring's reach, a card or a tile with its shadow's.
 - A window too small for the design's sizes is laid out at shares on fixed steps between 1 and 0.6;
   a resize step starts from the share of the previous one and lays out two or three times instead of
   searching every share again.
@@ -286,8 +289,11 @@ is centred on its capitals.
 +                break;
 +            aLayout = std::move(aLarger);
 +            --nStep;
-+        }
-+    }
+         }
+-        aLayout = std::move(aSmall);
+-        mfFit = fFound;
+-        mfFont = fFoundFont;
+     }
 +    else if (bSized)
 +    {
 +        while (nStep < nSteps)
@@ -295,11 +301,8 @@ is centred on its capitals.
 +            aLayout = LayoutAt(fBaseScale, shareAt(++nStep));
 +            if (Fits(aLayout))
 +                break;
-         }
--        aLayout = std::move(aSmall);
--        mfFit = fFound;
--        mfFont = fFoundFont;
-     }
++        }
++    }
 +    // LayoutAt leaves the share and the type of the layout it made last: those of aLayout unless a
 +    // larger share was tried in vain
 +    if (mfFit != shareAt(nStep))
@@ -307,7 +310,37 @@ is centred on its capitals.
      maLayout = std::move(aLayout);
      UpdateLogoWidth();
      mnLeftScroll = maLayout.nLeftScroll;
-@@ -614,12 +622,9 @@
+@@ -552,16 +560,27 @@
+     tools::Rectangle aRect = maLayout.ItemRect(itemOf(rHit));
+     if (aRect.IsEmpty())
+         return;
+-    aRect.expand(maLayout.px(ITEM_REACH)); // the focus ring, a card's shadow and its lift
++    // a card's or a tile's shadow and lift reach far out of it; the other items only show a focus ring
++    const Part ePart = itemOf(rHit).ePart;
++    const bool bCard = ePart == Part::Solution || ePart == Part::Tile;
++    aRect.expand(maLayout.px(bCard ? ITEM_REACH : FOCUS_REACH));
+     Invalidate(aRect);
+ }
+ 
+-void HstStartCenterCanvas::SetHover(const Hit& rHit)
++void HstStartCenterCanvas::SetHover(const Hit& rHit, bool bAnimate)
+ {
+     if (rHit == maHover)
+         return;
+     const Hit aOld = maHover;
+     maHover = rHit;
++    if (!bAnimate)
++    {
++        maTransitions.erase(transitionKey(itemOf(aOld)));
++        maTransitions.erase(transitionKey(itemOf(rHit)));
++        InvalidateItem(aOld);
++        InvalidateItem(rHit);
++        return;
++    }
+     // moving between the parts of one row (the name, its pin, its "⋯") keeps the row's hover
+     if (itemOf(aOld) != itemOf(rHit))
+     {
+@@ -614,12 +633,9 @@
          mnLeftScroll = nScroll;
      }
      if (bScrolled)
@@ -323,7 +356,7 @@ is centred on its capitals.
  }
  
  void HstStartCenterCanvas::FocusItem(const Hit& rHit, bool bKeyboard)
-@@ -747,8 +752,53 @@
+@@ -747,8 +763,53 @@
          default:
              return;
      }
@@ -374,14 +407,23 @@ is centred on its capitals.
 +    if (tools::Rectangle(Point(0, 0), GetOutputSizePixel()).Contains(aPointer))
 +    {
 +        const Hit aHit = maLayout.HitTest(aPointer);
-+        SetHover(isItem(aHit.ePart) ? aHit : Hit{});
++        SetHover(isItem(aHit.ePart) ? aHit : Hit{}, false);
 +    }
      if (mxAccessible.is())
          mxAccessible->VisibleDataChanged();
  }
 --- a/sfx2/source/startcenter/hststartcentercanvas.hxx
 +++ b/sfx2/source/startcenter/hststartcentercanvas.hxx
-@@ -167,6 +167,9 @@
+@@ -31,6 +31,8 @@
+ /** How far an item's painting reaches out of its rectangle (its shadow, lift and focus ring), in
+     layout pixels: a node's bounds and what a change of the item's state invalidates. */
+ constexpr double ITEM_REACH = 24;
++/** How far the focus ring of an item without a shadow (a row, a menu item) reaches out of it. */
++constexpr double FOCUS_REACH = 6;
+ /** The colours of the HST look (the shared design tokens). */
+ using Palette = ::hst::design::Palette;
+ 
+@@ -167,6 +169,9 @@
  
  private:
      void Relayout();
@@ -391,7 +433,20 @@ is centred on its capitals.
      /** The input of the layout at fScale, its type at mfFont of the design's size. */
      LayoutInput MeasureInput(double fScale);
      /** The layout at fFit of the design's size (fBaseScale: the window's own scale). */
-@@ -229,6 +232,9 @@
+@@ -201,7 +206,11 @@
+     void AnimateHover(const Hit& rHit, bool bOn);
+     DECL_LINK(AnimationTick, Timer*, void);
+ 
+-    void SetHover(const Hit& rHit);
++    /** Puts rHit under the mouse; bAnimate eases the change in and out (not when the rows moved
++
++        under a still mouse: a wheel notch repaints the list once). */
++
++    void SetHover(const Hit& rHit, bool bAnimate = true);
+     void InvalidateItem(const Hit& rHit);
+     void SetFocusItem(const Hit& rHit);
+     void EnsureVisible(const Hit& rHit);
+@@ -229,6 +238,9 @@
  
      ::hst::scene::Scene maScene;
      bool mbSceneValid = false;
