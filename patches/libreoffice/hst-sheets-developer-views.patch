@@ -1864,7 +1864,7 @@ LicenseRef-HST-Proprietary.
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- /dev/null
 +++ b/sc/source/ui/hst/hstviewmodecontrol.cxx
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,242 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -1880,7 +1880,9 @@ LicenseRef-HST-Proprietary.
 +#include <com/sun/star/beans/PropertyValue.hpp>
 +#include <com/sun/star/frame/XFrame.hpp>
 +#include <comphelper/diagnose_ex.hxx>
++#include <sfx2/frame.hxx>
 +#include <sfx2/sfxsids.hrc>
++#include <sfx2/viewfrm.hxx>
 +#include <svl/eitem.hxx>
 +#include <tools/link.hxx>
 +#include <vcl/event.hxx>
@@ -1888,10 +1890,12 @@ LicenseRef-HST-Proprietary.
 +#include <vcl/settings.hxx>
 +#include <vcl/status.hxx>
 +#include <vcl/svapp.hxx>
++#include <vcl/timer.hxx>
 +
 +#include <sc.hrc>
 +#include <scresid.hxx>
 +#include <strings.hrc>
++#include <tabvwsh.hxx>
 +
 +#include <algorithm>
 +#include <memory>
@@ -1903,42 +1907,68 @@ LicenseRef-HST-Proprietary.
 +constexpr OUString PRINT_PREVIEW = u".uno:PrintPreview"_ustr;
 +constexpr OUString CLOSE_PREVIEW = u".uno:ClosePreview"_ustr;
 +
-+/** A view command for the frame, dispatched once the events posted before it ran: after .uno:ClosePreview the
-+    sheet's view comes back in a posted event, so a command meant for it waits its turn. It holds the frame, not the
-+    control, which the status bar may rebuild when the view changes. */
++/** A view command for the frame, dispatched once the sheet's view is back: .uno:ClosePreview only posts the switch
++    back to the sheet (ScPreviewShell::ExitPreview), and the dispatcher's asynchronous call may run after events posted
++    later, so a command dispatched too early would reach the preview, which ignores it. The command waits, polling every
++    20 ms for at most 2 s, until the frame shows an ScTabViewShell again. It holds the frame, not the control, which
++    the status bar may rebuild when the view changes; it deletes itself when done. */
 +class DeferredViewCommand
 +{
 +public:
 +    static void Post(const css::uno::Reference<css::frame::XFrame>& xFrame, const OUString& rCommand)
 +    {
-+        Application::PostUserEvent(LINK(nullptr, DeferredViewCommand, Run), new DeferredViewCommand(xFrame, rCommand));
++        new DeferredViewCommand(xFrame, rCommand);
 +    }
 +
 +private:
++    static constexpr int MAX_TRIES = 100;
++
 +    DeferredViewCommand(css::uno::Reference<css::frame::XFrame> xFrame, OUString aCommand)
 +        : m_xFrame(std::move(xFrame))
 +        , m_aCommand(std::move(aCommand))
++        , m_aTimer("sc HstViewModeControl deferred view command")
 +    {
++        m_aTimer.SetTimeout(20);
++        m_aTimer.SetInvokeHandler(LINK(this, DeferredViewCommand, Try));
++        m_aTimer.Start();
 +    }
-+    DECL_STATIC_LINK(DeferredViewCommand, Run, void*, void);
++    DECL_LINK(Try, Timer*, void);
++
++    /// the sheet's view is current in the frame again (the preview has gone)
++    bool SheetViewBack() const
++    {
++        for (SfxViewFrame* pFrame = SfxViewFrame::GetFirst(); pFrame; pFrame = SfxViewFrame::GetNext(*pFrame))
++            if (pFrame->GetFrame().GetFrameInterface() == m_xFrame)
++                return dynamic_cast<ScTabViewShell*>(pFrame->GetViewShell()) != nullptr;
++        return false;
++    }
 +
 +    css::uno::Reference<css::frame::XFrame> m_xFrame;
 +    OUString m_aCommand;
++    Timer m_aTimer;
++    int m_nTries = 0;
 +};
 +
-+IMPL_STATIC_LINK(DeferredViewCommand, Run, void*, pData, void)
++IMPL_LINK_NOARG(DeferredViewCommand, Try, Timer*, void)
 +{
-+    std::unique_ptr<DeferredViewCommand> xCommand(static_cast<DeferredViewCommand*>(pData));
++    if (!SheetViewBack() && ++m_nTries < MAX_TRIES)
++    {
++        m_aTimer.Start();
++        return;
++    }
 +    try
 +    {
-+        if (xCommand->m_xFrame.is())
-+            comphelper::dispatchCommand(xCommand->m_aCommand, xCommand->m_xFrame, {});
++        if (SheetViewBack())
++            comphelper::dispatchCommand(m_aCommand, m_xFrame, {});
++        else
++            SAL_WARN("sc.ui", "HST view buttons: the sheet's view did not come back for " << m_aCommand);
 +    }
 +    catch (const css::uno::Exception&)
 +    {
 +        // the window closed meanwhile: nothing to switch
-+        TOOLS_WARN_EXCEPTION("sc.ui", "HST view buttons: " << xCommand->m_aCommand << " not dispatched");
++        TOOLS_WARN_EXCEPTION("sc.ui", "HST view buttons: " << m_aCommand << " not dispatched");
 +    }
++    delete this; // the scheduler allows a task to be deleted by its own handler
 +}
 +
 +OUString TipOf(int nButton)

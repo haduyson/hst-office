@@ -89,6 +89,18 @@ def accessible_root(frame):
     return window
 
 
+def buttons(root):
+    """Names of the showing buttons under root (evidence when a click finds nothing)."""
+    roles, out = {role(r) for r in BUTTONS}, []
+    for context, _depth in wg.walk(root, limit=24):
+        try:
+            if context.getAccessibleRole() in roles and wg.showing(context) and context.getAccessibleName():
+                out.append(context.getAccessibleName())
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
 def tabs(root):
     """Names of the ribbon's page tabs that show, left to right."""
     found = []
@@ -102,11 +114,16 @@ def tabs(root):
     return [name for _x, name in sorted(found)]
 
 
-def click_named(root, name, role_name):
-    """Clicks the centre of the first showing accessible `name` of `role_name`; its screen position, or None."""
-    for context, _depth in wg.walk(root):
+BUTTONS = ("PUSH_BUTTON", "BUTTON_MENU", "BUTTON_DROPDOWN", "TOGGLE_BUTTON")
+
+
+def click_named(root, name, role_names=BUTTONS):
+    """Clicks the centre of the first showing accessible `name` of one of `role_names` (a ribbon button of any kind by
+    default); its screen position, or None."""
+    roles = {role(r) for r in ((role_names,) if isinstance(role_names, str) else role_names)}
+    for context, _depth in wg.walk(root, limit=24):
         try:
-            if context.getAccessibleName() != name or context.getAccessibleRole() != role(role_name) \
+            if context.getAccessibleName() != name or context.getAccessibleRole() not in roles \
                     or not wg.showing(context):
                 continue
             point, size = context.getLocationOnScreen(), context.getSize()

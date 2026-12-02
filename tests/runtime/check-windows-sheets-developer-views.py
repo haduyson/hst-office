@@ -107,11 +107,13 @@ class Run:
 
     def ribbon(self):
         self.check("tab Bố trí trang", self.open_tab("Bố trí trang"), sv.tabs(self.root()))
-        self.check("Bố trí trang ▸ Vùng in", sv.click_named(self.root(), "Vùng in", "PUSH_BUTTON") is not None, "")
+        self.check("Bố trí trang ▸ Vùng in", sv.click_named(self.root(), "Vùng in") is not None,
+                   sv.buttons(self.root()))
         self.shot("layout-print-area-menu")
         self.escape()
         self.open_tab("Xem")
-        self.check("Xem ▸ Macro", sv.click_named(self.root(), "Macro", "PUSH_BUTTON") is not None, "")
+        self.check("Xem ▸ Macro", sv.click_named(self.root(), "Macro") is not None,
+                   sv.buttons(self.root()))
         self.shot("view-macro-menu")
         self.escape()
         # the switch of Tùy chọn ▸ HST Office ▸ Ribbon, through the core's service
@@ -125,7 +127,8 @@ class Run:
                    tabs)
         self.open_tab(DEVELOPER)
         self.shot("developer-tab")
-        self.check("Nhà phát triển ▸ Chèn", sv.click_named(self.root(), "Chèn", "PUSH_BUTTON") is not None, "")
+        self.check("Nhà phát triển ▸ Chèn", sv.click_named(self.root(), "Chèn") is not None,
+                   sv.buttons(self.root()))
         self.shot("developer-insert-form-controls")
         self.escape()
         switch.execute(sv.named_values(Action="set", Enabled=False))
