@@ -85,6 +85,16 @@ def title_of(hwnd):
     return buffer.value
 
 
+def owner_chain(hwnd):
+    """[(hwnd, class, title)] of the window's owners, nearest first (GW_OWNER)."""
+    chain = []
+    while (hwnd := U.GetWindow(wintypes.HWND(hwnd), 4)) and len(chain) < 8:
+        name = ctypes.create_unicode_buffer(128)
+        U.GetClassNameW(wintypes.HWND(hwnd), name, 128)
+        chain.append((hwnd, name.value, title_of(hwnd)))
+    return chain
+
+
 def above(dialog, main):
     """True when dialog comes before main in the z-order."""
     hwnd = dialog

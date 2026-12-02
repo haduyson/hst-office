@@ -63,13 +63,15 @@ def probe(office, app, state, main, oid, out, shot):
     time.sleep(1)
     record = {"app": app, "state": state, "button": oid, "title": W32.title_of(dialog), "rect": box, "work_area": area,
               "owner_is_document": U.GetWindow(dialog, 4) == main, "above_document": W32.above(dialog, main),
+              "owners": W32.owner_chain(dialog),
               "enabled_document": bool(U.IsWindowEnabled(main))}
     shot(f"dialog-{app}-{state}-{oid}.png")
     record["moved"] = W32.drag(dialog)
     notepad.terminate()
     with open(os.path.join(out, "dialogs.jsonl"), "a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-    CB.check(record["owner_is_document"], f"{label}: '{record['title']}' is owned by the document window")
+    owned = main in [h for h, _, _ in record["owners"]]  # a driver may own its dialog by a window of its own
+    CB.check(owned, f"{label}: '{record['title']}' is owned by the document window (owners {record['owners']})")
     CB.check(record["above_document"], f"{label}: it is above the document window after switching applications")
     CB.check(area[0] <= box[0] and area[1] <= box[1] and box[2] <= area[2] and box[3] <= area[3],
              f"{label}: it {box} lies on the work area {area}")
