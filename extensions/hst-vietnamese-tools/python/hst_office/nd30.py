@@ -19,7 +19,7 @@ from .data_files import load_data
 MAX_FIELD = 2000
 MAX_BODY = 100000
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-FIELD_KEYS = ("parentAgency", "agency", "number", "symbol", "place", "date", "summary", "kinhGui", "body",
+FIELD_KEYS = ("parentAgency", "agency", "number", "symbol", "place", "date", "summary", "kinhGui", "authority", "body",
               "signerAuthority", "signerTitle", "signerName", "secretaryName", "recipients", "contact")
 _PROFILE_FILES = {"nd30": "nd30.json", "qppl": "qppl.json", "dang": "dang.json"}
 

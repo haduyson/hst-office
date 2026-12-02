@@ -85,7 +85,7 @@ class FakeDialog:
         return control
 
     def button(self, name, text, x, y, w, kind=None, callback=None, default=False, h=14):
-        return self._add("button", name, x, y, w, h)
+        return self._add("button", name, x, y, w, h, DefaultButton=default, callback=callback)
 
     def on_change(self, names, callback):
         pass
@@ -116,8 +116,11 @@ class ModelOrder(unittest.TestCase):
         kinds = [n for n in self.names if model.getByName(n).kind == "list"]
         self.assertEqual(kinds, [])
         visible = [n for n in self.names if n not in ("l_preview", "preview", "status")]
+        alternates = {frozenset(("kinhGui", "authority")), frozenset(("l_kinhGui", "l_authority"))}
         for i, name in enumerate(visible):
             for other in visible[i + 1:]:
+                if frozenset((name, other)) in alternates:  # one row, never shown together (test_nd30_wizard_options)
+                    continue
                 self.assertFalse(_intersects(model.getByName(name), model.getByName(other)), (name, other))
 
     def test_type_list_is_a_popup_under_the_type_field(self):

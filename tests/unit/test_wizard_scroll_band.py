@@ -117,6 +117,19 @@ class WizardOnASmallScreen(unittest.TestCase):
         self.assertTrue(m.getByName("agencyRule").EnableVisible)
         self.assertLessEqual(m.getByName(band_module.BAR).PositionX + band_module.BAR_WIDTH, m.Width)
 
+    def test_rows_the_type_does_not_use_stay_hidden_while_scrolling(self):
+        w = self.wizard(229)
+        m = w.d.model
+        for type_id, shown, hidden in (("cong-van", "kinhGui", "authority"), ("quyet-dinh", "authority", "kinhGui")):
+            w.picker.current = type_id
+            w.refresh()
+            for offset in range(0, w.band.span + 1, 6):
+                w.band.scroll_to(offset)
+                self.assertFalse(m.getByName(hidden).EnableVisible, (type_id, offset))
+                self.assertFalse(m.getByName("l_" + hidden).EnableVisible, (type_id, offset))
+            w.band.reveal(shown)
+            self.assertTrue(m.getByName(shown).EnableVisible, type_id)
+
     def test_a_screen_that_holds_the_compact_layout_gets_no_scroll_bar(self):
         w = self.wizard(400)
         self.assertIsNone(w.band)

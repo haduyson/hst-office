@@ -5,11 +5,18 @@
 Layout (Map AppFont units): a form column on the left, labels in their own 96-unit column (long hints wrap onto
 a second line instead of being cut off), and on the right a monospace page preview that is redrawn on every
 change of a field or of the document type (nd30_preview).
+
+Rows follow the type's data: "Kính gửi" only for types that address someone (kinhGui), "Thẩm quyền ban hành" in the
+same place for types whose body opens with the issuing authority (QUYẾT ĐỊNH, NGHỊ QUYẾT). Enter never inserts: it
+breaks the line in a multi-line field and does nothing in a one-line one; only the button inserts. What was entered
+comes back the next time the wizard opens in the same office session (wizard_nd30_session; "Nhập mới" clears it);
+the page-number switch is remembered across sessions.
 """
 import datetime
 
-from . import nd30, nd30_layout, nd30_prefs, nd30_preview, nd30_rule_length, wizard_scroll_band as scroll_band
+from . import diag_log, nd30, nd30_layout, nd30_prefs, nd30_preview, nd30_rule_length, wizard_scroll_band as scroll_band
 from .dialogs import Dialog, palette
+from . import wizard_nd30_session as session
 from .wizard_nd30_rule import NAMES as RULE_NAMES, AgencyRuleRow
 from .wizard_type_picker import TypePicker
 
@@ -20,6 +27,7 @@ FIELD_X, FIELD_W = 96, 200
 PREVIEW_X = FIELD_X + FIELD_W + 10
 PREVIEW_W = WIDTH - PREVIEW_X - 8
 PREVIEW_CHARS = 66
+TYPE_ROWS = ("kinhGui", "authority")  # rows shown only for the types that use them (nd30_layout.field_keys)
 MONO = "Liberation Mono;Consolas;Menlo;DejaVu Sans Mono;Courier New"  # all carry precomposed Vietnamese
 
 
@@ -33,6 +41,7 @@ class Nd30Wizard:
         self.picker = TypePicker(self.d, self.data["documentTypes"], self.s_nd["groups"], self.refresh,
                                  self.s_nd["typeSearchHelp"])
         self._build()
+        session.recall(self.d, self.picker, self.data)
         self.refresh()
 
     def _label(self, key, y, h=10):
@@ -62,6 +71,7 @@ class Nd30Wizard:
         d.edit("date", FIELD_X + 120, 70 + TOP, FIELD_W - 120, text=datetime.date.today().strftime("%d/%m/%Y"), help_text=s["dateHelp"])
         self._row("summary", 86, 18, True)
         self._row("kinhGui", 108, 22, True, label_h=20)
+        self._row("authority", 108, label_h=20)  # in place of "Kính gửi": no type has both (_sync_type_rows)
         self._row("body", 134, 22, True, label_h=20)
         self._row("signerAuthority", 160, label_h=20)
         self._row("signerTitle", 182)
@@ -75,7 +85,8 @@ class Nd30Wizard:
         self.rule = AgencyRuleRow(d, s, nd30_prefs.load_agency_rule(self.ctx), LABEL_X, LABEL_W, FIELD_X, FIELD_W, 252 + TOP)
         check = d.check("applyPage", s["applyPage"], LABEL_X, 268 + TOP, FIELD_X + FIELD_W - LABEL_X, h=12)
         check.MultiLine = True  # wraps instead of being cut off when a translation is longer
-        d.check("pageNumbers", s["pageNumbers"], LABEL_X + 10, 282 + TOP, 208)
+        d.check("pageNumbers", s["pageNumbers"], LABEL_X + 10, 282 + TOP, 208,
+                state=nd30_prefs.load_page_numbers(self.ctx)).HelpText = s["pageNumbersHelp"]
         # two-sided: Party documents mirror their margins (05-HD/VPTW IV.4.2); ND30 types keep them (nd30_duplex)
         d.check("duplex", s["duplex"], LABEL_X + 222, 282 + TOP, FIELD_X + FIELD_W - LABEL_X - 222, state=False).HelpText = s["duplexHelp"]
         d.label("legal", s["legal"], LABEL_X, 296 + TOP, FIELD_X + FIELD_W - LABEL_X, 16, wrap=True)
@@ -87,11 +98,13 @@ class Nd30Wizard:
         preview.FontDescriptor = font
         status = d.label("status", "", PREVIEW_X, 266 + TOP, PREVIEW_W, 24, wrap=True)  # room for several errors
         status.TextColor = self.colours["error"]
-        d.button("btnOk", s["insert"], WIDTH - 8 - 64 - 4 - 64, HEIGHT - 22, 64, callback=self._accept, default=True)
+        d.button("btnClear", s["clear"], WIDTH - 8 - 3 * 64 - 8, HEIGHT - 22, 64, callback=self.clear).HelpText = s["clearHelp"]
+        # no default button: Enter in a one-line field would insert the document before the form is complete
+        d.button("btnOk", s["insert"], WIDTH - 8 - 64 - 4 - 64, HEIGHT - 22, 64, callback=self._accept)
         d.button("btnCancel", self.s["common"]["cancel"], WIDTH - 8 - 64, HEIGHT - 22, 64, kind=2)
         d.on_change(nd30.FIELD_KEYS + RULE_NAMES, self.refresh)
         d.on_oversize = self._compact
-        d.on_ready, d.on_closed = self.picker.attach, self.picker.detach
+        d.on_ready, d.on_closed = self.picker.attach, self._closed
         d.on_moved = self._moved
 
     def _moved(self):
@@ -117,21 +130,35 @@ class Nd30Wizard:
         status.PositionX, status.PositionY, status.Width, status.Height = LABEL_X, legal.PositionY, width - 2 * LABEL_X, legal.Height
         row = legal.PositionY + legal.Height + 2
         m.Width, m.Height = width, row + 14 + 6
-        for name, x in (("btnOk", width - 8 - 64 - 4 - 64), ("btnCancel", width - 8 - 64)):
+        for name, x in (("btnClear", width - 8 - 3 * 64 - 8), ("btnOk", width - 8 - 64 - 4 - 64), ("btnCancel", width - 8 - 64)):
             button = m.getByName(name)
             button.PositionX, button.PositionY = x, row
         # still taller than the work area (1366x768 at 125 %): the form scrolls, check boxes and buttons stay in view
-        below = ("applyPage", "pageNumbers", "duplex", "legal", "status", "btnOk", "btnCancel")
+        below = ("applyPage", "pageNumbers", "duplex", "legal", "status", "btnClear", "btnOk", "btnCancel")
         form = [n for n in m.ElementNames if n not in below + ("description", "l_preview", "preview")]
         bar_x = FIELD_X + FIELD_W + 2
         self.band = scroll_band.fit(self.d, form, TOP + 4, m.getByName("applyPage").PositionY - 2, below,
                                     scroll_band.max_height(self.d), bar_x)
         if self.band:
             m.Width = bar_x + scroll_band.BAR_WIDTH + 4
+            self._sync_type_rows()
+
+    def _sync_type_rows(self):
+        """Show only the rows of the chosen type; a hidden row keeps its text for a switch back to a type that uses it."""
+        shown = nd30_layout.field_keys(nd30.get_type(self.picker.current, self.data))
+        hidden = {name for key in TYPE_ROWS if key not in shown for name in (key, "l_" + key)}
+        if self.band:  # the band decides what is in view; it must not bring a hidden row back when it scrolls
+            self.band.hidden = hidden
+            self.band.place()
+            return
+        for key in TYPE_ROWS:
+            for name in (key, "l_" + key):
+                self.d.model.getByName(name).EnableVisible = name not in hidden
 
     def read(self):
-        """(type_id, fields) from the form; date is normalised later by nd30.format_issue_date."""
-        fields = {k: self.d.get(k) for k in nd30.FIELD_KEYS}
+        """(type_id, fields) from the form, only the rows the type uses; date is normalised later by
+        nd30.format_issue_date."""
+        fields = {k: self.d.get(k) for k in nd30_layout.field_keys(nd30.get_type(self.picker.current, self.data))}
         if self.rule.value():
             fields[nd30_rule_length.FIELD] = self.rule.value()
         return self.picker.current, fields
@@ -159,6 +186,7 @@ class Nd30Wizard:
 
     def refresh(self):
         """Redraw the preview; on invalid input keep the last good preview and show what to fix. True if valid."""
+        self._sync_type_rows()
         errs = self._error_text()
         status = self.d.model.getByName("status")
         status.Label, status.TextColor = (self.s_nd["errors"] % "; ".join(errs)) if errs else "", self.colours["error"]
@@ -188,10 +216,25 @@ class Nd30Wizard:
         return {"type": type_id, "fields": fields, "apply_page": self.d.get("applyPage"), "page_numbers": self.d.get("pageNumbers"),
                 "duplex": self.d.get("duplex")}
 
+    def clear(self):
+        """The "Nhập mới" button: empty every field (the date back to today) for a new document; type and options stay."""
+        session.clear(self.d)
+        self.refresh()
+
+    def _closed(self):
+        """After the dialog ended (inserted, cancelled or closed), before its controls are disposed."""
+        self.picker.detach()
+        try:
+            session.remember(self.d, self.picker.current)
+        except Exception:  # noqa: BLE001 - controls already gone: nothing to keep, the next wizard opens empty
+            diag_log.exception("wizard_nd30")
+
     def _accept(self):
         if self.refresh():
             self.accepted = self.outcome()  # read before the dialog (and its models) is disposed
             nd30_prefs.save_agency_rule(self.ctx, self.rule.value())
+            nd30_prefs.save_page_numbers(self.ctx, self.accepted["page_numbers"])
+            session.remember(self.d, self.picker.current)
             self.d.end(1)
 
     def run(self, parent_peer=None):
