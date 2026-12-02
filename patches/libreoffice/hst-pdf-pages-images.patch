@@ -1285,10 +1285,10 @@ index 0000000..59c02a2
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfimagepages.cxx b/xmlsecurity/source/hstpdf/pdfimagepages.cxx
 new file mode 100644
-index 0000000..4758df2
+index 0000000..97a918a
 --- /dev/null
 +++ b/xmlsecurity/source/hstpdf/pdfimagepages.cxx
-@@ -0,0 +1,771 @@
+@@ -0,0 +1,774 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -1301,12 +1301,14 @@ index 0000000..4758df2
 +#include "pdfimagepages.hxx"
 +
 +#include <com/sun/star/beans/PropertyValue.hpp>
++#include <com/sun/star/uno/Sequence.hxx>
 +#include <comphelper/propertyvalue.hxx>
 +#include <o3tl/string_view.hxx>
 +#include <rtl/math.hxx>
 +#include <rtl/strbuf.hxx>
 +#include <sal/log.hxx>
 +#include <tools/datetime.hxx>
++#include <tools/mapunit.hxx>
 +#include <tools/stream.hxx>
 +#include <tools/urlobj.hxx>
 +#include <tools/zcodec.hxx>
@@ -1316,6 +1318,7 @@ index 0000000..4758df2
 +#include <vcl/bitmap.hxx>
 +#include <vcl/graph.hxx>
 +#include <vcl/graphicfilter.hxx>
++#include <vcl/mapmod.hxx>
 +#include <vcl/outdev.hxx>
 +
 +#include <algorithm>
@@ -2205,10 +2208,10 @@ index 0000000..16b6b52
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfimagesdialog.cxx b/xmlsecurity/source/hstpdf/pdfimagesdialog.cxx
 new file mode 100644
-index 0000000..b334f62
+index 0000000..3f8a730
 --- /dev/null
 +++ b/xmlsecurity/source/hstpdf/pdfimagesdialog.cxx
-@@ -0,0 +1,419 @@
+@@ -0,0 +1,420 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -2232,6 +2235,7 @@ index 0000000..b334f62
 +#include <comphelper/processfactory.hxx>
 +#include <comphelper/propertyvalue.hxx>
 +#include <comphelper/string.hxx>
++#include <i18nlangtag/languagetag.hxx>
 +#include <osl/file.hxx>
 +#include <rtl/ustrbuf.hxx>
 +#include <sfx2/filedlghelper.hxx>
@@ -2630,10 +2634,10 @@ index 0000000..b334f62
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfimagesdialog.hxx b/xmlsecurity/source/hstpdf/pdfimagesdialog.hxx
 new file mode 100644
-index 0000000..b44de7e
+index 0000000..4ee1548
 --- /dev/null
 +++ b/xmlsecurity/source/hstpdf/pdfimagesdialog.hxx
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,108 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -2653,12 +2657,15 @@ index 0000000..b44de7e
 +#include "pdfsafesave.hxx"
 +
 +#include <basegfx/vector/b2dsize.hxx>
++#include <vcl/weld/Builder.hxx>
 +#include <vcl/weld/Button.hxx>
 +#include <vcl/weld/ComboBox.hxx>
 +#include <vcl/weld/Label.hxx>
 +#include <vcl/weld/SpinButton.hxx>
 +#include <vcl/weld/TreeView.hxx>
++#include <vcl/weld/Dialog.hxx>
 +#include <vcl/weld/DialogController.hxx>
++#include <vcl/weld/Window.hxx>
 +
 +#include <memory>
 +#include <vector>
@@ -3481,10 +3488,10 @@ index 7f7b815..49cd253 100644
  
 diff --git a/xmlsecurity/source/hstpdf/pdfsafesave.cxx b/xmlsecurity/source/hstpdf/pdfsafesave.cxx
 new file mode 100644
-index 0000000..150c2c0
+index 0000000..29bc018
 --- /dev/null
 +++ b/xmlsecurity/source/hstpdf/pdfsafesave.cxx
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,269 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -3613,7 +3620,8 @@ index 0000000..150c2c0
 +{
 +    oslFileHandle pHandle = nullptr;
 +    OUString aURL;
-+    if (osl::FileBase::createTempFile(rDirURL.isEmpty() ? nullptr : &rDirURL, &pHandle, &aURL)
++    OUString aDirURL(rDirURL);
++    if (osl::FileBase::createTempFile(aDirURL.isEmpty() ? nullptr : &aDirURL, &pHandle, &aURL)
 +        != osl::FileBase::E_None)
 +        return false;
 +    rTemp.aURL = aURL;
@@ -3815,10 +3823,18 @@ index 0000000..a245047
 +
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfviewercontroller.cxx b/xmlsecurity/source/hstpdf/pdfviewercontroller.cxx
-index f54d9de..4c9485d 100644
+index f54d9de..9506552 100644
 --- a/xmlsecurity/source/hstpdf/pdfviewercontroller.cxx
 +++ b/xmlsecurity/source/hstpdf/pdfviewercontroller.cxx
-@@ -23,6 +23,7 @@
+@@ -10,6 +10,7 @@
+ // HST PDF: the frame loader that opens PDF files in the lightweight viewer, and the controller
+ // that puts the viewer window into an office frame (title, commands, closing).
+ 
++#include "pdfimagesdialog.hxx"
+ #include "pdfviewerwindow.hxx"
+ 
+ #include <com/sun/star/frame/DispatchResultState.hpp>
+@@ -23,6 +24,7 @@
  #include <com/sun/star/frame/XTitleChangeBroadcaster.hpp>
  #include <com/sun/star/io/XInputStream.hpp>
  #include <com/sun/star/lang/XServiceInfo.hpp>
@@ -3826,7 +3842,7 @@ index f54d9de..4c9485d 100644
  #include <comphelper/compbase.hxx>
  #include <comphelper/diagnose_ex.hxx>
  #include <comphelper/interfacecontainer4.hxx>
-@@ -72,7 +73,15 @@ public:
+@@ -72,7 +74,15 @@ public:
              m_pWindow->setFrame(xFrame);
      }
      sal_Bool SAL_CALL attachModel(const uno::Reference<frame::XModel>&) override { return false; }
@@ -3843,7 +3859,7 @@ index f54d9de..4c9485d 100644
      uno::Any SAL_CALL getViewData() override { return {}; }
      void SAL_CALL restoreViewData(const uno::Any&) override {}
      uno::Reference<frame::XModel> SAL_CALL getModel() override { return {}; }
-@@ -308,6 +317,55 @@ private:
+@@ -308,6 +318,55 @@ private:
  }
  }
  
