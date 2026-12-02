@@ -598,10 +598,10 @@ index be9116c..5426755 100644
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx b/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx
 new file mode 100644
-index 0000000..1eb97aa
+index 0000000..97190dd
 --- /dev/null
 +++ b/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx
-@@ -0,0 +1,587 @@
+@@ -0,0 +1,602 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -1055,14 +1055,29 @@ index 0000000..1eb97aa
 +    {
 +        hstpdf::PageEditStatus eStatus;
 +        const std::vector<sal_uInt8> aData = encryptedSample(m_directories, aKind);
-+        CPPUNIT_ASSERT(!hstpdf::PdfPageEditor::open(aData, OString(), eStatus));
-+        CPPUNIT_ASSERT_EQUAL(int(hstpdf::PageEditStatus::NotPermitted), int(eStatus));
-+        CPPUNIT_ASSERT(hstpdf::PdfPageEditor::open(aData, "chu"_ostr, eStatus));
++        const OString aCase = OUStringToOString(aKind, RTL_TEXTENCODING_ASCII_US);
++        CPPUNIT_ASSERT_MESSAGE(aCase.getStr(), !hstpdf::PdfPageEditor::open(aData, OString(), eStatus));
++        CPPUNIT_ASSERT_EQUAL_MESSAGE(aCase.getStr(), int(hstpdf::PageEditStatus::NotPermitted),
++                                     int(eStatus));
++        CPPUNIT_ASSERT_MESSAGE(aCase.getStr(), hstpdf::PdfPageEditor::open(aData, "chu"_ostr, eStatus));
 +    }
 +    hstpdf::PageEditStatus eStatus;
 +    CPPUNIT_ASSERT(!hstpdf::PdfPageEditor::open(encryptedSample(m_directories, u"user-password"),
 +                                                OString(), eStatus));
 +    CPPUNIT_ASSERT_EQUAL(int(hstpdf::PageEditStatus::NeedsPassword), int(eStatus));
++}
++
++/// The permission bits: modify or assemble allow page changes; the 40-bit handler only knows modify.
++CPPUNIT_TEST_FIXTURE(HstPdfEditTest, testPermissionBits)
++{
++    const sal_uInt32 nReserved = 0xFFFFF0C0; // bits 7, 8 and 13-32 set, as the spec asks
++    CPPUNIT_ASSERT(hstpdf::PdfPageEditor::permitsPageChanges(0xFFFFFFFF, -1)); // unencrypted
++    CPPUNIT_ASSERT(hstpdf::PdfPageEditor::permitsPageChanges(nReserved | 0x8, 4)); // modify
++    CPPUNIT_ASSERT(hstpdf::PdfPageEditor::permitsPageChanges(nReserved | 0x400, 4)); // assemble
++    CPPUNIT_ASSERT(!hstpdf::PdfPageEditor::permitsPageChanges(nReserved | 0x20 | 0x100, 4));
++    // revision 2: bits 9-12 read as set, but only "modify" (bit 4) means anything
++    CPPUNIT_ASSERT(!hstpdf::PdfPageEditor::permitsPageChanges(0xFFFFFFC0 | 0x4, 2));
++    CPPUNIT_ASSERT(hstpdf::PdfPageEditor::permitsPageChanges(0xFFFFFFC0 | 0x8, 2));
 +}
 +
 +/// A signed file gets its page change after the signed revision: the signed bytes stay, the
@@ -2768,10 +2783,10 @@ index 0000000..4ee1548
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfpageedit.cxx b/xmlsecurity/source/hstpdf/pdfpageedit.cxx
 new file mode 100644
-index 0000000..fcaaaa0
+index 0000000..0785df5
 --- /dev/null
 +++ b/xmlsecurity/source/hstpdf/pdfpageedit.cxx
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,268 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -2889,8 +2904,10 @@ index 0000000..fcaaaa0
 +    return aPages;
 +}
 +
-+bool PdfPageEditor::permitsPageChanges(sal_uInt32 nPermissions)
++bool PdfPageEditor::permitsPageChanges(sal_uInt32 nPermissions, int nRevision)
 +{
++    if (nRevision == 2)
++        return (nPermissions & PERMIT_MODIFY) != 0;
 +    return (nPermissions & (PERMIT_MODIFY | PERMIT_ASSEMBLE)) != 0;
 +}
 +
@@ -2913,7 +2930,8 @@ index 0000000..fcaaaa0
 +    if (FPDF_GetPageCount(pDocument.get()) <= 0)
 +        return nullptr;
 +    // an unencrypted file, or one opened with its owner password, reports every permission
-+    if (!permitsPageChanges(static_cast<sal_uInt32>(FPDF_GetDocPermissions(pDocument.get()))))
++    if (!permitsPageChanges(static_cast<sal_uInt32>(FPDF_GetDocPermissions(pDocument.get())),
++                            FPDF_GetSecurityHandlerRevision(pDocument.get())))
 +    {
 +        rStatus = PageEditStatus::NotPermitted;
 +        return nullptr;
@@ -3039,10 +3057,10 @@ index 0000000..fcaaaa0
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfpageedit.hxx b/xmlsecurity/source/hstpdf/pdfpageedit.hxx
 new file mode 100644
-index 0000000..e54dedb
+index 0000000..d9f2b6c
 --- /dev/null
 +++ b/xmlsecurity/source/hstpdf/pdfpageedit.hxx
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,93 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -3092,8 +3110,10 @@ index 0000000..e54dedb
 +                                               const OString& rPassword, PageEditStatus& rStatus);
 +
 +    /// The permission bits allow assembling (insert, delete, rotate, reorder pages) or changing
-+    /// the document; true for an unencrypted file or one opened with its owner password.
-+    static bool permitsPageChanges(sal_uInt32 nPermissions);
++    /// the document; true for an unencrypted file or one opened with its owner password. The
++    /// 40-bit handler (revision 2) has no assembling bit: its bits 7-32 are always set, and only
++    /// "modify" counts.
++    static bool permitsPageChanges(sal_uInt32 nPermissions, int nRevision);
 +
 +    int getPageCount() const;
 +    /// Page rotation in quarter turns clockwise (0-3), as stored in the page.
