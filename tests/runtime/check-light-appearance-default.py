@@ -14,8 +14,8 @@ Every case uses its own new profile under --out (the user's own profile is never
                  after the first start of this version, and the flag is written to the profile.
   keep-options   after that start the user picks Dark the way Tools > Options > Appearance writes it: still Dark
                  after the next start.
-  keep-button    the same with the View tab button (.uno:ChangeTheme on a document frame): still Dark after the
-                 next start.
+  keep-button    the same with one press of the View tab button (.uno:ChangeTheme on a document frame): still
+                 Dark after the next start.
 Exit 1 when a check fails. Evidence: <out>/light-appearance.json and one soffice log per start.
 """
 import argparse
@@ -121,13 +121,10 @@ class Office:
         scheme.commitChanges()
 
     def press_view_tab_button(self):
-        """The View tab's appearance button: .uno:ChangeTheme on a document frame (Light -> Dark)."""
-        import uno
+        """The View tab's appearance button pressed once: .uno:ChangeTheme on a document frame (Light -> Dark)."""
         smgr = self.ctx.ServiceManager
         desktop = smgr.createInstanceWithContext("com.sun.star.frame.Desktop", self.ctx)
-        hidden = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
-        hidden.Name, hidden.Value = "Hidden", True
-        doc = desktop.loadComponentFromURL("private:factory/swriter", "_blank", 0, (hidden,))
+        doc = desktop.loadComponentFromURL("private:factory/swriter", "_blank", 0, ())
         try:
             helper = smgr.createInstanceWithContext("com.sun.star.frame.DispatchHelper", self.ctx)
             helper.executeDispatch(doc.getCurrentController().getFrame(), ".uno:ChangeTheme", "", 0, ())
@@ -181,7 +178,7 @@ def main():
     def light(case, seen, profile):
         check(case, "Light", seen["mode"] == LIGHT and seen["scheme"] == SCHEMES[LIGHT], seen)
         check(case, "flag set", seen["flag"] is True, seen["flag"])
-        check(case, "flag written to the profile", stored_flag(profile), xcu(profile))
+        check(case, "flag written to the profile", stored_flag(profile), str(xcu(profile)))
 
     def fresh(case):
         profile = out / "profiles" / case

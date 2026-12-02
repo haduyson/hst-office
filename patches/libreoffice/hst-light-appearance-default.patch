@@ -10,6 +10,10 @@ HST Office opens in the light appearance (owner decision 2026-12-02).
   Office.Common/Appearance/HstLightAppearanceApplied records that it was done, so
   a later choice of Dark or Automatic (Options page or the View tab button
   .uno:ChangeTheme) is kept at every following start.
+- The View tab button (.uno:ChangeTheme) switches at the first press: the
+  theme name is cached only while application theming is enabled, so the empty
+  name read as a custom theme and the first press after a start did nothing
+  (only the second switched).
 
 License: these upstream files remain under their original license (MPL-2.0).
 Test: tests/unit/test_light_appearance_default.py,
@@ -152,3 +156,16 @@ tests/runtime/check-light-appearance-default.py.
      // Startup screen
  #if !ENABLE_WASM_STRIP_SPLASH
      OpenSplashScreen();
+--- a/sfx2/source/appl/appserv.cxx
++++ b/sfx2/source/appl/appserv.cxx
+@@ -721,6 +721,10 @@
+         {
+             const SfxStringItem* pNewThemeArg = rReq.GetArg(FN_PARAM_NEW_THEME);
+             OUString sSchemeName = ThemeColors::GetThemeColors().GetThemeName();
++            // The theme name is cached only while application theming is enabled; without it the
++            // empty name read as a custom theme and the first press of the button did nothing.
++            if (sSchemeName.isEmpty())
++                sSchemeName = aEditableConfig.GetCurrentSchemeName();
+             AppearanceMode eAppearnceMode = MiscSettings::GetAppColorMode();
+ 
+             if (!pNewThemeArg)

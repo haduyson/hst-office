@@ -20,6 +20,7 @@ PATCH = "hst-light-appearance-default.patch"
 COMMON = "officecfg/registry/schema/org/openoffice/Office/Common.xcs"
 UI = "officecfg/registry/data/org/openoffice/Office/UI.xcu"
 APP = "desktop/source/app/app.cxx"
+SFX = "sfx2/source/appl/appserv.cxx"
 
 
 def text():
@@ -44,11 +45,11 @@ class Series(unittest.TestCase):
         later = names[names.index(PATCH) + 1:]
         for name in later:
             body = (PATCHES / name).read_text(encoding="utf-8")
-            for path in (COMMON, UI, APP):
+            for path in (COMMON, UI, APP, SFX):
                 self.assertNotIn("+++ b/" + path, body, "%s changes %s again" % (name, path))
 
-    def test_touches_only_the_two_defaults_and_the_startup(self):
-        self.assertEqual(re.findall(r"^\+\+\+ b/(\S+)", text(), re.M), [COMMON, UI, APP])
+    def test_touches_only_the_two_defaults_the_startup_and_the_view_tab_button(self):
+        self.assertEqual(re.findall(r"^\+\+\+ b/(\S+)", text(), re.M), [COMMON, UI, APP, SFX])
 
 
 class Defaults(unittest.TestCase):
@@ -102,6 +103,15 @@ class Startup(unittest.TestCase):
         for header in ("#include <officecfg/Office/UI.hxx>", "#include <svtools/colorcfg.hxx>",
                        "#include <vcl/themecolors.hxx>"):
             self.assertIn(header, added(APP))
+
+
+class ViewTabButton(unittest.TestCase):
+    def test_first_press_switches_without_a_cached_theme_name(self):
+        patched = after(SFX)
+        name = patched.index("OUString sSchemeName = ThemeColors::GetThemeColors().GetThemeName();")
+        fallback = patched.index("if (sSchemeName.isEmpty())\n                sSchemeName = aEditableConfig.GetCurrentSchemeName();")
+        self.assertLess(name, fallback)
+        self.assertLess(fallback, patched.index("if (!pNewThemeArg)"))
 
 
 if __name__ == "__main__":
