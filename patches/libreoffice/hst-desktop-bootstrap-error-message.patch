@@ -16,9 +16,11 @@ box (Application::ShowNativeErrorBox: MessageBoxW on Windows, the VCL plugin's n
 the office runs headless, and the process ends with EXITHELPER_FATAL_ERROR (77). Nothing on that path uses a UNO
 service or a translated resource.
 
-gtk3/gtk4 (vcl/unx/gtk3/gtksys.cxx): GtkSalSystem::ShowNativeMessageBox initialises gtk first (EnsureInit). gtk is
-only initialised after Desktop::Init (AfterAppInit), and a box shown before that ended the process with "Gtk-ERROR:
-Can't create a GtkStyleContext without a display connection" (SIGTRAP) instead of showing the message.
+gtk3/gtk4 (vcl/unx/gtk3/gtksys.cxx): GtkSalSystem::ShowNativeMessageBox opens the display itself (gtk_init_check)
+when gtk is not initialised yet. gtk is initialised after Desktop::Init (AfterAppInit), and a box shown before that
+ended the process with "Gtk-ERROR: Can't create a GtkStyleContext without a display connection" instead of showing
+the message. The full initialisation (GtkInstance::EnsureInit) cannot be used there: it reads the product name from
+the configuration, the very service that is missing. Without any display the box is skipped (stderr has the text).
 
 License: modified upstream files keep their license (MPL-2.0).
 Test: tests/runtime/check-bootstrap-error-message.py (headless, URE_BOOTSTRAP to a missing file: exit 77, the
@@ -174,13 +176,23 @@ message on stderr, the log entry; the same profile without the variable still co
      try
 --- a/vcl/unx/gtk3/gtksys.cxx
 +++ b/vcl/unx/gtk3/gtksys.cxx
-@@ -299,6 +299,9 @@
+@@ -299,6 +299,19 @@
  
  void GtkSalSystem::ShowNativeMessageBox(const OUString& rTitle, const OUString& rMessage)
  {
-+    // HST Office: the box can be needed before gtk is initialised (AfterAppInit), for a start-up
-+    // failure in Desktop::Init; without a display connection gtk ends the process (Gtk-ERROR)
-+    GetGtkInstance()->EnsureInit();
++    // HST Office: the box can be needed before the office initialised gtk (AfterAppInit), for a
++    // start-up failure in Desktop::Init. Without a display connection gtk ends the process
++    // (Gtk-ERROR), and the full initialisation reads the configuration (the product name), which may
++    // be what failed; so open only the display here, and show nothing when there is none.
++    if (!gdk_display_get_default())
++    {
++#if GTK_CHECK_VERSION(4, 0, 0)
++        if (!gtk_init_check())
++#else
++        if (!gtk_init_check(nullptr, nullptr))
++#endif
++            return;
++    }
      OString aTitle (OUStringToOString (rTitle, RTL_TEXTENCODING_UTF8));
      OString aMessage (OUStringToOString (rMessage, RTL_TEXTENCODING_UTF8));
  
