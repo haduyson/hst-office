@@ -102,10 +102,10 @@ index 8a06901..a32073b 100644
      CppunitTest_sw_ooxmlencryption \
 diff --git a/sw/qa/extras/hst/hstpastekeepsourcelook.cxx b/sw/qa/extras/hst/hstpastekeepsourcelook.cxx
 new file mode 100644
-index 0000000..fe30a0b
+index 0000000..f74d5f6
 --- /dev/null
 +++ b/sw/qa/extras/hst/hstpastekeepsourcelook.cxx
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,161 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -186,6 +186,12 @@ index 0000000..fe30a0b
 +        pWrtShell->SelAll();
 +        rtl::Reference<SwDoc> xClpDoc(new SwDoc());
 +        xClpDoc->SetClipBoard(true);
++        // as Ctrl+C makes the clipboard document (SwTransferable): the source's styles and defaults
++        // first, so the clipboard holds the text as it looks in the source
++        const SwDoc& rSource = *pWrtShell->GetDoc();
++        xClpDoc->ReplaceCompatibilityOptions(rSource);
++        xClpDoc->ReplaceDefaults(rSource);
++        xClpDoc->ReplaceStyles(rSource, false);
 +        pWrtShell->Copy(*xClpDoc);
 +        return xClpDoc;
 +    }
