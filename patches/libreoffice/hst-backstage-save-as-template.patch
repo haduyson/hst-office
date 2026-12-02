@@ -102,10 +102,10 @@ index ede3549..5d7d8f2 100644
  #define STR_HST_BS_PRINT_MARGINS        NC_("STR_HST_BS_PRINT_MARGINS", "Change Page Margins")
 diff --git a/sfx2/qa/cppunit/hstbackstagetemplates.cxx b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
 new file mode 100644
-index 0000000..9a15b25
+index 0000000..4f9197d
 --- /dev/null
 +++ b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,119 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -125,6 +125,9 @@ index 0000000..9a15b25
 +#include <comphelper/propertyvalue.hxx>
 +#include <osl/file.hxx>
 +#include <sfx2/docfilt.hxx>
++#include <sfx2/doctempl.hxx>
++#include <com/sun/star/util/thePathSettings.hpp>
++#include <comphelper/processfactory.hxx>
 +
 +#include <algorithm>
 +#include <vector>
@@ -203,6 +206,18 @@ index 0000000..9a15b25
 +    OUString aListed = aURL;
 +    for (const BackstageTemplate& r : aAfter)
 +        aListed += "\n" + r.aTarget;
++    {
++        OUString aPaths;
++        util::thePathSettings::get(comphelper::getProcessComponentContext())
++                ->getPropertyValue(u"Template"_ustr)
++            >>= aPaths;
++        aListed += "\npaths: " + aPaths;
++        SfxDocumentTemplates aDocTemplates;
++        aListed += "\nregions: " + OUString::number(aDocTemplates.GetRegionCount());
++        for (sal_uInt16 n = 0; n < aDocTemplates.GetRegionCount(); ++n)
++            aListed += "\n " + aDocTemplates.GetFullRegionName(n) + " "
++                       + OUString::number(aDocTemplates.GetCount(n));
++    }
 +    CPPUNIT_ASSERT_MESSAGE(aListed.toUtf8().getStr(), std::any_of(aAfter.begin(), aAfter.end(), isOurs));
 +}
 +}
