@@ -17,7 +17,7 @@ Cả hai việc đã làm xong và chạy được trên bản build thật (Lin
 
 | Mức | Kết quả |
 |---|---|
-| CppUnit `CppunitTest_xmlsecurity_pdfsigning` (thêm `hstpdfedit.cxx`, 12 ca), build queue Linux `q261202-161646-668d` | Đạt (cả 44 ca của target). Ghép 10 và 100 ảnh. JPEG nằm nguyên byte trong PDF. EXIF 1/3/6/8 được PDFium vẽ đúng góc, cả khi giữ nguyên lẫn khi nén lại. PNG có alpha. Xóa, di chuyển, xoay, chèn trang trống, chèn trang từ PDF khác, trích trang. 8 loại tệp mã hóa vẫn còn `/Encrypt` sau khi lưu, còn mật khẩu người dùng thì vẫn phải nhập. Bit quyền. Tệp đã ký: byte cũ là tiền tố, chữ ký thành "một phần tài liệu". Lịch sử 20 bước. Ghi an toàn: kiểm tra hỏng thì tệp gốc không đổi, tệp chỉ đọc bị từ chối. |
+| CppUnit `CppunitTest_xmlsecurity_pdfsigning` (thêm `hstpdfedit.cxx`, 13 ca), build queue Linux `q261203-091725-b21e` | Đạt (cả 44 ca của target). Ghép 10 và 100 ảnh. JPEG nằm nguyên byte trong PDF. EXIF 1/3/6/8 được PDFium vẽ đúng góc, cả khi giữ nguyên lẫn khi nén lại. PNG có alpha. Xóa, di chuyển, xoay, chèn trang trống, chèn trang từ PDF khác, trích trang. 8 loại tệp mã hóa vẫn còn `/Encrypt` sau khi lưu, còn mật khẩu người dùng thì vẫn phải nhập. Bit quyền. Tệp đã ký: byte cũ là tiền tố, chữ ký thành "một phần tài liệu". Lịch sử 20 bước. Ghi an toàn: kiểm tra hỏng thì tệp gốc không đổi, tệp chỉ đọc bị từ chối. |
 | Đỏ rồi xanh | Lần chạy `q261202-145818-a102` đỏ đúng một ca: tệp RC4-40 bit (R2) không có quyền sửa vẫn mở được để sửa, vì R2 luôn bật bit 9–12. Đã sửa cách đọc quyền theo revision, lần sau xanh. Các test patch Python (`test_pdf_pages_images_patch.py`, `test_pdf_open.py`) đều đỏ trên bản cũ rồi xanh. |
 | Runtime Linux `tests/runtime/check-pdf-page-edit.py` (deb tham chiếu cộng overlay build) | Đạt 6/6. Tạo PDF từ 10 và 100 ảnh. Ảnh điện thoại EXIF 6 ra trang dọc, dấu ở góc phải trên. Xóa, di chuyển, xoay, chèn trống, chèn ảnh "như trang đang chọn", thay trang, hoàn tác/làm lại rồi Lưu ghi đè, ra 7 trang, trang 2 `rot 90`, không có tệp tạm sót lại. Trích 2 trang. Tệp AES-256 có mật khẩu người dùng sau khi lưu vẫn cần "mo". |
 | Mở bằng trình đọc khác | `pdfinfo` và `pdftoppm` (poppler) cùng `pypdf` ở chế độ strict đọc đúng mọi tệp kết quả (số trang, `/Rotate`, mã hóa). Máy không có `qpdf`, nên script tự chạy `qpdf --check` khi nào có. |
@@ -39,11 +39,25 @@ HST5 bị các agent khác giữ khóa suốt lúc chờ, nên chỉ chụp trê
 
 - Bản Linux dùng để chạy runtime là deb `feat_light-default-1.0.5` cộng overlay `pdfium,xmlsecurity` của nhánh này. Overlay không có `services.rdb`, nên dịch vụ `PdfFromImages` (đường đi từ hộp thoại mở của HST PDF khi chọn ảnh) chưa chạy được trên Linux. Phần Python của đường này có unit test, còn phần C++ đã chạy được trên Windows với MSI đầy đủ (xem mục ảnh nghiệm thu).
 - Trên Xvfb không có trình quản lý cửa sổ, cú nhấp chuột phải đầu tiên vào cửa sổ chưa được kích hoạt không mở menu. Sau một cú nhấp trái thì mở bình thường, và Shift+F10 cũng mở được. Đây là đặc điểm của Xvfb, không phải lỗi của tính năng.
-- Trang trích ra là một tài liệu PDF mới nên không có mật khẩu. Vì vậy tệp không cho phép sao chép nội dung (bit quyền 5) thì HST PDF từ chối trích và gợi ý "Lưu bản sao", vì bản sao vẫn giữ bảo vệ. Mở bằng mật khẩu chủ thì vẫn trích được. Bản thiết kế và trợ giúp F1 đều đã ghi rõ.
+- Trang trích ra là một tài liệu PDF mới nên không có mật khẩu. Tệp không cho phép sao chép nội dung (bit quyền 5) thì HST PDF từ chối trích và gợi ý "Lưu bản sao", vì bản sao vẫn giữ bảo vệ. Mở bằng mật khẩu chủ thì vẫn trích được. Tệp có bảo vệ mà cho phép sao chép thì HST PDF hỏi trước khi ghi: **Trích không mật khẩu** / **Lưu bản sao** / **Hủy** (mặc định Hủy). Bản thiết kế và trợ giúp F1 đều đã ghi rõ.
 - Sửa thêm một lỗi có từ trước: hộp nhập mật khẩu của HST PDF (khi mở tệp, khi nhập mật khẩu quyền lúc ký) đòi tối thiểu 5 ký tự, nên tệp PDF có mật khẩu ngắn không mở được. Nay nhận từ 1 ký tự. Trình xem cũng nhận mật khẩu truyền kèm lúc mở (`Password` trong MediaDescriptor).
+
+## Quyết định của chủ dự án (03/12/2026)
+
+- **D1, làm trong 1.0.5:** trước khi trích trang từ tệp có bảo vệ (mật khẩu hoặc quyền) mà vẫn cho phép sao chép, HST PDF hiện hộp xác nhận (Việt/Anh) nói rõ tệp mới không có mật khẩu, kèm gợi ý "Lưu bản sao" để giữ bảo vệ. Hộp xác nhận hiện trước hộp chọn nơi lưu, và chưa có gì được ghi. Lệnh dispatch `HSTPdfExtractPages` nhận `Unprotected=true` cho trường hợp script đã tự xác nhận. Bài kiểm:
+  - CppUnit `testExtractionNeedsCopyPermission`, dùng mẫu mới `hst-encrypted-no-copy` (AES-128, cho sửa trang nhưng cấm sao chép, mật khẩu chủ "chu");
+  - `isEncrypted()` được kiểm trên 8 loại tệp mã hóa và trên tệp thường;
+  - test Python `test_extraction_guards_the_protection` kiểm thứ tự: chặn, rồi hỏi, rồi mới chọn tệp và ghi. Test này đỏ trên patch cũ, xanh trên patch mới;
+  - cảnh 5 và 6 của `check-windows-pdf-page-edit.py`.
+- **D2:** giữ nút **Lưu** luôn hiện, mờ khi chưa có thay đổi (như hiện tại, không đổi mã).
+- **D3:** gộp/tách PDF dời sang 1.0.6.
+
+## Kế hoạch 1.0.6 (HST PDF)
+
+- **Gộp:** lệnh "Chèn tệp PDF" (trước/sau trang chọn, đầu/cuối) trên nút công cụ và menu trang, dùng `PdfPageEditor::insertPagesFrom` đã có. Tệp nguồn có mật khẩu thì hỏi mật khẩu. Tệp nguồn cấm sao chép thì từ chối, giống luật trích trang.
+- **Tách:** "Tách tệp" theo mỗi N trang, theo khoảng trang, hoặc mỗi trang một tệp. Tên tệp theo mẫu "<tên> - trang a-b". Tệp có bảo vệ dùng cùng hộp xác nhận D1.
+- **Kiểm thử:** CppUnit cho gộp tệp mã hóa, tệp đã ký (ghi gia tăng) và tách 100 trang; ảnh nghiệm thu Windows ở 100 % và 125 %; cập nhật trợ giúp F1.
 
 ## Câu hỏi còn mở
 
-1. Có cần gộp/tách tệp PDF ngay ở 1.0.5 không? Hiện "Chèn trang từ PDF khác" mới có ở lõi (`insertPagesFrom`) và đang dùng cho chèn ảnh; chưa có lệnh "Chèn tệp PDF…" hay "Tách" trên giao diện.
-2. Tôi đã chọn chặn trích khi tệp cấm sao chép nội dung. Tệp có mật khẩu mở nhưng cho phép sao chép thì vẫn trích ra tệp không mật khẩu. Chủ dự án có muốn hỏi thêm một câu xác nhận trong trường hợp này không?
-3. Nút **Lưu** đang ở nhóm Mở/In/Lưu bản sao của thanh công cụ. Chủ dự án có muốn nút này chỉ hiện khi có thay đổi không? Hiện nút luôn hiện nhưng bị làm mờ khi chưa có gì để lưu.
+Không còn câu hỏi nào: cả ba câu đã được chủ dự án trả lời (xem mục Quyết định).

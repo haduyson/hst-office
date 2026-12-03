@@ -10,7 +10,7 @@ Ngày 02/12/2026. Phạm vi do chủ dự án duyệt (plan 261202-1125, Nhóm 5
 
 ## Đối chiếu với HST PDF bản Rust (1.1.x, chỉ đọc UX)
 
-- Có thao tác trang: Xoay trái/phải, Xoá trang, Chèn trang trống, Chèn từ tệp, Trích trang, Gộp/Tách; Hoàn tác Ctrl+Z, Làm lại Ctrl+Y/Ctrl+Shift+Z (tối đa 20 bước, 512 MiB); tệp đã ký: hỏi xác nhận, ghi gia tăng nên chữ ký báo "có thay đổi sau khi ký"; tệp bị cấm sửa thì từ chối kèm lý do.
+- Có thao tác trang: Xoay trái/phải, Xoá trang, Chèn trang trống, Chèn từ tệp, Trích trang (Gộp/Tách dời sang 1.0.6); Hoàn tác Ctrl+Z, Làm lại Ctrl+Y/Ctrl+Shift+Z (tối đa 20 bước, 512 MiB); tệp đã ký: hỏi xác nhận, ghi gia tăng nên chữ ký báo "có thay đổi sau khi ký"; tệp bị cấm sửa thì từ chối kèm lý do.
 - Chưa có "tạo PDF từ ảnh" (chỉ có kế hoạch). Chèn ảnh ở bản Rust là đặt ảnh lên trang, khác với yêu cầu ở đây (ảnh thành trang mới).
 - 1.0.5 dùng cùng nhãn và cùng quy tắc (tên lệnh, 20 bước/512 MiB, cảnh báo chữ ký, ghi gia tăng cho tệp đã ký) để hai bản không lệch nhau. Không chép mã.
 
