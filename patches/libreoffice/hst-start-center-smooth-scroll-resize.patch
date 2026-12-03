@@ -96,7 +96,7 @@ is centred on its capitals.
  #include <vcl/event.hxx>
  #include <vcl/hst/designtokens.hxx>
  #include <vcl/hst/drawhelpers.hxx>
-@@ -495,6 +498,59 @@
+@@ -495,6 +498,61 @@
      CPPUNIT_ASSERT_EQUAL(aBefore[1], focused().second);
  }
  
@@ -127,7 +127,9 @@ is centred on its capitals.
 +    const auto showing = [this](sal_Int64 nIndex) {
 +        return (item(u"Recent documents", nIndex)->getAccessibleStateSet() & AccessibleStateType::SHOWING) != 0;
 +    };
-+    const OString aList = "rows " + OString::number(nRows) + ", list at " + OString::number(aRows.Left()) + ","
++    const OString aList = "history " + OString::number(SvtHistoryOptions::GetList(EHistoryType::PickList).size())
++                          + ", first file " + aFiles.front()->GetURL().toUtf8() + ", rows " + OString::number(nRows)
++                          + ", list at " + OString::number(aRows.Left()) + ","
 +                          + OString::number(aRows.Top()) + " " + OString::number(aRows.GetWidth()) + "x"
 +                          + OString::number(aRows.GetHeight());
 +    CPPUNIT_ASSERT_MESSAGE(aList.getStr(), nRows > 1 && showing(0) && !showing(nRows - 1));
@@ -156,7 +158,7 @@ is centred on its capitals.
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testClearListWithFocusedFile)
  {
      // Clearing the recent documents while a lower row has the focus empties the table; the focused
-@@ -962,6 +1018,106 @@
+@@ -962,6 +1020,106 @@
      CPPUNIT_ASSERT_EQUAL(0, nStray);
  }
  
@@ -263,7 +265,7 @@ is centred on its capitals.
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCachesBounded)
  {
      // a window resized through many sizes shapes many texts and blurs many shadows: the caches keep
-@@ -973,24 +1129,123 @@
+@@ -973,24 +1131,123 @@
      CPPUNIT_ASSERT_GREATER(size_t(0), scene::GetCacheSizes().nRuns);
  
      const tools::Rectangle aAll(Point(0, 0), Size(120, 120));
