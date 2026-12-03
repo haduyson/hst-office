@@ -235,14 +235,14 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
 +
 +::hst::titlebar::Hit HstStartCenterCanvas::TitleBarHit(const Point& rPos) const
 +{
-+    using namespace ::hst::titlebar;
++    namespace tb = ::hst::titlebar;
 +    if (!mbOwnTitleBar || !maLayout.aTitleBar.Contains(rPos))
-+        return Client;
-+    const Hit aButtons[3] = { MinButton, MaxButton, CloseButton };
++        return tb::Client;
++    const tb::Hit aButtons[3] = { tb::MinButton, tb::MaxButton, tb::CloseButton };
 +    for (int i = 0; i < 3; ++i)
 +        if (maLayout.aCaptionButtons[i].Contains(rPos))
 +            return aButtons[i];
-+    return Caption;
++    return tb::Caption;
 +}
 +
 +void HstStartCenterCanvas::SetCaptionButtons(::hst::titlebar::Hit eHot, ::hst::titlebar::Hit ePressed)
@@ -357,12 +357,12 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
 +{
 +    // the Windows 11 caption buttons: a 10 px glyph of one pixel lines, a light fill under the
 +    // pointer, red under the pointer for close
-+    using namespace ::hst::titlebar;
++    namespace tb = ::hst::titlebar;
 +    const tools::Rectangle& rBox = maLayout.aCaptionButtons[nButton];
-+    const Hit eButton = nButton == 0 ? MinButton : nButton == 1 ? MaxButton : CloseButton;
++    const tb::Hit eButton = nButton == 0 ? tb::MinButton : nButton == 1 ? tb::MaxButton : tb::CloseButton;
 +    const bool bHot = meHotButton == eButton;
 +    const bool bPressed = mePressedButton == eButton;
-+    const bool bClose = eButton == CloseButton;
++    const bool bClose = eButton == tb::CloseButton;
 +    Color aGlyph = maPalette.aText;
 +    if (bClose && (bHot || bPressed))
 +    {
@@ -388,12 +388,12 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
 +        aPolygon.setClosed(bClosed);
 +        rPainter.StrokePolygon(aPolygon, aGlyph, fLine);
 +    };
-+    if (eButton == MinButton)
++    if (eButton == tb::MinButton)
 +    {
 +        const double fMid = std::floor(fY + fSize / 2) + fLine / 2;
 +        stroke({ { fX, fMid }, { fX + fSize, fMid } }, false);
 +    }
-+    else if (eButton == MaxButton && IsMaximized(*this))
++    else if (eButton == tb::MaxButton && tb::IsMaximized(*this))
 +    {
 +        // restore: a square with a second one behind it, up and to the right
 +        const double fBack = std::round(2 * fScale);
@@ -404,7 +404,7 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
 +                 { fX + fFront, fY + fFront } },
 +               false);
 +    }
-+    else if (eButton == MaxButton)
++    else if (eButton == tb::MaxButton)
 +        stroke({ { fX, fY }, { fX + fSize, fY }, { fX + fSize, fY + fSize }, { fX, fY + fSize } }, true);
 +    else
 +    {
