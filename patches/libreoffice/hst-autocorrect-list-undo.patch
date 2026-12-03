@@ -11,7 +11,7 @@ Test: make CppunitTest_sw_core_doc.
 ---
 --- a/sw/qa/core/doc/doc.cxx
 +++ b/sw/qa/core/doc/doc.cxx
-@@ -1513,6 +1513,117 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testRegisteredDatabaseFormLoadsOnlyAfterLink
+@@ -1513,6 +1513,120 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testRegisteredDatabaseFormLoadsOnlyAfterLink
      CPPUNIT_ASSERT(xLoadable->isLoaded());
  }
  
@@ -45,10 +45,13 @@ Test: make CppunitTest_sw_core_doc.
 +        SvxSwAutoFormatFlags& rFlags = SvxAutoCorrCfg::Get().GetAutoCorrect()->GetSwFlags();
 +        rFlags.bSetNumRule = bAutoList;
 +        rFlags.bSetNumRuleAfterSpace = false;
++        // Writer formats with its own copy of the flags, as after the AutoCorrect dialog
++        SwEditShell::SetAutoFormatFlags(&rFlags);
 +    }
 +    ~AutoListWhileTypingGuard()
 +    {
 +        SvxAutoCorrCfg::Get().GetAutoCorrect()->GetSwFlags() = m_aOldFlags;
++        SwEditShell::SetAutoFormatFlags(&m_aOldFlags);
 +        SvxAutoCorrCfg::Get().SetAutoFormatByInput(m_bOldByInput);
 +    }
 +};

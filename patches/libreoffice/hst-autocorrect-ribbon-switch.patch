@@ -2,7 +2,9 @@ HST Office: Review > Proofing > "Tự sửa" switches lists made while typing an
 
 - .uno:HstAutoListWhileTyping (FN_HST_AUTO_LIST_WHILE_TYPING): AutoCorrect's "Bulleted and numbered lists" option
   (Writer/AutoFunction/Format/ByInput/ApplyNumbering/Enable) on or off, kept in the user profile through
-  SvxAutoCorrCfg like the AutoCorrect dialog keeps it; its state is the option, so the dialog and the switch agree.
+  SvxAutoCorrCfg like the AutoCorrect dialog keeps it, and copied into Writer's own AutoFormat flags
+  (SwEditShell::SetAutoFormatFlags, which typing uses) as the dialog does; its state is the option, so the dialog
+  and the switch agree.
   The default is not changed (off, as LibreOffice).
 - Writer ribbon, Review > Proofing: an "AutoCorrect" menu button (cmd/sc_autocorrectdlg) with AutoCorrect Options
   (.uno:AutoCorrectDlg), AutoFormat As You Type (.uno:OnlineAutoFormat) and Automatic Bulleted and Numbered Lists
@@ -54,7 +56,7 @@ Test: make CppunitTest_sw_core_doc; scripts/patches/ribbon_v3_tree_check.py (dat
  
  /// Covers sw/source/core/doc/ fixes.
  class SwCoreDocTest : public SwModelTestBase
-@@ -1624,6 +1628,46 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoBulletUndoKeepsTypedText)
+@@ -1627,6 +1631,53 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoBulletUndoKeepsTypedText)
      ErrorRegistry::Reset();
  }
  
@@ -78,6 +80,7 @@ Test: make CppunitTest_sw_core_doc; scripts/patches/ribbon_v3_tree_check.py (dat
 +
 +    // Then the AutoCorrect option is off, kept in the user profile, and shown as off:
 +    CPPUNIT_ASSERT(!SvxAutoCorrCfg::Get().GetAutoCorrect()->GetSwFlags().bSetNumRule);
++    CPPUNIT_ASSERT(!SwEditShell::GetAutoFormatFlags()->bSetNumRule);
 +    CPPUNIT_ASSERT(!officecfg::Office::Writer::AutoFunction::Format::ByInput::ApplyNumbering::Enable::get());
 +    rBindings.QueryState(FN_HST_AUTO_LIST_WHILE_TYPING, pState);
 +    pBool = dynamic_cast<const SfxBoolItem*>(pState.get());
@@ -94,7 +97,13 @@ Test: make CppunitTest_sw_core_doc; scripts/patches/ribbon_v3_tree_check.py (dat
 +    // When it is turned on again, the profile follows:
 +    dispatchCommand(mxComponent, u".uno:HstAutoListWhileTyping"_ustr, {});
 +    CPPUNIT_ASSERT(SvxAutoCorrCfg::Get().GetAutoCorrect()->GetSwFlags().bSetNumRule);
++    CPPUNIT_ASSERT(SwEditShell::GetAutoFormatFlags()->bSetNumRule);
 +    CPPUNIT_ASSERT(officecfg::Office::Writer::AutoFunction::Format::ByInput::ApplyNumbering::Enable::get());
++    pWrtShell->EndOfSection();
++    lcl_typeIntoEditWin(rEditWin, u"\n2. def\n");
++    pWrtShell->Up(/*bSelect=*/false);
++    CPPUNIT_ASSERT_MESSAGE("no list after the switch was turned on",
++                           pWrtShell->GetCursor()->GetPointNode().GetTextNode()->GetNumRule());
 +    ErrorRegistry::Reset();
 +}
 +
@@ -145,7 +154,7 @@ Test: make CppunitTest_sw_core_doc; scripts/patches/ribbon_v3_tree_check.py (dat
  [
 --- a/sw/source/uibase/shells/textsh1.cxx
 +++ b/sw/source/uibase/shells/textsh1.cxx
-@@ -1574,6 +1574,28 @@ void SwTextShell::Execute(SfxRequest &rReq)
+@@ -1574,6 +1574,30 @@ void SwTextShell::Execute(SfxRequest &rReq)
              }
          }
          break;
@@ -162,6 +171,8 @@ Test: make CppunitTest_sw_core_doc; scripts/patches/ribbon_v3_tree_check.py (dat
 +            if (bSet != rFlags.bSetNumRule)
 +            {
 +                rFlags.bSetNumRule = bSet;
++                // the typing in Writer formats with its own copy of the flags (as after the dialog)
++                SwEditShell::SetAutoFormatFlags(&rFlags);
 +                rACfg.SetModified();
 +                rACfg.Commit();
 +                GetView().GetViewFrame().GetBindings().Invalidate(nSlot);
@@ -174,7 +185,7 @@ Test: make CppunitTest_sw_core_doc; scripts/patches/ribbon_v3_tree_check.py (dat
          case FN_AUTO_CORRECT:
          {
              // At first set to blank as default.
-@@ -3858,6 +3880,15 @@ void SwTextShell::GetState( SfxItemSet &rSet )
+@@ -3858,6 +3882,15 @@ void SwTextShell::GetState( SfxItemSet &rSet )
                  rSet.Put( SfxBoolItem( nWhich, SvxAutoCorrCfg::Get().IsAutoFormatByInput() ));
              }
              break;
