@@ -1,0 +1,198 @@
+HST Office: a broken UNO bootstrap ends the start with a message in Vietnamese and English, not a silent abort (desktop).
+
+When the bootstrap/URE files are damaged or missing, for example URE_BOOTSTRAP pointing to a file that does not
+exist, the service manager is built without the configuration service. Desktop::Init caught only a failure of the
+service manager creation; the first configuration read after it
+(officecfg::Setup::Office::OfficeRestartInProgress::get) threw DeploymentException ("component context fails to
+supply service com.sun.star.configuration.ReadWriteAccess") that nothing caught: std::terminate, abort, on Windows
+fail-fast 0xc0000409 with no message at all (1.0.4 and 1.0.5-rc alike).
+
+The safe mode checks and those first configuration reads now run in a try block. Their failure, and a failure of
+the service manager creation (whose upstream message box needs translated resources, that is the configuration),
+go to HstStartupFailure: a fixed message in Vietnamese and English (start-up files damaged or missing, reinstall;
+remove URE_BOOTSTRAP when it is set) with the exception text as detail. It is written to stderr and to the HST log
+(<UserInstallation>/user/hst-office/hst-office.log, "<UTC> ERROR startup: ..."), shown in the system's own message
+box (Application::ShowNativeErrorBox: MessageBoxW on Windows, the VCL plugin's native box on Linux and macOS) unless
+the office runs headless, and the process ends with EXITHELPER_FATAL_ERROR (77). Nothing on that path uses a UNO
+service or a translated resource.
+
+gtk3/gtk4 (vcl/unx/gtk3/gtksys.cxx): GtkSalSystem::ShowNativeMessageBox opens the display itself (gtk_init_check)
+when gtk is not initialised yet. gtk is initialised after Desktop::Init (AfterAppInit), and a box shown before that
+ended the process with "Gtk-ERROR: Can't create a GtkStyleContext without a display connection" instead of showing
+the message. The full initialisation (GtkInstance::EnsureInit) cannot be used there: it reads the product name from
+the configuration, the very service that is missing. Without any display the box is skipped (stderr has the text).
+
+License: modified upstream files keep their license (MPL-2.0).
+Test: tests/runtime/check-bootstrap-error-message.py (headless, URE_BOOTSTRAP to a missing file: exit 77, the
+message on stderr, the log entry; the same profile without the variable still converts a document), on Linux with
+--instdir and on Windows with --install.
+---
+--- a/desktop/source/app/app.cxx
++++ b/desktop/source/app/app.cxx
+@@ -34,6 +34,7 @@
+ 
+ #include <sal/config.h>
+ 
++#include <cstdio>
+ #include <cstdlib>
+ #include <iostream>
+ #include <string_view>
+@@ -108,6 +109,7 @@
+ #include <officecfg/Setup.hxx>
+ #include <osl/file.hxx>
+ #include <osl/process.h>
++#include <osl/time.h>
+ #include <rtl/byteseq.hxx>
+ #include <unotools/pathoptions.hxx>
+ #if !ENABLE_WASM_STRIP_PINGUSER
+@@ -425,6 +427,72 @@
+     _exit(EXITHELPER_FATAL_ERROR);
+ }
+ 
++// HST Office: appends "<UTC time> ERROR startup: <message>" to the HST log of the profile
++// (<UserInstallation>/user/hst-office/hst-office.log, the format of HST's other components).
++// Uses only the bootstrap ini and the file system, never UNO; a failure only loses the entry.
++void HstLogStartupFailure(const OUString& rMessage)
++{
++    OUString aUserInstallation;
++    const utl::Bootstrap::PathStatus eStatus = utl::Bootstrap::locateUserInstallation(aUserInstallation);
++    if (eStatus != utl::Bootstrap::PATH_EXISTS && eStatus != utl::Bootstrap::PATH_VALID)
++        return;
++    const OUString aDir = aUserInstallation + "/user/hst-office";
++    osl::Directory::createPath(aDir); // E_EXIST when the folder is there already
++    osl::File aLog(aDir + "/hst-office.log");
++    osl::FileBase::RC eRC = aLog.open(osl_File_OpenFlag_Write | osl_File_OpenFlag_Create);
++    if (eRC == osl::FileBase::E_EXIST)
++    {
++        eRC = aLog.open(osl_File_OpenFlag_Write);
++        if (eRC == osl::FileBase::E_None)
++            eRC = aLog.setPos(osl_Pos_End, 0);
++    }
++    if (eRC != osl::FileBase::E_None)
++        return;
++    TimeValue aNow;
++    oslDateTime aTime;
++    char aStamp[32] = "";
++    if (osl_getSystemTime(&aNow) && osl_getDateTimeFromTimeValue(&aNow, &aTime))
++        std::snprintf(aStamp, sizeof(aStamp), "%04d-%02d-%02dT%02d:%02d:%02dZ",
++                      static_cast<int>(aTime.Year), static_cast<int>(aTime.Month),
++                      static_cast<int>(aTime.Day), static_cast<int>(aTime.Hours),
++                      static_cast<int>(aTime.Minutes), static_cast<int>(aTime.Seconds));
++    const OString aLine = OString(aStamp) + " ERROR startup: "
++                          + OUStringToOString(rMessage.replace('\n', ' '), RTL_TEXTENCODING_UTF8)
++                          + "\n";
++    sal_uInt64 nWritten = 0;
++    aLog.write(aLine.getStr(), aLine.getLength(), nWritten);
++    aLog.close();
++}
++
++// HST Office: the office cannot start because its UNO bootstrap (URE_BOOTSTRAP, fundamental.ini /
++// fundamentalrc, the service registries) or the configuration service is damaged or missing.
++// Before, the exception escaped Desktop::Init and the process aborted without a word (Windows:
++// fail-fast 0xc0000409). No UNO service and no translated resource can be used at that point, so
++// the message is in Vietnamese and English here; it goes to stderr and the HST log, to the
++// system's own message box unless the office runs headless, and the process ends with
++// EXITHELPER_FATAL_ERROR (77).
++[[noreturn]] void HstStartupFailure(const OUString& rDetail)
++{
++    OUString aMessage(
++        u"HST Office không khởi động được: các tệp khởi động của chương trình (bootstrap/URE) "
++        "bị hỏng hoặc bị thiếu. Hãy cài lại HST Office.\n"
++        "HST Office cannot start: its start-up files (bootstrap/URE) are damaged or missing. "
++        "Please reinstall HST Office."_ustr);
++    const char* pUreBootstrap = std::getenv("URE_BOOTSTRAP");
++    if (pUreBootstrap && *pUreBootstrap)
++        aMessage += u"\n\nBiến môi trường URE_BOOTSTRAP đang được đặt; hãy xóa biến này rồi thử lại.\n"
++                    "The URE_BOOTSTRAP environment variable is set; remove it and try again."_ustr;
++    if (!rDetail.isEmpty())
++        aMessage += u"\n\nChi tiết / Details: "_ustr + rDetail;
++
++    std::cerr << "HST Office: " << aMessage << std::endl;
++    HstLogStartupFailure(aMessage);
++    if (!Desktop::GetCommandLineArgs().IsHeadless())
++        Application::ShowNativeErrorBox(u"HST Office - Lỗi khởi động / Start-up error"_ustr,
++                                        aMessage);
++    _exit(EXITHELPER_FATAL_ERROR);
++}
++
+ }
+ 
+ CommandLineArgs& Desktop::GetCommandLineArgs()
+@@ -509,29 +577,38 @@
+     }
+     catch (css::uno::Exception & e)
+     {
+-        HandleBootstrapErrors( BE_UNO_SERVICEMANAGER, e.Message );
+-        std::abort();
++        // HST Office: the upstream message box needs translated resources, that is the configuration
++        HstStartupFailure(e.Message);
+     }
+ 
+     // Check whether troubleshoot mode is enabled
+     const CommandLineArgs& rCmdLineArgs = GetCommandLineArgs();
+-    // Check if we are restarting from troubleshoot mode - in that case we don't want to enter it again
+-    if (sfx2::SafeMode::hasRestartFlag())
+-        sfx2::SafeMode::removeRestartFlag();
+-    else if (rCmdLineArgs.IsSafeMode() || sfx2::SafeMode::hasFlag())
+-        Application::EnableSafeMode();
+-
+-    // When we are in SafeMode we need to do changes before the configuration
+-    // gets read (langselect::prepareLocale() by UNO API -> Components::Components)
+-    // This may prepare SafeMode or restore from it by moving data in
+-    // the UserConfiguration directory
+-    comphelper::BackupFileHelper::reactOnSafeMode(Application::IsSafeModeEnabled());
++    // HST Office: the first configuration reads; with a broken UNO bootstrap the service manager
++    // has no configuration service and they throw (DeploymentException)
++    try
++    {
++        // Check if we are restarting from troubleshoot mode - in that case we don't want to enter it again
++        if (sfx2::SafeMode::hasRestartFlag())
++            sfx2::SafeMode::removeRestartFlag();
++        else if (rCmdLineArgs.IsSafeMode() || sfx2::SafeMode::hasFlag())
++            Application::EnableSafeMode();
++
++        // When we are in SafeMode we need to do changes before the configuration
++        // gets read (langselect::prepareLocale() by UNO API -> Components::Components)
++        // This may prepare SafeMode or restore from it by moving data in
++        // the UserConfiguration directory
++        comphelper::BackupFileHelper::reactOnSafeMode(Application::IsSafeModeEnabled());
+ 
+-    // tdf117100: do not try to re-install extensions after the requested restart
+-    if (officecfg::Setup::Office::OfficeRestartInProgress::get())
++        // tdf117100: do not try to re-install extensions after the requested restart
++        if (officecfg::Setup::Office::OfficeRestartInProgress::get())
++        {
++            if (!officecfg::Office::Common::Misc::FirstRun::get())
++                GetCommandLineArgs().RemoveFilesFromOpenListEndingWith(u".oxt"_ustr);
++        }
++    }
++    catch (const css::uno::Exception& e)
+     {
+-        if (!officecfg::Office::Common::Misc::FirstRun::get())
+-            GetCommandLineArgs().RemoveFilesFromOpenListEndingWith(u".oxt"_ustr);
++        HstStartupFailure(e.Message);
+     }
+ 
+     try
+--- a/vcl/unx/gtk3/gtksys.cxx
++++ b/vcl/unx/gtk3/gtksys.cxx
+@@ -299,6 +299,19 @@
+ 
+ void GtkSalSystem::ShowNativeMessageBox(const OUString& rTitle, const OUString& rMessage)
+ {
++    // HST Office: the box can be needed before the office initialised gtk (AfterAppInit), for a
++    // start-up failure in Desktop::Init. Without a display connection gtk ends the process
++    // (Gtk-ERROR), and the full initialisation reads the configuration (the product name), which may
++    // be what failed; so open only the display here, and show nothing when there is none.
++    if (!gdk_display_get_default())
++    {
++#if GTK_CHECK_VERSION(4, 0, 0)
++        if (!gtk_init_check())
++#else
++        if (!gtk_init_check(nullptr, nullptr))
++#endif
++            return;
++    }
+     OString aTitle (OUStringToOString (rTitle, RTL_TEXTENCODING_UTF8));
+     OString aMessage (OUStringToOString (rMessage, RTL_TEXTENCODING_UTF8));
+ 
