@@ -101,7 +101,64 @@ Lần thử đầu trên Windows bị lỗi kiểu PyUNO (phải gửi mục dư
 
 **Quy ước khóa mới.** Kịch bản `hst-ui-run.sh` (trong scratchpad) giữ cả khóa console lẫn khóa `desktop-lock.ps1`. Nếu hết thời gian chờ mà chưa có đủ hai khóa thì DỪNG và không chạy gì. Mọi lượt chạy giao diện sau quyết định này đều đi qua kịch bản đó.
 
-### Câu hỏi thêm cho chủ dự án
+### Câu hỏi đã gửi chủ dự án (đã có trả lời bên dưới)
 - Có làm tiếp bước 2–4 của B1 (khoảng 12–18 ngày công) trong 1.0.5 không, hay dời sang 1.0.6?
 - Hình nằm dưới khoảng hở đầu tiên: khóa thao tác, hay tự chuyển về Thường khi chọn hình?
 - Có lưu chế độ Bố trí trang vào tệp theo từng trang tính không? Hiện tại thì không lưu.
+
+## Nghiệm thu cuối (03/12)
+
+- Linux: `CppunitTest_sc_hst_page_layout` PASS (q261202-225325-a24c). `CppunitTest_sc_hst_view_mode` PASS (q261203-084407-f65d).
+- Windows HST5, bản dựng thật q261202-231157-03a4 (commit 72277972), cài bằng `msiexec /a`, giao diện sáng. Mọi lượt chạy đều giữ cả khóa console lẫn desktop-lock:
+  - 100 %: 18/18 PASS.
+  - 125 %: 18/18 PASS.
+  - Hồ sơ có thanh trạng thái đã tùy biến, ở 100 %: 19/19 PASS. Ba nút được thêm đúng một lần, trái thanh thu phóng; ô phần trăm vẫn ở chỗ người dùng đặt.
+  - Cùng hồ sơ đó ở 125 %: 19/19 PASS.
+  - Các kiểm tra gồm: ba chế độ (kể cả gõ ô trong Bố trí trang và quay về từ màn xem trước), Xem ▸ Bố trí trang, nút Ghi macro trong Nhà phát triển ▸ Mã, thẻ Nhà phát triển ẩn/hiện, Chèn ▾, Vùng in, menu ngắt trang.
+- Ảnh: `plans/reports/assets/sheets-developer-views/win-s1-{100,125}-*.png` và `win-s1-custom-statusbar.png`.
+
+## Quyết định của chủ dự án (03/12)
+
+Chủ dự án duyệt toàn bộ đề xuất:
+- 1.0.5 giao bước 1 của Bố trí trang. Ghi chú phát hành phải nói rõ đây là bước đầu.
+- Bước 2–4 làm ở 1.0.6.
+- Khi người dùng chọn một hình nằm dưới khoảng hở giữa các trang, chương trình tự chuyển về chế độ Thường.
+- Việc lưu chế độ Bố trí trang vào tệp theo từng trang tính (như `view="pageLayout"` của Excel) làm ở một bước sau 1.0.6.
+
+## Kế hoạch 1.0.6: Bố trí trang, bước 2–4
+
+Các số dòng dưới đây lấy từ cây upstream 26.8.3.1, thư mục `sc/source/ui/`.
+
+**Bước 2: khoảng hở dọc, lề và dải đầu/chân trang (5–7 ngày công).**
+- Thêm lớp trợ giúp `ScHstPageLayout`, do ScTabView giữ. Lớp này dựng từ `ScPageBreakData` (`GetPageEndY`) và kích thước giấy, lề, chiều cao đầu/chân trang lấy từ kiểu trang.
+- Lớp trả về phần bù pixel (đơn điệu) cho mỗi hàng: khoảng hở, lề dưới, dải chân trang, lề trên, dải đầu trang. Ngoài ra có một lề trái cố định và vùng xám bên phải trang giấy.
+- Các chỗ cần nối vào lớp này:
+  - `ScViewData::GetScrPos` (view/viewdata.cxx:2581) và `GetPosFromPixel` (:3000);
+  - `CellsAtY` (:2888) và `PrevCellsY` (:2940);
+  - `ScHeaderControl::GetScrPos` (view/hdrcont.cxx:207);
+  - `ScGridWindow::Draw` (view/gridwin4.cxx:452): vẽ từng trang một, giống `ScPrintFunc::PrintArea`.
+- Dải đầu/chân trang hiển thị chữ ở dạng chỉ đọc. Khi ở chế độ này thì tắt cố định và chia ngăn, như Excel.
+- Hình và biểu đồ: theo quyết định của chủ dự án, khi người dùng chọn một hình nằm dưới khoảng hở đầu tiên thì chương trình tự chuyển về Thường. Hook vào chỗ đổi vùng chọn của lớp vẽ.
+- Rủi ro:
+  - Có 110 chỗ gọi GetScrPos. Phép ánh xạ phải đơn điệu và nhất quán ở mọi chỗ, nếu không con trỏ, vùng chọn, ô điền và cuộn sẽ bị lệch.
+  - Lớp vẽ chỉ có một gốc MapMode tuyến tính (view/gridwin3.cxx:346), nên hình sẽ lệch khỏi ô bên dưới khoảng hở. Việc tự chuyển về Thường giảm rủi ro này nhưng không xoá hẳn.
+  - Ô gộp hoặc vùng chọn vắt qua khoảng hở; trang tính viết từ phải sang trái; tỉ lệ in khác 100 % (kích thước giấy phải chia cho tỉ lệ in).
+- Nghiệm thu: ranh giới trang khớp với xem trước khi in, trang nào ra trang nấy, trên 5 tệp thật, ở 100 % và 125 %.
+
+**Bước 3: sửa đầu/chân trang, trang trống (3–4 ngày công).**
+- Bấm vào dải đầu hoặc chân trang thì mở `ScHFEditDlg` qua `SID_HFEDIT` (docshell/docsh4.cxx:2263, 2371), thêm một đối số chỉ phần trái/giữa/phải và đầu hay chân.
+- `ScHFEditPage` cần thêm hàm đặt tiêu điểm vào phần vừa bấm. Hiện nó luôn đặt tiêu điểm ở ô bên trái (pagedlg/scuitphfedit.cxx:150).
+- Vẽ trang trống "Bấm để thêm dữ liệu" bên dưới vùng đã dùng.
+- Rủi ro: kiểu trang dùng chung cho mọi trang tính cùng kiểu, nên khi sửa đầu/chân trang người dùng phải được báo điều này, như Excel.
+
+**Bước 4: thước (3–4 ngày công).**
+- Hai cửa sổ mảnh (ngang và dọc) do ScTabView bố trí khi đổi kích thước. Vạch chia lấy từ `ScHstPageLayout`, tính theo đơn vị đo của người dùng.
+- Thước chỉ đọc; lề vẫn chỉnh trong hộp thoại Trang.
+- Rủi ro: tiêu đề hàng/cột và thanh công thức bị dịch chỗ ở 125 %, và phải kiểm cả kiểu viết từ phải sang trái.
+
+**Sau 1.0.6:**
+- Lưu chế độ Bố trí trang theo từng trang tính (đọc và ghi `view="pageLayout"` của sheetView trong XLSX, cùng cài đặt ODS).
+- Khoảng hở ngang giữa các cột trang.
+- Sửa đầu/chân trang ngay trên trang.
+
+**Tổng ước tính bước 2–4:** khoảng 12–18 ngày công. Đây là ước tính, chưa đo.
