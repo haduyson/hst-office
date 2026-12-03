@@ -37,10 +37,10 @@ index 547f050..18f6857 100644
      UnpackedTarball/pdfium/fpdfsdk/fpdf_text \
      UnpackedTarball/pdfium/fpdfsdk/fpdf_view \
 diff --git a/translations/source/vi/xmlsecurity/messages.po b/translations/source/vi/xmlsecurity/messages.po
-index fb24e15..ae1ecea 100644
+index ac9ea5f..472ea02 100644
 --- a/translations/source/vi/xmlsecurity/messages.po
 +++ b/translations/source/vi/xmlsecurity/messages.po
-@@ -1678,3 +1678,459 @@ msgstr "Ảnh chữ ký"
+@@ -1666,3 +1666,471 @@ msgstr "Ảnh chữ ký"
  msgctxt "hstpdfviewer|sealimage-atkobject"
  msgid "Seal image"
  msgstr "Ảnh con dấu"
@@ -500,6 +500,18 @@ index fb24e15..ae1ecea 100644
 +msgctxt "STR_HSTPDF_EXTRACT_NOT_PERMITTED"
 +msgid "The sender's file does not allow copying its content, so its pages cannot go to a new file. Save a copy instead: it keeps the protection."
 +msgstr "Tệp của người gửi không cho phép sao chép nội dung nên không trích trang ra tệp mới được. Hãy dùng Lưu bản sao: bản sao vẫn giữ bảo vệ của tệp."
++
++#. hstPDF
++#: xmlsecurity/inc/strings.hrc
++msgctxt "STR_HSTPDF_EXTRACT_UNPROTECTED"
++msgid "\"%1\" is protected. The extracted pages go to a new file without its password and permissions: anyone who gets that file can open it. To keep the protection, save a copy of the whole file instead."
++msgstr "Tệp \"%1\" đang được bảo vệ. Các trang trích ra sẽ thành tệp mới không có mật khẩu và quyền của tệp này: ai có tệp mới cũng mở được. Muốn giữ bảo vệ, hãy lưu bản sao của cả tệp."
++
++#. hstPDF
++#: xmlsecurity/inc/strings.hrc
++msgctxt "STR_HSTPDF_EXTRACT_ANYWAY"
++msgid "~Extract Without Password"
++msgstr "~Trích không mật khẩu"
 diff --git a/xmlsecurity/CppunitTest_xmlsecurity_pdfsigning.mk b/xmlsecurity/CppunitTest_xmlsecurity_pdfsigning.mk
 index 02544bc..65d292c 100644
 --- a/xmlsecurity/CppunitTest_xmlsecurity_pdfsigning.mk
@@ -513,10 +525,10 @@ index 02544bc..65d292c 100644
  ))
  
 diff --git a/xmlsecurity/Library_xmlsecurity.mk b/xmlsecurity/Library_xmlsecurity.mk
-index 9273126..1af9a9c 100644
+index f5941da..0bae507 100644
 --- a/xmlsecurity/Library_xmlsecurity.mk
 +++ b/xmlsecurity/Library_xmlsecurity.mk
-@@ -83,9 +83,14 @@ $(eval $(call gb_Library_add_exception_objects,xmlsecurity,\
+@@ -82,9 +82,14 @@ $(eval $(call gb_Library_add_exception_objects,xmlsecurity,\
      xmlsecurity/source/helper/xsecverify \
  ))
  
@@ -532,7 +544,7 @@ index 9273126..1af9a9c 100644
      xmlsecurity/source/hstpdf/pdfviewercontroller \
      xmlsecurity/source/hstpdf/pdfviewerdocument \
      xmlsecurity/source/hstpdf/pdfviewerprint \
-@@ -94,6 +99,10 @@ $(eval $(call gb_Library_add_exception_objects,xmlsecurity,\
+@@ -93,6 +98,10 @@ $(eval $(call gb_Library_add_exception_objects,xmlsecurity,\
  ))
  
  $(eval $(call gb_Library_add_componentimpl,xmlsecurity,dds))
@@ -557,10 +569,10 @@ index 53d25f9..090da0a 100644
  	xmlsecurity/uiconfig/ui/securitylevelpage \
  	xmlsecurity/uiconfig/ui/securitytrustpage \
 diff --git a/xmlsecurity/inc/strings.hrc b/xmlsecurity/inc/strings.hrc
-index be9116c..2d126f9 100644
+index b2aa938..cfe482d 100644
 --- a/xmlsecurity/inc/strings.hrc
 +++ b/xmlsecurity/inc/strings.hrc
-@@ -146,5 +146,42 @@
+@@ -144,5 +144,44 @@
  #define STR_HSTPDF_COPY_SAME_FILE                   NC_("STR_HSTPDF_COPY_SAME_FILE", "The copy needs a new file name: the file chosen is the one open now.")
  #define STR_HSTPDF_COPY_FAILED                      NC_("STR_HSTPDF_COPY_FAILED", "The copy could not be saved. Check the folder and that you may write to it, then try again.")
  #define STR_HSTPDF_COPY_SAVED                       NC_("STR_HSTPDF_COPY_SAVED", "Copy saved as %1")
@@ -584,6 +596,8 @@ index be9116c..2d126f9 100644
 +#define STR_HSTPDF_EXTRACT_TITLE                    NC_("STR_HSTPDF_EXTRACT_TITLE", "Extract Pages")
 +#define STR_HSTPDF_EXTRACT_NAME                     NC_("STR_HSTPDF_EXTRACT_NAME", "%1 - pages %2")
 +#define STR_HSTPDF_EXTRACT_NOT_PERMITTED            NC_("STR_HSTPDF_EXTRACT_NOT_PERMITTED", "The sender's file does not allow copying its content, so its pages cannot go to a new file. Save a copy instead: it keeps the protection.")
++#define STR_HSTPDF_EXTRACT_UNPROTECTED              NC_("STR_HSTPDF_EXTRACT_UNPROTECTED", "\"%1\" is protected. The extracted pages go to a new file without its password and permissions: anyone who gets that file can open it. To keep the protection, save a copy of the whole file instead.")
++#define STR_HSTPDF_EXTRACT_ANYWAY                   NC_("STR_HSTPDF_EXTRACT_ANYWAY", "~Extract Without Password")
 +#define STR_HSTPDF_IMAGES_TITLE                     NC_("STR_HSTPDF_IMAGES_TITLE", "Create PDF from Pictures")
 +#define STR_HSTPDF_INSERT_IMAGES_TITLE              NC_("STR_HSTPDF_INSERT_IMAGES_TITLE", "Insert Pictures as Pages")
 +#define STR_HSTPDF_IMAGES_CREATE                    NC_("STR_HSTPDF_IMAGES_CREATE", "~Create PDF…")
@@ -603,12 +617,43 @@ index be9116c..2d126f9 100644
 +#define STR_HSTPDF_POS_REPLACE                      NC_("STR_HSTPDF_POS_REPLACE", "In place of page %1")
  
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+diff --git a/xmlsecurity/qa/unit/pdfsigning/data/hst-encrypted-no-copy.pdf.b64 b/xmlsecurity/qa/unit/pdfsigning/data/hst-encrypted-no-copy.pdf.b64
+new file mode 100644
+index 0000000..d58f3f0
+--- /dev/null
++++ b/xmlsecurity/qa/unit/pdfsigning/data/hst-encrypted-no-copy.pdf.b64
+@@ -0,0 +1,25 @@
++JVBERi0xLjMKJeLjz9MKMSAwIG9iago8PAovTGFuZyA8ZjU0NWRhZWQwN2FmZjRhNzk3NmU2YTFl
++ZDk1ZTE2OTgwNzM3YjUzNmIxODBhYmU4MjA2NTVmNjk3N2Q5OTIzZT4KL1BhZ2VzIDIgMCBSCi9U
++eXBlIC9DYXRhbG9nCj4+CmVuZG9iagoyIDAgb2JqCjw8Ci9Db3VudCAxCi9LaWRzIFsgMyAwIFIg
++XQovVHlwZSAvUGFnZXMKPj4KZW5kb2JqCjMgMCBvYmoKPDwKL0NvbnRlbnRzIDQgMCBSCi9NZWRp
++YUJveCBbIDAgMCA1OTUgODQyIF0KL1BhcmVudCAyIDAgUgovUmVzb3VyY2VzIDw8Ci9Gb250IDw8
++Ci9GMSA1IDAgUgo+Pgo+PgovVHlwZSAvUGFnZQo+PgplbmRvYmoKNCAwIG9iago8PAovRmlsdGVy
++IC9GbGF0ZURlY29kZQovTGVuZ3RoIDExMgo+PgpzdHJlYW0K6RqYvqlHP3dctchm40KBq+Uinqdo
++cnIoPLeXfapPUwJvuy78C6Bo8okoDTRX1qudMDd0Zd6esz8UJ+zHZb9XJIyKfnWqzBk17UeqesKE
++oR/XW2sN0LyB4MVc1necqO4enixEKn+f6jRBHkHz0DONcAplbmRzdHJlYW0KZW5kb2JqCjUgMCBv
++YmoKPDwKL0Jhc2VGb250IC9IZWx2ZXRpY2EKL1N1YnR5cGUgL1R5cGUxCi9UeXBlIC9Gb250Cj4+
++CmVuZG9iago2IDAgb2JqCjw8Ci9UaXRsZSA8MmFmMzVhY2Y2NGY4MmJkYTRhYjg5OGM0OThmZjY5
++M2ZlZGI3ZGY2N2I0YTMyNDBlODA3MjE0M2RiYjEyYjcwNTY5NTRkNjVhNDllNzA0YTMzNTg0YzNh
++NzdmMWVkY2ViPgo+PgplbmRvYmoKNyAwIG9iago8PAovViA0Ci9SIDQKL0xlbmd0aCAxMjgKL1Ag
++NDI5NDk2NzI3NgovRmlsdGVyIC9TdGFuZGFyZAovTyA8ZDQxNzlmMTI0NjY4MTU0MWFmM2ZiN2Mw
++OGMwMjk2M2RmMzA5YjgxYTc1MmI0MzgyYzZiMDM4M2I5YmJmMDYzOT4KL1UgPDRmM2NjOTk5YjJi
++N2NkODRjNjkwZTc0MmRiM2YxOTA2MjhiZjRlNWU0ZTc1OGE0MTY0MDA0ZTU2ZmZmYTAxMDg+Ci9D
++RiA8PAovU3RkQ0YgPDwKL0F1dGhFdmVudCAvRG9jT3BlbgovQ0ZNIC9BRVNWMgovTGVuZ3RoIDE2
++Cj4+Cj4+Ci9TdG1GIC9TdGRDRgovU3RyRiAvU3RkQ0YKPj4KZW5kb2JqCnhyZWYKMCA4CjAwMDAw
++MDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAxNSAwMDAwMCBuIAowMDAwMDAwMTM3IDAwMDAwIG4gCjAw
++MDAwMDAxOTYgMDAwMDAgbiAKMDAwMDAwMDMyNCAwMDAwMCBuIAowMDAwMDAwNTA4IDAwMDAwIG4g
++CjAwMDAwMDA1NzggMDAwMDAgbiAKMDAwMDAwMDcwNSAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9TaXpl
++IDgKL1Jvb3QgMSAwIFIKL0luZm8gNiAwIFIKL0lEIFsgPGVmODJkYTBmYWU5MjFlZjFjZTY3N2Vk
++ZTE1ZjNjMjMyPiA8NjMzMzM4MzUzNDMwNjIzNzY1Mzc2NjMxMzI2MjM5MzM2MzMxMzY2MTM1MzEz
++MTMxMzQ2MTM1NjU2MzM5Mzc2Nj4gXQovRW5jcnlwdCA3IDAgUgo+PgpzdGFydHhyZWYKMTAxMgol
++JUVPRgo=
 diff --git a/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx b/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx
 new file mode 100644
-index 0000000..0d58fc3
+index 0000000..94f6e61
 --- /dev/null
 +++ b/xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx
-@@ -0,0 +1,604 @@
+@@ -0,0 +1,636 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -986,6 +1031,9 @@ index 0000000..0d58fc3
 +    std::unique_ptr<hstpdf::PdfPageEditor> pEditor
 +        = hstpdf::PdfPageEditor::open(aPdf, OString(), eStatus);
 +    CPPUNIT_ASSERT_EQUAL(int(hstpdf::PageEditStatus::Ok), int(eStatus));
++    // no password to lose: extraction does not ask
++    CPPUNIT_ASSERT(!pEditor->isEncrypted());
++    CPPUNIT_ASSERT(pEditor->permitsExtraction());
 +    CPPUNIT_ASSERT(!pEditor->deletePages({ 0, 1, 2, 3, 4 })); // never every page
 +    CPPUNIT_ASSERT(!pEditor->deletePages({ 7 }));
 +    CPPUNIT_ASSERT(pEditor->deletePages({ 3, 1, 3 }));
@@ -1043,6 +1091,8 @@ index 0000000..0d58fc3
 +        CPPUNIT_ASSERT_MESSAGE(aCase.getStr(), pEditor);
 +        // every sample lets its content be copied, or is opened with the owner password
 +        CPPUNIT_ASSERT_MESSAGE(aCase.getStr(), pEditor->permitsExtraction());
++        // the extracted pages lose the protection: the viewer asks first
++        CPPUNIT_ASSERT_MESSAGE(aCase.getStr(), pEditor->isEncrypted());
 +        CPPUNIT_ASSERT(pEditor->insertBlankPage(1, 300, 400));
 +        CPPUNIT_ASSERT(pEditor->rotatePages({ 0 }, 1));
 +        std::vector<sal_uInt8> aOut;
@@ -1074,6 +1124,33 @@ index 0000000..0d58fc3
 +    CPPUNIT_ASSERT(!hstpdf::PdfPageEditor::open(encryptedSample(m_directories, u"user-password"),
 +                                                OString(), eStatus));
 +    CPPUNIT_ASSERT_EQUAL(int(hstpdf::PageEditStatus::NeedsPassword), int(eStatus));
++}
++
++/// Pages may change but the content may not be copied: no extraction to an unprotected file, except
++/// with the owner password.
++CPPUNIT_TEST_FIXTURE(HstPdfEditTest, testExtractionNeedsCopyPermission)
++{
++    const std::vector<sal_uInt8> aData = encryptedSample(m_directories, u"no-copy");
++    hstpdf::PageEditStatus eStatus;
++    std::unique_ptr<hstpdf::PdfPageEditor> pEditor
++        = hstpdf::PdfPageEditor::open(aData, OString(), eStatus);
++    CPPUNIT_ASSERT_EQUAL(int(hstpdf::PageEditStatus::Ok), int(eStatus));
++    CPPUNIT_ASSERT(pEditor->isEncrypted());
++    CPPUNIT_ASSERT(!pEditor->permitsExtraction());
++    std::vector<sal_uInt8> aOut;
++    CPPUNIT_ASSERT(!pEditor->extractPages({ 0 }, aOut));
++    CPPUNIT_ASSERT(aOut.empty());
++    // page changes are allowed, and the saved file keeps its encryption
++    CPPUNIT_ASSERT(pEditor->insertBlankPage(1, 300, 400));
++    CPPUNIT_ASSERT(pEditor->save(false, aOut));
++    CPPUNIT_ASSERT(contains(aOut, "/Encrypt"));
++
++    pEditor = hstpdf::PdfPageEditor::open(aData, "chu"_ostr, eStatus);
++    CPPUNIT_ASSERT(pEditor);
++    CPPUNIT_ASSERT(pEditor->permitsExtraction());
++    aOut.clear();
++    CPPUNIT_ASSERT(pEditor->extractPages({ 0 }, aOut));
++    CPPUNIT_ASSERT_EQUAL(1, openPdf(aOut)->getPageCount());
 +}
 +
 +/// The permission bits: modify or assemble allow page changes; the 40-bit handler only knows modify.
@@ -2792,10 +2869,10 @@ index 0000000..4ee1548
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfpageedit.cxx b/xmlsecurity/source/hstpdf/pdfpageedit.cxx
 new file mode 100644
-index 0000000..71d3d92
+index 0000000..b94969c
 --- /dev/null
 +++ b/xmlsecurity/source/hstpdf/pdfpageedit.cxx
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,282 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -3052,6 +3129,11 @@ index 0000000..71d3d92
 +           != 0;
 +}
 +
++bool PdfPageEditor::isEncrypted() const
++{
++    return FPDF_GetSecurityHandlerRevision(m_pImpl->pDocument.get()) != -1;
++}
++
 +bool PdfPageEditor::extractPages(const std::vector<int>& rPages, std::vector<sal_uInt8>& rOut) const
 +{
 +    if (!permitsExtraction())
@@ -3075,10 +3157,10 @@ index 0000000..71d3d92
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 diff --git a/xmlsecurity/source/hstpdf/pdfpageedit.hxx b/xmlsecurity/source/hstpdf/pdfpageedit.hxx
 new file mode 100644
-index 0000000..3d34ab4
+index 0000000..82977aa
 --- /dev/null
 +++ b/xmlsecurity/source/hstpdf/pdfpageedit.hxx
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,98 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This file is part of the LibreOffice project.
@@ -3162,6 +3244,8 @@ index 0000000..3d34ab4
 +    /// The extracted pages are a new, unencrypted PDF: allowed when the file lets its content be
 +    /// copied (permission bit 5), always for an unencrypted file or with the owner password.
 +    bool permitsExtraction() const;
++    /// The file has a security handler (a password, or permissions only): the extracted pages lose it.
++    bool isEncrypted() const;
 +
 +private:
 +    struct Impl;
@@ -3990,7 +4074,7 @@ index f54d9de..e4d60ca 100644
  org_hasontech_comp_PdfViewerFrameLoader_get_implementation(uno::XComponentContext* pContext,
                                                             uno::Sequence<uno::Any> const&)
 diff --git a/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx b/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
-index 24b913e..60a81e5 100644
+index 24b913e..a2f73aa 100644
 --- a/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
 +++ b/xmlsecurity/source/hstpdf/pdfviewerwindow.cxx
 @@ -8,6 +8,8 @@
@@ -4306,7 +4390,7 @@ index 24b913e..60a81e5 100644
      if (rKey.GetCode() == KEY_F3 && !rKey.IsMod1())
      {
          find(m_xSearch->get_text(), rKey.IsShift());
-@@ -1411,6 +1544,491 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
+@@ -1411,6 +1544,507 @@ bool PdfViewerWindow::PreNotify(NotifyEvent& rNEvt)
      return InterimItemWindow::PreNotify(rNEvt);
  }
  
@@ -4571,13 +4655,38 @@ index 24b913e..60a81e5 100644
 +    insertImages(aDialog.getURLs(), aDialog.getOptions(), aDialog.getPosition(), nPage);
 +}
 +
-+bool PdfViewerWindow::extractPages(const std::vector<int>& rPages, const OUString& rTargetURL)
++bool PdfViewerWindow::extractPages(const std::vector<int>& rPages, const OUString& rTargetURL,
++                                   bool bUnprotectedConfirmed)
 +{
 +    if (!m_xDocument)
 +        return false;
 +    const std::vector<int> aPages = normalisePages(rPages, m_xDocument->getPageCount());
 +    if (aPages.empty())
 +        return false;
++    std::unique_ptr<PdfPageEditor> pEditor = openEditor();
++    if (!pEditor)
++        return false;
++    if (!pEditor->permitsExtraction())
++    {
++        // a new file without the protection: only when the sender lets the content be copied
++        tell(GetFrameWeld(), VclMessageType::Warning, XsResId(STR_HSTPDF_EXTRACT_NOT_PERMITTED));
++        return false;
++    }
++    if (pEditor->isEncrypted() && !bUnprotectedConfirmed)
++    {
++        // the new file has no password: say so before anything is written, offer the copy that keeps it
++        const short nAnswer
++            = ask(GetFrameWeld(), VclMessageType::Warning,
++                  XsResId(STR_HSTPDF_EXTRACT_UNPROTECTED).replaceFirst("%1", getTitle()),
++                  { { RET_YES, XsResId(STR_HSTPDF_EXTRACT_ANYWAY) },
++                    { RET_NO, XsResId(STR_HSTPDF_SAVE_A_COPY) },
++                    { RET_CANCEL, GetStandardText(StandardButtonType::Cancel) } },
++                  RET_CANCEL);
++        if (nAnswer == RET_NO)
++            return saveCopy(OUString());
++        if (nAnswer != RET_YES)
++            return false;
++    }
 +    OUString aTarget = rTargetURL;
 +    if (aTarget.isEmpty())
 +    {
@@ -4609,15 +4718,6 @@ index 24b913e..60a81e5 100644
 +    if (INetURLObject(aTarget) == INetURLObject(m_aURL))
 +    {
 +        tell(GetFrameWeld(), VclMessageType::Warning, XsResId(STR_HSTPDF_COPY_SAME_FILE));
-+        return false;
-+    }
-+    std::unique_ptr<PdfPageEditor> pEditor = openEditor();
-+    if (!pEditor)
-+        return false;
-+    if (!pEditor->permitsExtraction())
-+    {
-+        // a new file without the protection: only when the sender lets the content be copied
-+        tell(GetFrameWeld(), VclMessageType::Warning, XsResId(STR_HSTPDF_EXTRACT_NOT_PERMITTED));
 +        return false;
 +    }
 +    SafeSaveResult eResult = SafeSaveResult::WriteFailed;
@@ -4798,7 +4898,7 @@ index 24b913e..60a81e5 100644
  bool PdfViewerWindow::isCommand(std::u16string_view rCommand)
  {
      return o3tl::starts_with(rCommand, CMD_PREFIX) || rCommand == u".uno:Print"
-@@ -1454,6 +2072,25 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
+@@ -1454,6 +2088,25 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
          aInfo.emplace_back(u"CurrentMatch"_ustr, uno::Any(sal_Int32(m_nCurrentMatch + 1)));
          aInfo.emplace_back(u"MatchPage"_ustr,
                             uno::Any(sal_Int32(m_nCurrentMatch >= 0 ? m_aMatches[m_nCurrentMatch].nPage + 1 : 0)));
@@ -4824,7 +4924,7 @@ index 24b913e..60a81e5 100644
          {
              // toolbar layout check: "id x y width height preferredWidth preferredHeight" of each
              // visible control relative to the toolbar, and the toolbar's screen rectangle
-@@ -1663,6 +2300,103 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
+@@ -1663,6 +2316,105 @@ bool PdfViewerWindow::executeCommand(std::u16string_view rCommand,
          rResult <<= sign(rArgs.getUnpackedValueOrDefault(u"TargetURL"_ustr, OUString()));
          return true;
      }
@@ -4911,7 +5011,9 @@ index 24b913e..60a81e5 100644
 +    }
 +    if (rCommand == u".uno:HSTPdfExtractPages")
 +    {
-+        rResult <<= extractPages(aPages, rArgs.getUnpackedValueOrDefault(u"TargetURL"_ustr, OUString()));
++        // Unprotected=true: the caller has already accepted that the new file has no password
++        rResult <<= extractPages(aPages, rArgs.getUnpackedValueOrDefault(u"TargetURL"_ustr, OUString()),
++                                 rArgs.getUnpackedValueOrDefault(u"Unprotected"_ustr, false));
 +        return true;
 +    }
 +    if (rCommand == u".uno:HSTPdfUndo" || rCommand == u".uno:HSTPdfRedo")
@@ -4929,7 +5031,7 @@ index 24b913e..60a81e5 100644
  }
  }
 diff --git a/xmlsecurity/source/hstpdf/pdfviewerwindow.hxx b/xmlsecurity/source/hstpdf/pdfviewerwindow.hxx
-index f54c3a8..4b0d93a 100644
+index f54c3a8..ba30cab 100644
 --- a/xmlsecurity/source/hstpdf/pdfviewerwindow.hxx
 +++ b/xmlsecurity/source/hstpdf/pdfviewerwindow.hxx
 @@ -12,6 +12,8 @@
@@ -4965,7 +5067,7 @@ index f54c3a8..4b0d93a 100644
  private:
      void applyBackground();
      void updatePageWidgets();
-@@ -98,6 +106,38 @@ private:
+@@ -98,6 +106,40 @@ private:
      bool sign(const OUString& rTargetURL);
      void startSignatureCheck();
  
@@ -4992,7 +5094,9 @@ index f54c3a8..4b0d93a 100644
 +                      ImageInsertPosition ePosition, int nPage);
 +    void insertImagesInteractive();
 +    /// The pages as a new PDF (rTargetURL, else chosen in a file dialog), opened afterwards.
-+    bool extractPages(const std::vector<int>& rPages, const OUString& rTargetURL);
++    /// Pages to a new PDF. From a file with a password, asks first unless bUnprotectedConfirmed.
++    bool extractPages(const std::vector<int>& rPages, const OUString& rTargetURL,
++                      bool bUnprotectedConfirmed = false);
 +    void createPdfFromImagesInteractive();
 +    bool undoChange(bool bRedo);
 +    /// Writes the changes over the file; bAsk: the first time, ask before replacing the file.
@@ -5004,7 +5108,7 @@ index f54c3a8..4b0d93a 100644
      DECL_LINK(ButtonHdl, weld::Button&, void);
      DECL_LINK(SignToggleHdl, weld::Toggleable&, void);
      DECL_LINK(MenuSelectHdl, const OUString&, void);
-@@ -115,6 +155,8 @@ private:
+@@ -115,6 +157,8 @@ private:
      DECL_LINK(FirstPaintHdl, PdfPageView&, void);
      DECL_LINK(SelectionHdl, PdfPageView&, void);
      DECL_LINK(PlacementHdl, PdfPageView&, void);
@@ -5013,7 +5117,7 @@ index f54c3a8..4b0d93a 100644
      DECL_LINK(SignatureCheckHdl, void*, void);
      DECL_STATIC_LINK(PdfViewerWindow, CloseFrameHdl, void*, void);
  
-@@ -129,6 +171,13 @@ private:
+@@ -129,6 +173,13 @@ private:
      Link<PdfViewerWindow&, void> m_aTitleChangedHdl;
      ImplSVEvent* m_pSignatureCheckEvent = nullptr;
  
@@ -5027,7 +5131,7 @@ index f54c3a8..4b0d93a 100644
      std::vector<TextMatch> m_aMatches;
      OUString m_aSearchText;
      int m_nCurrentMatch = -1;
-@@ -158,6 +207,7 @@ private:
+@@ -158,6 +209,7 @@ private:
      std::unique_ptr<weld::Button> m_xFindNext;
      std::unique_ptr<weld::Button> m_xEdit;
      std::unique_ptr<weld::ToggleButton> m_xSign;
@@ -5035,7 +5139,7 @@ index f54c3a8..4b0d93a 100644
      std::unique_ptr<weld::Button> m_xSaveCopy;
      std::unique_ptr<weld::Button> m_xFitWidth;
      std::unique_ptr<weld::Button> m_xRotate;
-@@ -172,6 +222,10 @@ private:
+@@ -172,6 +224,10 @@ private:
      std::unique_ptr<HstBannerWidget> m_xBanner;
      std::unique_ptr<weld::CustomWeld> m_xBannerWeld;
  

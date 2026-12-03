@@ -135,6 +135,23 @@ class Wiring(unittest.TestCase):
         controller = added(PATCH, "xmlsecurity/source/hstpdf/pdfviewercontroller.cxx")
         self.assertIn("utl::MediaDescriptor::PROP_PASSWORD", controller)
 
+    def test_extraction_guards_the_protection(self):
+        # the extracted pages are an unprotected file: refused without the copy permission, asked first
+        # from any protected file (the copy that keeps the protection is offered), before anything is written
+        window = after(PATCH, WINDOW)
+        body = window[window.index("bool PdfViewerWindow::extractPages("):]
+        body = body[:body.index("\n}\n")]
+        refuse, confirm = body.index("permitsExtraction()"), body.index("STR_HSTPDF_EXTRACT_UNPROTECTED")
+        self.assertLess(refuse, confirm)
+        self.assertLess(confirm, body.index("FileDialogHelper"))
+        self.assertLess(confirm, body.index("writeFileSafely"))
+        self.assertIn("isEncrypted() && !bUnprotectedConfirmed", body)
+        self.assertIn("saveCopy(OUString())", body[confirm:])
+        self.assertIn('u"Unprotected"_ustr', window)
+        test = added(PATCH, "xmlsecurity/qa/unit/pdfsigning/hstpdfedit.cxx")
+        self.assertIn("testExtractionNeedsCopyPermission", test)
+        self.assertIn("xmlsecurity/qa/unit/pdfsigning/data/hst-encrypted-no-copy.pdf.b64", sections(PATCH))
+
     def test_test_commands(self):
         window = added(PATCH, WINDOW)
         for command in ("SelectPages", "DeletePages", "RotatePages", "MovePages", "InsertBlankPage", "InsertImages",
