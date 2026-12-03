@@ -31,9 +31,17 @@ Linux (Xvfb, giao diện sáng, plugin gen; 125 % bằng `SAL_FORCEDPI=120`) tro
 
 Windows trên **HST3** (MSI đầy đủ build queue `q261202-154221-228b`, commit `d10f9b06`; cài kiểu quản trị `msiexec /a` vào `D:\hst-test` để không đụng bản HST Office đã cài; giữ khóa `console-lock.txt` suốt lúc chạy). Script `tests/runtime/check-windows-pdf-page-edit.py` đạt 14/14 kiểm tra ở cả 100 % và 125 %. Tỉ lệ 125 % là tỉ lệ màn hình thật, đặt bằng `tests/runtime/r1auto/scaling.py` rồi trả về 100 % ngay sau khi chạy (tệp `dpi.txt` ghi `125 -> 1.25`, `100 -> 1.0`). Ảnh: `win-hst3-100-*.png`, `win-hst3-125-*.png`, kết quả `win-hst3-results-{100,125}.json`. Các ảnh cho thấy cùng bốn cảnh như trên Linux: menu trang mở bằng phím menu ngữ cảnh (Shift+F10) sau khi bấm vào ảnh thu nhỏ, hộp thoại "Tạo PDF từ ảnh" được mở qua dịch vụ `PdfFromImages` (chính đường `pdf_open.py` dùng), và câu hỏi Ghi đè tệp / Lưu bản sao / Hủy. Sau đó script lưu đè, xóa một trang, lưu lại rồi mở lại tệp, thấy còn 5 trang.
 
-Bản MSI được build trước hai commit cuối: sửa phím tắt trùng (chỉ đổi `.ui` và `.po`) và chặn trích trang khi tệp cấm sao chép. Hai thay đổi này đã qua CppUnit và runtime Linux trên overlay `q261202-161646-668d`, nhưng chưa được chụp lại trên Windows.
+Lượt HST3 dùng MSI build trước hai bản sửa cuối (phím tắt trùng và chặn trích khi cấm sao chép). Ngày 03/12 tôi chụp lại trên **HST5**:
 
-HST5 bị các agent khác giữ khóa suốt lúc chờ, nên chỉ chụp trên HST3. Thư mục thử trên HST3 và HST5 đã xóa, khóa đã trả.
+- **Bản build:** MSI mới từ đầu nhánh, build queue `q261203-091743-d623`, commit `042935ad`. Bản này có cả hai bản sửa và hộp xác nhận D1.
+- **Khóa máy:** giữ bằng `tests/realwin/console_lock.py run`, mỗi tỉ lệ một đợt ngắn (khoảng 3 phút). HST3 đang bị `tester-rc105` giữ khóa, nên tôi chạy trên HST5.
+- **Kết quả:** `check-windows-pdf-page-edit.py` đạt 19/19 kiểm tra ở 100 % và 19/19 ở 125 %. Tỉ lệ 125 % là tỉ lệ màn hình thật, đã trả về 100 % ngay sau khi chạy.
+- **Ảnh và kết quả:** `win-hst5-100-*.png`, `win-hst5-125-*.png`, `win-hst5-results-{100,125}.json`. Thêm hai cảnh mới:
+  - `5-hoi-trich`: tệp có bảo vệ nhưng cho sao chép, hộp "Cảnh báo" với Trích không mật khẩu / Lưu bản sao / Hủy (Hủy là mặc định). Bấm Hủy thì không ghi gì; khi đã xác nhận thì trích được 2 trang.
+  - `6-cam-trich`: tệp cấm sao chép, HST PDF từ chối và không ghi tệp nào.
+- **Phím tắt đã sửa:** menu trang ở ảnh `2-menu-trang` có mỗi mục một phím tắt riêng.
+
+Thư mục thử trên HST3 và HST5 đã xóa, khóa đã trả.
 
 ## Việc chưa xong / lưu ý
 
