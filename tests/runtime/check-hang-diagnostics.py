@@ -123,7 +123,9 @@ def preview_problems(text, kind):
     problems = [step for step in STEPS if step not in text]
     if KIND_FACT[kind] not in text:
         problems.append(KIND_FACT[kind])
-    if PATH_LIKE.search(text):
+    # The preview is JSON text: a line break is the two characters backslash-n, which must not be read as a
+    # drive letter ("capture:" followed by a break) or as the start of a path.
+    if PATH_LIKE.search(text.replace("\\n", "\n")):
         problems.append("path-like text in the preview")
     if len(text.encode("utf-8")) > PREVIEW_LIMIT:
         problems.append("preview larger than the 16 KiB report budget")
