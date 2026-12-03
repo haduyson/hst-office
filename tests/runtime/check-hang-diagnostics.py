@@ -4,16 +4,12 @@
 
   check-hang-diagnostics.py --instdir <office folder> --out <folder> --kind sendmessage|section [--port 2197]
 
-The office's main thread is frozen on purpose (hang_diagnostics_macro.py): a SendMessage to a window of another
-program that stopped pumping messages (sendmessage), or a critical section held by another thread of this process
-(section). After 85 s the office is killed with taskkill, as a user who stops a frozen program would. It starts again
-on the same profile, and the crash report preview the next start offers is built with the dialog's own functions.
-Nothing is sent: the dialog is never answered. hang_diagnostics_shot.py then takes a PrintWindow picture of each
-visible top-level window of the restarted office, named by window class only.
-
-What is recorded: only the .exe names of other programs (the wait chain). No window title, document name, path or
-clipboard content is read or written; the checks below reject any drive-letter or user-folder path in the preview.
-Run it in the console session of a test PC (the office shows its windows), inside console_lock.py run.
+The main thread is frozen on purpose (hang_diagnostics_macro.py): a SendMessage to a window of another program that
+stopped pumping (sendmessage), or a critical section held by another thread (section). After 85 s the office is
+killed with taskkill, restarted on the same profile, and the crash report preview is built with the dialog's own
+functions. Nothing is sent. Then hang_diagnostics_shot.py pictures each window by class name. Only the .exe names
+of other programs are recorded; no title, document name, path or clipboard is read or written, and the checks
+reject drive or user-folder paths. Run in the console session of a test PC, inside console_lock.py run.
 Exit 1 when a check fails; the preview, the marker copy and the pictures stay in --out."""
 import argparse
 import os
@@ -24,9 +20,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MACRO, SHOT = "hang_diagnostics_macro.py", "hang_diagnostics_shot.py"
-CREATE_NO_WINDOW = 0x08000000
-PREVIEW_LIMIT = 16 * 1024  # bytes: the report's crash section must stay within this budget
+MACRO, SHOT = "hang_diagnostics_macro.py", "hang_diagnostics_shot.py"  # copied / run beside this file
+CREATE_NO_WINDOW, PREVIEW_LIMIT = 0x08000000, 16 * 1024  # PREVIEW_LIMIT: bytes the report budget allows
 PATH_LIKE = re.compile(r"[A-Za-z]:\\|/home/|/Users/|\\Users\\")
 STEPS = ("Main thread not answering for 15 s (capture 1)", "Main thread not answering for 60 s (capture 2)",
          "Wait chain of the main thread", "Native stack of the main thread", "Python on the main thread",
@@ -106,6 +101,12 @@ def prepare_profile(profile):
     shutil.copy(os.path.join(HERE, MACRO), os.path.join(scripts, MACRO))
 
 
+def stop_helper(helper):
+    """Stops the helper and the interpreter it starts (the launcher alone leaves the child running)."""
+    subprocess.run(["taskkill", "/F", "/T", "/PID", str(helper.pid)], capture_output=True,
+                   creationflags=CREATE_NO_WINDOW)
+
+
 def target_window(instdir):
     """A helper process with one window that never pumps messages; the office's SendMessage waits for it."""
     code = ("import ctypes,time\nfrom ctypes import wintypes as wt\nu=ctypes.WinDLL('user32')\n"
@@ -120,9 +121,7 @@ def target_window(instdir):
 
 def preview_problems(text, kind):
     """Facts the preview must show, and what it must not show. Returns the failed names (empty when all pass)."""
-    problems = [step for step in STEPS if step not in text]
-    if KIND_FACT[kind] not in text:
-        problems.append(KIND_FACT[kind])
+    problems = [step for step in STEPS + (KIND_FACT[kind],) if step not in text]
     # The preview is JSON text: a line break is the two characters backslash-n, which must not be read as a
     # drive letter ("capture:" followed by a break) or as the start of a path.
     if PATH_LIKE.search(text.replace("\\n", "\n")):
@@ -133,8 +132,17 @@ def preview_problems(text, kind):
 
 
 def run(args, out, profile):
+    """The steps of one run; the helper is stopped even when a step fails."""
+    helper = target_window(args.instdir) if args.kind == "sendmessage" else None
+    try:
+        return run_steps(args, out, profile)
+    finally:
+        if helper:
+            stop_helper(helper)
+
+
+def run_steps(args, out, profile):
     kind = args.kind
-    helper = target_window(args.instdir) if kind == "sendmessage" else None
     prepare_profile(profile)
     time.sleep(2)
     ctx, ready = start(args.instdir, profile, args.port)
@@ -143,8 +151,6 @@ def run(args, out, profile):
     say(out, "hang " + str(macro(ctx, "hang_sendmessage" if kind == "sendmessage" else "hang_critical_section")))
     time.sleep(85)  # captures at 15 s and 60 s
     kill(out, profile)
-    if helper:
-        helper.kill()
     with open(os.path.join(profile, "user", "hst-office", "session.json"), encoding="utf-8") as marker:
         with open(os.path.join(out, "marker-after-kill.json"), "w", encoding="utf-8") as copy:
             copy.write(marker.read())
