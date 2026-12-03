@@ -1,0 +1,2473 @@
+HST Office: the Start Center's search field is drawn like the rest of the Start Center.
+
+- The search field is no longer a toolkit entry inside the canvas's rounded field (two frames and
+  two backgrounds that did not always agree): it is a child window that draws its text, placeholder,
+  selection and an input method's composition with the HST scene, in the canvas's type and colours,
+  its capitals centred on the field, with the system's blinking caret.
+- It edits one line with the mouse and the keyboard (arrows, Home, End, words with Ctrl, Shift to
+  select, Backspace, Delete, Ctrl+A/C/X/V/Z/Y, a context menu), takes the composition of input
+  methods (IBus, the Windows IME) and their surrounding text, and the Backspace-and-retype of
+  Unikey and EVKey: Backspace removes the last code point, so a mark typed after its letter goes
+  alone.
+- To assistive technology it is an editable single-line text: name, text (the value read by NVDA
+  and Orca), caret, selection, character bounds, editing, and events for every change.
+- The scene's text finds Noto Sans in the installation (share/fonts/truetype; Resources/fonts/truetype
+  in the macOS bundle), then in the Windows fonts folder; without it, the system's typeface of the
+  user interface's font family draws the text (logged), instead of no text.
+
+--- a/include/vcl/hst/scene.hxx
++++ b/include/vcl/hst/scene.hxx
+@@ -54,6 +54,10 @@
+ VCL_DLLPUBLIC double Ascent(const TextStyle& rStyle);
+ /** The advance width of rText on one line. */
+ VCL_DLLPUBLIC double Width(const OUString& rText, const TextStyle& rStyle);
++/** Where a caret before each UTF-16 index of rText stands, from the line's start (length + 1
++    entries, the last one the width): an index inside a cluster (a letter and its marks, a surrogate
++    pair) stands where the cluster starts. */
++VCL_DLLPUBLIC std::vector<double> CaretPositions(const OUString& rText, const TextStyle& rStyle);
+ /** rText cut with "…" so that it fits fMaxWidth (rText itself when it fits). */
+ VCL_DLLPUBLIC OUString Ellipsize(const OUString& rText, const TextStyle& rStyle, double fMaxWidth);
+ /** rText broken into lines of at most fMaxWidth at spaces (a word longer than a line is cut with
+--- a/sfx2/Library_sfx.mk
++++ b/sfx2/Library_sfx.mk
+@@ -101,6 +101,9 @@
+     sfx2/source/startcenter/hststartcenterpaint \
+     sfx2/source/startcenter/hststartcenterrecent \
+     sfx2/source/startcenter/hststartcentersearch \
++    sfx2/source/startcenter/hststartcentersearchaccessible \
++    sfx2/source/startcenter/hststartcentersearchfield \
++    sfx2/source/startcenter/hststartcentertextedit \
+     sfx2/source/startcenter/hststartcenterwindow \
+     sfx2/source/backstage/hstbackstage \
+     sfx2/source/backstage/hstbackstagecoat \
+--- a/sfx2/UIConfig_sfx.mk
++++ b/sfx2/UIConfig_sfx.mk
+@@ -44,7 +44,6 @@
+ 	sfx2/uiconfig/ui/hstbackstage \
+ 	sfx2/uiconfig/ui/hstribboncustomizedialog \
+ 	sfx2/uiconfig/ui/hstdefaultscopedialog \
+-	sfx2/uiconfig/ui/hststartcentersearch \
+ 	sfx2/uiconfig/ui/infobar \
+ 	sfx2/uiconfig/ui/inputdialog \
+ 	sfx2/uiconfig/ui/licensedialog \
+--- a/sfx2/inc/startcenter/hststartcenter.hrc
++++ b/sfx2/inc/startcenter/hststartcenter.hrc
+@@ -9,7 +9,7 @@
+ 
+ #include <unotools/resmgr.hxx>
+ 
+-// HST Office Start Center texts (the search entry's are in sfx2/uiconfig/ui/hststartcenter.ui); the
++// HST Office Start Center texts; the
+ // Vietnamese translations are in translations/source/vi/sfx2/messages.po. The contexts of the drawn
+ // items are those of the former widgets, so their translations stay.
+ 
+@@ -24,6 +24,7 @@
+ #define STR_HST_SC_NAV_PINNED           NC_("hststartcenter|nav_pinned", "Pinned")
+ #define STR_HST_SC_NAV_UPDATE           NC_("hststartcenter|nav_update", "Update HST Office")
+ #define STR_HST_SC_MENU_NAME            NC_("STR_HST_SC_MENU_NAME", "Menu")
++#define STR_HST_SC_SEARCH               NC_("hststartcenter|search", "Search recent documents")
+ #define STR_HST_SC_WELCOME              NC_("hststartcenter|welcome", "Welcome back")
+ #define STR_HST_SC_QUICK_TITLE          NC_("hststartcenter|quicktitle", "Quickly Create a New Document")
+ #define STR_HST_SC_TILE_WRITER          NC_("hststartcenter|writer_all", "Document")
+--- a/sfx2/inc/startcenter/hststartcenterwindow.hxx
++++ b/sfx2/inc/startcenter/hststartcenterwindow.hxx
+@@ -18,7 +18,6 @@
+ #include <vcl/window.hxx>
+ 
+ #include <memory>
+-#include <optional>
+ #include <vector>
+ 
+ struct ImplSVEvent;
+@@ -26,16 +25,11 @@
+ {
+ class AcceleratorExecute;
+ }
+-namespace weld
+-{
+-class Entry;
+-class Widget;
+-}
+ namespace sfx2::hst::startcenter
+ {
+-class ChildHost;
+ class HstStartCenterCanvas;
+ class RecentFileTimes;
++class SearchField;
+ class StartCenterActions;
+ }
+ 
+@@ -45,7 +39,7 @@
+     documents, Recent, Pinned, Update HST Office) and the HASON TECH solutions; in the
+     centre the welcome, a search over the recent documents, three tiles that create a text document,
+     a spreadsheet or a presentation, and the table of recent documents; at the right the pinned
+-    files. Only the search entry is a toolkit widget, placed into the canvas's slot for it.
++    files. The search field is a child window in the canvas's slot for it, drawn the same way.
+     The recent documents and their pinning are the profile's history. */
+ class HstStartCenterWindow final : public vcl::Window
+ {
+@@ -106,9 +100,10 @@
+     bool SearchHasFocus() const;
+     void FocusSearch();
+ 
+-    DECL_LINK(SearchChangedHdl, weld::Entry&, void);
+-    DECL_LINK(SearchActivateHdl, weld::Entry&, bool);
+-    DECL_LINK(SearchFocusHdl, weld::Widget&, void);
++    /** The search text changed: the lists show what matches it. */
++    void SearchChanged();
++    /** Enter in the search field. */
++    void SearchActivate();
+     DECL_LINK(PendingActionHdl, void*, void);
+     DECL_LINK(MenuUsedHdl, void*, void);
+ 
+@@ -120,8 +115,7 @@
+ 
+     std::unique_ptr<sfx2::hst::startcenter::StartCenterActions> mpActions;
+     VclPtr<sfx2::hst::startcenter::HstStartCenterCanvas> mxCanvas;
+-    VclPtr<sfx2::hst::startcenter::ChildHost> mxSearchHost;
+-    std::unique_ptr<weld::Entry> mxSearch;
++    VclPtr<sfx2::hst::startcenter::SearchField> mxSearch;
+     /// hidden windows with the ids automation uses to create documents (writer_all, ...)
+     std::vector<VclPtr<vcl::Window>> maActionWindows;
+ 
+@@ -137,14 +131,6 @@
+     bool mbUpdatingTitleBar = false; ///< the frame's resize while switching must not switch again
+     tools::Long mnTitleBarHeight = 0; ///< the row's height the frame was given
+     double mfScale = 1.0;
+-    /// the search entry's own font, and the share of it shown (below 1 when the Start Center shrinks)
+-    std::optional<vcl::Font> moSearchFont;
+-    double mfSearchFont = 1.0;
+-    /** The entry's line height and the middle of its capitals' ink within the line (pixels;
+-        measured once per font): its letters, not its line, are centred on the field. */
+-    tools::Long mnSearchLine = 0;
+-    double mfSearchInkCentre = 0;
+-    bool mbSearchInkMeasured = false;
+ };
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sfx2/qa/cppunit/hststartcenter.cxx
++++ b/sfx2/qa/cppunit/hststartcenter.cxx
+@@ -16,10 +16,12 @@
+ 
+ #include <com/sun/star/accessibility/AccessibleRole.hpp>
+ #include <com/sun/star/accessibility/AccessibleStateType.hpp>
++#include <com/sun/star/accessibility/AccessibleTextType.hpp>
+ #include <com/sun/star/accessibility/XAccessible.hpp>
+ #include <com/sun/star/accessibility/XAccessibleAction.hpp>
+ #include <com/sun/star/accessibility/XAccessibleComponent.hpp>
+ #include <com/sun/star/accessibility/XAccessibleContext.hpp>
++#include <com/sun/star/accessibility/XAccessibleEditableText.hpp>
+ #include <com/sun/star/awt/PosSize.hpp>
+ #include <com/sun/star/awt/Rectangle.hpp>
+ #include <com/sun/star/awt/XWindow.hpp>
+@@ -337,6 +339,45 @@
+         Scheduler::ProcessEventsToIdle();
+     }
+ 
++    /** The search field: the canvas's child window with the id "search". */
++    vcl::Window* searchField() const
++    {
++        vcl::Window* pCanvas = canvas();
++        for (sal_uInt16 i = 0; i < pCanvas->GetChildCount(); ++i)
++            if (pCanvas->GetChild(i)->get_id() == "search")
++                return pCanvas->GetChild(i);
++        CPPUNIT_FAIL("no search field");
++        return nullptr;
++    }
++
++    OUString searchText() { return child(u"search"_ustr)->get_state()[u"Text"_ustr]; }
++
++    /** Types rText into the window with the focus, a key per character, as a keyboard (or Unikey
++        and EVKey, which send the characters they make) does. */
++    static void typeText(std::u16string_view aText)
++    {
++        for (sal_Unicode c : aText)
++        {
++            vcl::Window* pFocus = Application::GetFocusWindow();
++            CPPUNIT_ASSERT(pFocus);
++            const KeyEvent aKey(c, vcl::KeyCode());
++            Application::PostKeyEvent(VclEventId::WindowKeyInput, pFocus, &aKey);
++            Application::PostKeyEvent(VclEventId::WindowKeyUp, pFocus, &aKey);
++        }
++        Scheduler::ProcessEventsToIdle();
++    }
++
++    /** A key with Ctrl (Command on macOS) into the window with the focus. */
++    static void ctrlKey(sal_uInt16 nCode, bool bShift = false)
++    {
++        vcl::Window* pFocus = Application::GetFocusWindow();
++        CPPUNIT_ASSERT(pFocus);
++        const KeyEvent aKey(0, vcl::KeyCode(nCode, bShift, true, false, false));
++        Application::PostKeyEvent(VclEventId::WindowKeyInput, pFocus, &aKey);
++        Application::PostKeyEvent(VclEventId::WindowKeyUp, pFocus, &aKey);
++        Scheduler::ProcessEventsToIdle();
++    }
++
+     bool isPinned(std::u16string_view aName) const
+     {
+         for (const SvtHistoryOptions::HistoryItem& rItem : SvtHistoryOptions::GetList(EHistoryType::PickList))
+@@ -466,6 +507,112 @@
+     CPPUNIT_ASSERT_EQUAL(sal_Int64(3), rows(u"Recent documents"));
+ }
+ 
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSearchFieldEditing)
++{
++    // the drawn search field edits like a text field, and the Recent table follows its text
++    openStartCenter();
++    vcl::Window* pField = searchField();
++    pField->GrabFocus();
++    Scheduler::ProcessEventsToIdle();
++    CPPUNIT_ASSERT(pField->HasFocus());
++
++    // "Kees hoach" in Telex with Unikey or EVKey: each "e" and "s" takes the letter back with
++    // Backspace and sends it with its mark
++    typeText(u"Ke");
++    key(KEY_BACKSPACE);
++    typeText(u"ê");
++    key(KEY_BACKSPACE);
++    typeText(u"ế hoach");
++    CPPUNIT_ASSERT_EQUAL(u"Kế hoach"_ustr, searchText());
++    CPPUNIT_ASSERT_EQUAL(sal_Int64(1), rows(u"Recent documents"));
++
++    // the caret and the selection: Shift+Home selects back to the start, typing replaces it
++    key(KEY_LEFT);
++    key(KEY_HOME, true);
++    typeText(u"x");
++    CPPUNIT_ASSERT_EQUAL(u"xh"_ustr, searchText());
++    CPPUNIT_ASSERT_EQUAL(sal_Int64(0), rows(u"Recent documents"));
++
++    // undo the typing and the replacement, then redo it
++    ctrlKey(KEY_Z);
++    CPPUNIT_ASSERT_EQUAL(u"Kế hoach"_ustr, searchText());
++    CPPUNIT_ASSERT_EQUAL(sal_Int64(1), rows(u"Recent documents"));
++    ctrlKey(KEY_Y);
++    CPPUNIT_ASSERT_EQUAL(u"xh"_ustr, searchText());
++    ctrlKey(KEY_Z);
++
++    // the clipboard: Ctrl+A, Ctrl+C, then Ctrl+V at the end doubles the text; Ctrl+X empties it
++    ctrlKey(KEY_A);
++    ctrlKey(KEY_C);
++    key(KEY_END);
++    ctrlKey(KEY_V);
++    CPPUNIT_ASSERT_EQUAL(u"Kế hoachKế hoach"_ustr, searchText());
++    ctrlKey(KEY_A);
++    ctrlKey(KEY_X);
++    CPPUNIT_ASSERT_EQUAL(OUString(), searchText());
++    CPPUNIT_ASSERT_EQUAL(sal_Int64(3), rows(u"Recent documents"));
++    ctrlKey(KEY_V);
++    CPPUNIT_ASSERT_EQUAL(u"Kế hoachKế hoach"_ustr, searchText());
++    ctrlKey(KEY_A);
++    key(KEY_DELETE);
++    CPPUNIT_ASSERT_EQUAL(OUString(), searchText());
++
++    // an input method composes at the caret: the table follows only the committed text
++    pField->Command(CommandEvent(Point(), CommandEventId::StartExtTextInput));
++    const CommandExtTextInputData aComposing(u"ngân"_ustr, nullptr, 4, 0, false);
++    pField->Command(CommandEvent(Point(), CommandEventId::ExtTextInput, false, &aComposing));
++    CPPUNIT_ASSERT_EQUAL(u"ngân"_ustr, searchText());
++    CPPUNIT_ASSERT_EQUAL(sal_Int64(3), rows(u"Recent documents"));
++    const CommandExtTextInputData aComposed(u"ngân sách"_ustr, nullptr, 9, 0, false);
++    pField->Command(CommandEvent(Point(), CommandEventId::ExtTextInput, false, &aComposed));
++    pField->Command(CommandEvent(Point(), CommandEventId::EndExtTextInput));
++    Scheduler::ProcessEventsToIdle();
++    CPPUNIT_ASSERT_EQUAL(u"ngân sách"_ustr, searchText());
++    CPPUNIT_ASSERT_EQUAL(sal_Int64(1), rows(u"Recent documents"));
++}
++
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSearchFieldAccessible)
++{
++    // a screen reader reads the field as an editable one-line text: its name, value and caret, and
++    // can edit it
++    openStartCenter();
++    vcl::Window* pField = searchField();
++    search(u"bao cao"_ustr);
++    uno::Reference<XAccessibleContext> xContext = context(uno::Reference<XAccessible>(pField->GetAccessible()));
++    CPPUNIT_ASSERT_EQUAL(AccessibleRole::TEXT, xContext->getAccessibleRole());
++    CPPUNIT_ASSERT_EQUAL(u"Search recent documents"_ustr, xContext->getAccessibleName());
++    const sal_Int64 nStates = xContext->getAccessibleStateSet();
++    CPPUNIT_ASSERT(nStates & AccessibleStateType::EDITABLE);
++    CPPUNIT_ASSERT(nStates & AccessibleStateType::SINGLE_LINE);
++    CPPUNIT_ASSERT(nStates & AccessibleStateType::FOCUSABLE);
++    // the canvas lists it, before the tiles
++    CPPUNIT_ASSERT(xContext->getAccessibleParent().is());
++    CPPUNIT_ASSERT(xContext->getAccessibleIndexInParent() >= 0);
++
++    uno::Reference<XAccessibleEditableText> xText(xContext, uno::UNO_QUERY_THROW);
++    CPPUNIT_ASSERT_EQUAL(u"bao cao"_ustr, xText->getText());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(7), xText->getCaretPosition());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(7), xText->getCharacterCount());
++    CPPUNIT_ASSERT_EQUAL(u"cao"_ustr,
++                         xText->getTextAtIndex(5, AccessibleTextType::WORD).SegmentText);
++    // the characters lie one after another on the field's line
++    const awt::Rectangle aFirst = xText->getCharacterBounds(0);
++    const awt::Rectangle aSecond = xText->getCharacterBounds(1);
++    CPPUNIT_ASSERT(aFirst.Width > 0 && aFirst.Height > 0);
++    CPPUNIT_ASSERT_EQUAL(aFirst.Y, aSecond.Y);
++    CPPUNIT_ASSERT(aSecond.X >= aFirst.X + aFirst.Width - 1);
++
++    CPPUNIT_ASSERT(xText->setSelection(0, 3));
++    CPPUNIT_ASSERT_EQUAL(u"bao"_ustr, xText->getSelectedText());
++    CPPUNIT_ASSERT(xText->replaceText(0, 3, u"Báo"_ustr));
++    Scheduler::ProcessEventsToIdle();
++    CPPUNIT_ASSERT_EQUAL(u"Báo cao"_ustr, searchText());
++    CPPUNIT_ASSERT_EQUAL(sal_Int64(1), rows(u"Recent documents"));
++    CPPUNIT_ASSERT(xText->setText(u"ngan sach"_ustr));
++    Scheduler::ProcessEventsToIdle();
++    CPPUNIT_ASSERT_EQUAL(OUString(aNames[1]), item(u"Recent documents", 0)->getAccessibleName());
++}
++
+ CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testPinPersists)
+ {
+     openStartCenter();
+--- a/sfx2/source/startcenter/hststartcenteraccessible.hxx
++++ b/sfx2/source/startcenter/hststartcenteraccessible.hxx
+@@ -73,7 +73,7 @@
+ 
+     HstStartCenterCanvas* mpCanvas;
+     std::vector<rtl::Reference<CanvasRegionAccessible>> maRegions;
+-    /// the children in visual order: the regions, and the search entry window
++    /// the children in visual order: the regions, and the search field
+     std::vector<css::uno::Reference<css::accessibility::XAccessible>> maChildren;
+     bool mbBuilt = false;
+ };
+--- a/sfx2/source/startcenter/hststartcentercanvas.hxx
++++ b/sfx2/source/startcenter/hststartcentercanvas.hxx
+@@ -95,8 +95,8 @@
+ /* The Start Center's drawn surface: the background, the left panel with its menu and the HASON TECH
+    cards, the heading, the search field's frame, the tiles, the Recent table and the Pinned card.
+    It does its own hit-testing, hover, press, focus and scrolling, and describes every item to
+-   assistive technology (hststartcenteraccessible.hxx). The search entry is a real child window of
+-   the Start Center window placed into its slot of the layout.
++   assistive technology (hststartcenteraccessible.hxx). The search field is a child window
++   (hststartcentersearchfield.hxx) placed into its slot of the layout.
+ 
+    The surface is an HST scene (<vcl/hst/scene.hxx>): after a layout every part becomes a node; a
+    change of an item's state invalidates that item only and a paint renders only the nodes in the
+--- a/sfx2/source/startcenter/hststartcenterfiles.cxx
++++ b/sfx2/source/startcenter/hststartcenterfiles.cxx
+@@ -12,6 +12,7 @@
+ 
+ #include "hststartcentercanvas.hxx"
+ #include "hststartcenterrecent.hxx"
++#include "hststartcentersearchfield.hxx"
+ 
+ #include <startcenter/hststartcenter.hrc>
+ #include <startcenter/hststartcentersearch.hxx>
+@@ -25,7 +26,6 @@
+ #include <unotools/historyoptions.hxx>
+ #include <vcl/menu.hxx>
+ #include <vcl/svapp.hxx>
+-#include <vcl/weld/Entry.hxx>
+ 
+ using namespace css;
+ using namespace sfx2::hst::startcenter;
+@@ -94,7 +94,7 @@
+     // the focused file stays focused when it is still listed
+     const Hit aFocus = mxCanvas->GetFocusItem();
+ 
+-    rModel.aQuery = mxSearch ? mxSearch->get_text() : OUString();
++    rModel.aQuery = mxSearch ? mxSearch->GetText() : OUString();
+     const OUString aQuery = FoldForSearch(rModel.aQuery);
+     rModel.aRecent.clear();
+     rModel.aPinned.clear();
+@@ -115,17 +115,16 @@
+         mxCanvas->FocusItem({ aFocus.ePart, nRow });
+ }
+ 
+-IMPL_LINK_NOARG(HstStartCenterWindow, SearchChangedHdl, weld::Entry&, void)
++void HstStartCenterWindow::SearchChanged()
+ {
+     mxCanvas->GetModel().nSelectedNav = 0; // searching is the Home view
+     FillLists();
+ }
+ 
+-IMPL_LINK_NOARG(HstStartCenterWindow, SearchActivateHdl, weld::Entry&, bool)
++void HstStartCenterWindow::SearchActivate()
+ {
+     // Enter in the search field: to the first file found
+     mxCanvas->FocusRegion(Part::Recent);
+-    return true;
+ }
+ 
+ void HstStartCenterWindow::clearRecentFileList()
+--- /dev/null
++++ b/sfx2/source/startcenter/hststartcentersearchaccessible.cxx
+@@ -0,0 +1,384 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#include "hststartcentersearchaccessible.hxx"
++#include "hststartcentersearchfield.hxx"
++
++#include <com/sun/star/accessibility/AccessibleEventId.hpp>
++#include <com/sun/star/accessibility/AccessibleRole.hpp>
++#include <com/sun/star/accessibility/AccessibleStateType.hpp>
++#include <com/sun/star/accessibility/TextSegment.hpp>
++#include <com/sun/star/lang/DisposedException.hpp>
++#include <com/sun/star/lang/IndexOutOfBoundsException.hpp>
++#include <i18nlangtag/languagetag.hxx>
++#include <unotools/accessiblerelationsethelper.hxx>
++#include <vcl/settings.hxx>
++#include <vcl/svapp.hxx>
++
++#include <utility>
++
++using namespace css;
++using namespace css::accessibility;
++
++namespace sfx2::hst::startcenter
++{
++namespace
++{
++awt::Rectangle toAwt(const tools::Rectangle& rRect)
++{
++    if (rRect.IsEmpty())
++        return awt::Rectangle();
++    return awt::Rectangle(rRect.Left(), rRect.Top(), rRect.GetWidth(), rRect.GetHeight());
++}
++}
++
++SearchFieldAccessible::SearchFieldAccessible(SearchField& rField)
++    : mxField(&rField)
++{
++    const Selection aSel = rField.GetEdit().GetSelection();
++    mnCaret = rField.GetEdit().GetCaret();
++    mnSelectionStart = aSel.Min();
++    mnSelectionEnd = aSel.Max();
++}
++
++void SearchFieldAccessible::FieldDisposed()
++{
++    mxField.reset();
++    dispose();
++}
++
++SearchField& SearchFieldAccessible::Field()
++{
++    ensureAlive();
++    if (!mxField || mxField->isDisposed())
++        throw lang::DisposedException();
++    return *mxField;
++}
++
++void SearchFieldAccessible::CheckRange(sal_Int32 nStart, sal_Int32 nEnd)
++{
++    if (!implIsValidRange(nStart, nEnd, Field().GetText().getLength()))
++        throw lang::IndexOutOfBoundsException();
++}
++
++void SearchFieldAccessible::TextChanged(const OUString& rOldText)
++{
++    if (!mxField)
++        return;
++    const OUString aNew = mxField->GetText();
++    if (aNew != rOldText)
++    {
++        TextSegment aDeleted, aInserted;
++        if (implInitTextChangedEvent(rOldText, aNew, aDeleted, aInserted))
++            NotifyAccessibleEvent(AccessibleEventId::TEXT_CHANGED, uno::Any(aDeleted), uno::Any(aInserted));
++    }
++    CaretChanged();
++}
++
++void SearchFieldAccessible::CaretChanged()
++{
++    if (!mxField)
++        return;
++    const TextEdit& rEdit = mxField->GetEdit();
++    const sal_Int32 nCaret = rEdit.GetCaret();
++    const Selection aSel = rEdit.GetSelection();
++    if (nCaret != mnCaret)
++    {
++        const sal_Int32 nOld = std::exchange(mnCaret, nCaret);
++        NotifyAccessibleEvent(AccessibleEventId::CARET_CHANGED, uno::Any(nOld), uno::Any(nCaret));
++    }
++    if (aSel.Min() != mnSelectionStart || aSel.Max() != mnSelectionEnd)
++    {
++        mnSelectionStart = aSel.Min();
++        mnSelectionEnd = aSel.Max();
++        NotifyAccessibleEvent(AccessibleEventId::TEXT_SELECTION_CHANGED, uno::Any(), uno::Any());
++    }
++}
++
++void SearchFieldAccessible::FocusChanged(bool bFocused)
++{
++    uno::Any aOld, aNew;
++    (bFocused ? aNew : aOld) <<= AccessibleStateType::FOCUSED;
++    NotifyAccessibleEvent(AccessibleEventId::STATE_CHANGED, aOld, aNew);
++}
++
++sal_Int64 SAL_CALL SearchFieldAccessible::getAccessibleChildCount() { return 0; }
++
++uno::Reference<XAccessible> SAL_CALL SearchFieldAccessible::getAccessibleChild(sal_Int64)
++{
++    throw lang::IndexOutOfBoundsException();
++}
++
++uno::Reference<XAccessible> SAL_CALL SearchFieldAccessible::getAccessibleParent()
++{
++    SolarMutexGuard aGuard;
++    vcl::Window* pParent = Field().GetAccessibleParentWindow();
++    return pParent ? pParent->GetAccessible() : nullptr;
++}
++
++sal_Int16 SAL_CALL SearchFieldAccessible::getAccessibleRole() { return AccessibleRole::TEXT; }
++
++OUString SAL_CALL SearchFieldAccessible::getAccessibleDescription()
++{
++    SolarMutexGuard aGuard;
++    return Field().GetAccessibleDescription();
++}
++
++OUString SAL_CALL SearchFieldAccessible::getAccessibleName()
++{
++    SolarMutexGuard aGuard;
++    return Field().GetAccessibleName();
++}
++
++uno::Reference<XAccessibleRelationSet> SAL_CALL SearchFieldAccessible::getAccessibleRelationSet()
++{
++    return new utl::AccessibleRelationSetHelper;
++}
++
++sal_Int64 SAL_CALL SearchFieldAccessible::getAccessibleStateSet()
++{
++    SolarMutexGuard aGuard;
++    if (!isAlive() || !mxField || mxField->isDisposed())
++        return AccessibleStateType::DEFUNC;
++    sal_Int64 nStates = AccessibleStateType::ENABLED | AccessibleStateType::SENSITIVE
++                        | AccessibleStateType::FOCUSABLE | AccessibleStateType::EDITABLE
++                        | AccessibleStateType::SINGLE_LINE;
++    if (mxField->IsVisible())
++        nStates |= AccessibleStateType::VISIBLE;
++    if (mxField->IsReallyVisible())
++        nStates |= AccessibleStateType::SHOWING;
++    if (mxField->HasFocus())
++        nStates |= AccessibleStateType::FOCUSED;
++    return nStates;
++}
++
++lang::Locale SAL_CALL SearchFieldAccessible::getLocale() { return implGetLocale(); }
++
++uno::Reference<XAccessible> SAL_CALL SearchFieldAccessible::getAccessibleAtPoint(const awt::Point&)
++{
++    return nullptr;
++}
++
++void SAL_CALL SearchFieldAccessible::grabFocus()
++{
++    SolarMutexGuard aGuard;
++    Field().GrabFocus();
++}
++
++sal_Int32 SAL_CALL SearchFieldAccessible::getForeground()
++{
++    SolarMutexGuard aGuard;
++    return sal_Int32(Field().GetLook().aText);
++}
++
++sal_Int32 SAL_CALL SearchFieldAccessible::getBackground()
++{
++    SolarMutexGuard aGuard;
++    return sal_Int32(Field().GetLook().aFill);
++}
++
++awt::Rectangle SearchFieldAccessible::implGetBounds()
++{
++    SolarMutexGuard aGuard;
++    SearchField& rField = Field();
++    // in the parent's coordinates: the canvas, the field's parent window
++    return toAwt(tools::Rectangle(rField.GetPosPixel(), rField.GetSizePixel()));
++}
++
++OUString SearchFieldAccessible::implGetText()
++{
++    return mxField && !mxField->isDisposed() ? mxField->GetText() : OUString();
++}
++
++lang::Locale SearchFieldAccessible::implGetLocale()
++{
++    return Application::GetSettings().GetUILanguageTag().getLocale();
++}
++
++void SearchFieldAccessible::implGetSelection(sal_Int32& rStart, sal_Int32& rEnd)
++{
++    if (!mxField || mxField->isDisposed())
++    {
++        rStart = rEnd = 0;
++        return;
++    }
++    // the anchor first: the caret is at the selection's end
++    rStart = mxField->GetEdit().GetAnchor();
++    rEnd = mxField->GetEdit().GetCaret();
++}
++
++sal_Int32 SAL_CALL SearchFieldAccessible::getCaretPosition()
++{
++    SolarMutexGuard aGuard;
++    return Field().GetEdit().GetCaret();
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::setCaretPosition(sal_Int32 nIndex)
++{
++    return setSelection(nIndex, nIndex);
++}
++
++sal_Unicode SAL_CALL SearchFieldAccessible::getCharacter(sal_Int32 nIndex)
++{
++    SolarMutexGuard aGuard;
++    return OCommonAccessibleText::implGetCharacter(Field().GetText(), nIndex);
++}
++
++uno::Sequence<beans::PropertyValue> SAL_CALL
++SearchFieldAccessible::getCharacterAttributes(sal_Int32 nIndex, const uno::Sequence<OUString>&)
++{
++    SolarMutexGuard aGuard;
++    if (!implIsValidIndex(nIndex, Field().GetText().getLength()))
++        throw lang::IndexOutOfBoundsException();
++    return {};
++}
++
++awt::Rectangle SAL_CALL SearchFieldAccessible::getCharacterBounds(sal_Int32 nIndex)
++{
++    SolarMutexGuard aGuard;
++    SearchField& rField = Field();
++    // the index after the last character is valid: the caret's place there
++    if (nIndex < 0 || nIndex > rField.GetText().getLength())
++        throw lang::IndexOutOfBoundsException();
++    return toAwt(rField.CharacterBounds(nIndex));
++}
++
++sal_Int32 SAL_CALL SearchFieldAccessible::getCharacterCount()
++{
++    SolarMutexGuard aGuard;
++    return Field().GetText().getLength();
++}
++
++sal_Int32 SAL_CALL SearchFieldAccessible::getIndexAtPoint(const awt::Point& rPoint)
++{
++    SolarMutexGuard aGuard;
++    return Field().IndexAtPoint(Point(rPoint.X, rPoint.Y));
++}
++
++OUString SAL_CALL SearchFieldAccessible::getSelectedText()
++{
++    SolarMutexGuard aGuard;
++    return Field().GetEdit().GetSelectedText();
++}
++
++sal_Int32 SAL_CALL SearchFieldAccessible::getSelectionStart()
++{
++    SolarMutexGuard aGuard;
++    return Field().GetEdit().GetSelection().Min();
++}
++
++sal_Int32 SAL_CALL SearchFieldAccessible::getSelectionEnd()
++{
++    SolarMutexGuard aGuard;
++    return Field().GetEdit().GetSelection().Max();
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::setSelection(sal_Int32 nStart, sal_Int32 nEnd)
++{
++    SolarMutexGuard aGuard;
++    CheckRange(nStart, nEnd);
++    Field().SelectRange(nStart, nEnd);
++    return true;
++}
++
++OUString SAL_CALL SearchFieldAccessible::getText()
++{
++    SolarMutexGuard aGuard;
++    return Field().GetText();
++}
++
++OUString SAL_CALL SearchFieldAccessible::getTextRange(sal_Int32 nStart, sal_Int32 nEnd)
++{
++    SolarMutexGuard aGuard;
++    return OCommonAccessibleText::implGetTextRange(Field().GetText(), nStart, nEnd);
++}
++
++TextSegment SAL_CALL SearchFieldAccessible::getTextAtIndex(sal_Int32 nIndex, sal_Int16 nType)
++{
++    SolarMutexGuard aGuard;
++    Field();
++    return OCommonAccessibleText::getTextAtIndex(nIndex, nType);
++}
++
++TextSegment SAL_CALL SearchFieldAccessible::getTextBeforeIndex(sal_Int32 nIndex, sal_Int16 nType)
++{
++    SolarMutexGuard aGuard;
++    Field();
++    return OCommonAccessibleText::getTextBeforeIndex(nIndex, nType);
++}
++
++TextSegment SAL_CALL SearchFieldAccessible::getTextBehindIndex(sal_Int32 nIndex, sal_Int16 nType)
++{
++    SolarMutexGuard aGuard;
++    Field();
++    return OCommonAccessibleText::getTextBehindIndex(nIndex, nType);
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::copyText(sal_Int32 nStart, sal_Int32 nEnd)
++{
++    SolarMutexGuard aGuard;
++    CheckRange(nStart, nEnd);
++    SearchField& rField = Field();
++    rField.CopyToClipboard(OCommonAccessibleText::implGetTextRange(rField.GetText(), nStart, nEnd));
++    return true;
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::scrollSubstringTo(sal_Int32, sal_Int32, AccessibleScrollType)
++{
++    return false;
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::cutText(sal_Int32 nStart, sal_Int32 nEnd)
++{
++    SolarMutexGuard aGuard;
++    CheckRange(nStart, nEnd);
++    Field().SelectRange(nStart, nEnd);
++    return Field().Cut();
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::pasteText(sal_Int32 nIndex)
++{
++    SolarMutexGuard aGuard;
++    CheckRange(nIndex, nIndex);
++    Field().SelectRange(nIndex, nIndex);
++    return Field().Paste();
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::deleteText(sal_Int32 nStart, sal_Int32 nEnd)
++{
++    return replaceText(nStart, nEnd, OUString());
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::insertText(const OUString& rText, sal_Int32 nIndex)
++{
++    return replaceText(nIndex, nIndex, rText);
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::replaceText(sal_Int32 nStart, sal_Int32 nEnd, const OUString& rText)
++{
++    SolarMutexGuard aGuard;
++    CheckRange(nStart, nEnd);
++    return Field().ReplaceRange(Selection(std::min(nStart, nEnd), std::max(nStart, nEnd)), rText);
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::setAttributes(sal_Int32 nStart, sal_Int32 nEnd,
++                                                       const uno::Sequence<beans::PropertyValue>&)
++{
++    SolarMutexGuard aGuard;
++    CheckRange(nStart, nEnd);
++    return false; // plain text
++}
++
++sal_Bool SAL_CALL SearchFieldAccessible::setText(const OUString& rText)
++{
++    SolarMutexGuard aGuard;
++    Field().SetSearchText(rText, true);
++    return true;
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sfx2/source/startcenter/hststartcentersearchaccessible.hxx
+@@ -0,0 +1,108 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#pragma once
++
++#include <com/sun/star/accessibility/XAccessibleEditableText.hpp>
++#include <comphelper/OAccessible.hxx>
++#include <comphelper/accessibletexthelper.hxx>
++#include <cppuhelper/implbase.hxx>
++#include <vcl/vclptr.hxx>
++
++namespace sfx2::hst::startcenter
++{
++class SearchField;
++
++/** The search field to assistive technology: a single-line editable text with its name, its text
++    and value, the caret and the selection, the bounds of each character, and editing (cut, paste,
++    insert, delete, replace). Changes of the text, the caret, the selection and the focus are
++    announced as they happen. */
++class SearchFieldAccessible final
++    : public cppu::ImplInheritanceHelper<comphelper::OAccessible, css::accessibility::XAccessibleEditableText>,
++      public comphelper::OCommonAccessibleText
++{
++public:
++    explicit SearchFieldAccessible(SearchField& rField);
++
++    void FieldDisposed();
++    /** The text changed from rOldText (the caret and the selection with it). */
++    void TextChanged(const OUString& rOldText);
++    void CaretChanged();
++    void FocusChanged(bool bFocused);
++
++    // XAccessibleContext
++    virtual sal_Int64 SAL_CALL getAccessibleChildCount() override;
++    virtual css::uno::Reference<css::accessibility::XAccessible> SAL_CALL
++    getAccessibleChild(sal_Int64 nIndex) override;
++    virtual css::uno::Reference<css::accessibility::XAccessible> SAL_CALL getAccessibleParent() override;
++    virtual sal_Int16 SAL_CALL getAccessibleRole() override;
++    virtual OUString SAL_CALL getAccessibleDescription() override;
++    virtual OUString SAL_CALL getAccessibleName() override;
++    virtual css::uno::Reference<css::accessibility::XAccessibleRelationSet>
++        SAL_CALL getAccessibleRelationSet() override;
++    virtual sal_Int64 SAL_CALL getAccessibleStateSet() override;
++    virtual css::lang::Locale SAL_CALL getLocale() override;
++
++    // XAccessibleComponent
++    virtual css::uno::Reference<css::accessibility::XAccessible>
++        SAL_CALL getAccessibleAtPoint(const css::awt::Point& rPoint) override;
++    virtual void SAL_CALL grabFocus() override;
++    virtual sal_Int32 SAL_CALL getForeground() override;
++    virtual sal_Int32 SAL_CALL getBackground() override;
++
++    // XAccessibleText
++    virtual sal_Int32 SAL_CALL getCaretPosition() override;
++    virtual sal_Bool SAL_CALL setCaretPosition(sal_Int32 nIndex) override;
++    virtual sal_Unicode SAL_CALL getCharacter(sal_Int32 nIndex) override;
++    virtual css::uno::Sequence<css::beans::PropertyValue>
++        SAL_CALL getCharacterAttributes(sal_Int32 nIndex, const css::uno::Sequence<OUString>& rAttributes) override;
++    virtual css::awt::Rectangle SAL_CALL getCharacterBounds(sal_Int32 nIndex) override;
++    virtual sal_Int32 SAL_CALL getCharacterCount() override;
++    virtual sal_Int32 SAL_CALL getIndexAtPoint(const css::awt::Point& rPoint) override;
++    virtual OUString SAL_CALL getSelectedText() override;
++    virtual sal_Int32 SAL_CALL getSelectionStart() override;
++    virtual sal_Int32 SAL_CALL getSelectionEnd() override;
++    virtual sal_Bool SAL_CALL setSelection(sal_Int32 nStart, sal_Int32 nEnd) override;
++    virtual OUString SAL_CALL getText() override;
++    virtual OUString SAL_CALL getTextRange(sal_Int32 nStart, sal_Int32 nEnd) override;
++    virtual css::accessibility::TextSegment SAL_CALL getTextAtIndex(sal_Int32 nIndex, sal_Int16 nType) override;
++    virtual css::accessibility::TextSegment SAL_CALL getTextBeforeIndex(sal_Int32 nIndex, sal_Int16 nType) override;
++    virtual css::accessibility::TextSegment SAL_CALL getTextBehindIndex(sal_Int32 nIndex, sal_Int16 nType) override;
++    virtual sal_Bool SAL_CALL copyText(sal_Int32 nStart, sal_Int32 nEnd) override;
++    virtual sal_Bool SAL_CALL scrollSubstringTo(sal_Int32 nStart, sal_Int32 nEnd,
++                                                css::accessibility::AccessibleScrollType eType) override;
++
++    // XAccessibleEditableText
++    virtual sal_Bool SAL_CALL cutText(sal_Int32 nStart, sal_Int32 nEnd) override;
++    virtual sal_Bool SAL_CALL pasteText(sal_Int32 nIndex) override;
++    virtual sal_Bool SAL_CALL deleteText(sal_Int32 nStart, sal_Int32 nEnd) override;
++    virtual sal_Bool SAL_CALL insertText(const OUString& rText, sal_Int32 nIndex) override;
++    virtual sal_Bool SAL_CALL replaceText(sal_Int32 nStart, sal_Int32 nEnd, const OUString& rText) override;
++    virtual sal_Bool SAL_CALL setAttributes(sal_Int32 nStart, sal_Int32 nEnd,
++                                            const css::uno::Sequence<css::beans::PropertyValue>& rAttributes) override;
++    virtual sal_Bool SAL_CALL setText(const OUString& rText) override;
++
++protected:
++    virtual css::awt::Rectangle implGetBounds() override;
++    // OCommonAccessibleText
++    virtual OUString implGetText() override;
++    virtual css::lang::Locale implGetLocale() override;
++    virtual void implGetSelection(sal_Int32& rStart, sal_Int32& rEnd) override;
++
++private:
++    /** The field, or an exception when it is gone. */
++    SearchField& Field();
++    void CheckRange(sal_Int32 nStart, sal_Int32 nEnd);
++
++    VclPtr<SearchField> mxField;
++    sal_Int32 mnCaret = 0;
++    sal_Int32 mnSelectionStart = 0;
++    sal_Int32 mnSelectionEnd = 0;
++};
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sfx2/source/startcenter/hststartcentersearchfield.cxx
+@@ -0,0 +1,617 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#include "hststartcentersearchfield.hxx"
++#include "hststartcentersearchaccessible.hxx"
++
++#include <vcl/commandevent.hxx>
++#include <vcl/commandinfoprovider.hxx>
++#include <vcl/event.hxx>
++#include <vcl/inputctx.hxx>
++#include <vcl/menu.hxx>
++#include <vcl/ptrstyle.hxx>
++#include <vcl/settings.hxx>
++#include <vcl/svapp.hxx>
++#include <vcl/transfer.hxx>
++#include <vcl/unohelp2.hxx>
++#include <vcl/uitest/uiobject.hxx>
++
++#include <o3tl/safeint.hxx>
++
++#include <algorithm>
++#include <cmath>
++#include <limits>
++
++namespace scene = ::hst::scene;
++
++namespace sfx2::hst::startcenter
++{
++namespace
++{
++/** The UI test object: "SET" with TEXT puts a text into the field as typing would; the state has
++    the text. Keys and focus as any window's. */
++class SearchFieldUIObject final : public WindowUIObject
++{
++public:
++    explicit SearchFieldUIObject(const VclPtr<SearchField>& xField)
++        : WindowUIObject(xField)
++        , mxField(xField)
++    {
++    }
++    virtual void execute(const OUString& rAction, const StringMap& rParameters) override
++    {
++        if (rAction == "SET" && rParameters.contains(u"TEXT"_ustr))
++            mxField->SetSearchText(rParameters.at(u"TEXT"_ustr), true);
++        else
++            WindowUIObject::execute(rAction, rParameters);
++    }
++    virtual StringMap get_state() override
++    {
++        StringMap aMap = WindowUIObject::get_state();
++        aMap[u"Text"_ustr] = mxField->GetText();
++        return aMap;
++    }
++    static std::unique_ptr<UIObject> create(vcl::Window* pWindow)
++    {
++        return std::make_unique<SearchFieldUIObject>(static_cast<SearchField*>(pWindow));
++    }
++
++protected:
++    virtual OUString get_name() const override { return u"HstStartCenterSearchFieldUIObject"_ustr; }
++
++private:
++    VclPtr<SearchField> mxField;
++};
++
++enum
++{
++    MENU_CUT = 1,
++    MENU_COPY,
++    MENU_PASTE,
++    MENU_DELETE,
++    MENU_SELECT_ALL
++};
++
++OUString commandLabel(const OUString& rCommand)
++{
++    return vcl::CommandInfoProvider::GetLabelForCommand(
++        vcl::CommandInfoProvider::GetCommandProperties(rCommand, u"com.sun.star.frame.StartModule"_ustr));
++}
++}
++
++SearchField::SearchField(vcl::Window* pParent)
++    : Control(pParent, WB_TABSTOP)
++{
++    set_id(u"search"_ustr);
++    SetPaintTransparent(false);
++    SetBackground(); // the scene covers the window
++    SetPointer(PointerStyle::Text);
++    SetCursor(&maCursor);
++    maCursor.Hide();
++}
++
++SearchField::~SearchField() { disposeOnce(); }
++
++void SearchField::dispose()
++{
++    SetCursor(nullptr);
++    if (mxAccessible.is())
++        mxAccessible->FieldDisposed();
++    mxAccessible.clear();
++    maChanged = nullptr;
++    maActivate = nullptr;
++    maFocusChanged = nullptr;
++    Control::dispose();
++}
++
++FactoryFunction SearchField::GetUITestFactory() const { return SearchFieldUIObject::create; }
++
++rtl::Reference<comphelper::OAccessible> SearchField::CreateAccessible()
++{
++    if (!mxAccessible.is())
++        mxAccessible = new SearchFieldAccessible(*this);
++    return mxAccessible;
++}
++
++void SearchField::SetSearchText(const OUString& rText, bool bNotify)
++{
++    const OUString aOld = maEdit.GetText();
++    if (maEdit.IsComposing())
++        maEdit.EndComposition();
++    maEdit.SetText(rText);
++    Edited(aOld, bNotify && aOld != maEdit.GetText());
++}
++
++void SearchField::SetPlaceholder(const OUString& rText)
++{
++    maPlaceholder = rText;
++    if (maEdit.GetText().isEmpty())
++        Invalidate();
++}
++
++void SearchField::SetLook(const SearchFieldLook& rLook)
++{
++    if (maLook == rLook)
++        return;
++    maLook = rLook;
++    UpdateCursor();
++    Invalidate();
++}
++
++double SearchField::LineHeight() const { return scene::text::LineHeight(maLook.aStyle); }
++
++double SearchField::LineTop() const
++{
++    // the line box around the capitals centred on fCentreY (as the scene draws text)
++    return std::round(maLook.fCentreY - LineHeight() / 2);
++}
++
++double SearchField::CaretX(sal_Int32 nIndex) const
++{
++    const std::vector<double> aX = scene::text::CaretPositions(maEdit.GetText(), maLook.aStyle);
++    const double fX = aX.empty() ? 0 : aX[std::clamp<size_t>(nIndex, 0, aX.size() - 1)];
++    return fX - mfScroll;
++}
++
++sal_Int32 SearchField::IndexAtX(tools::Long nX) const
++{
++    const std::vector<double> aX = scene::text::CaretPositions(maEdit.GetText(), maLook.aStyle);
++    const double fX = nX + mfScroll;
++    sal_Int32 nBest = 0;
++    double fBest = std::numeric_limits<double>::max();
++    for (size_t i = 0; i < aX.size(); ++i)
++    {
++        // an index inside a cluster stands where the cluster starts: its first index is taken
++        if (i > 0 && aX[i] == aX[i - 1])
++            continue;
++        if (const double fDistance = std::abs(aX[i] - fX); fDistance < fBest)
++        {
++            fBest = fDistance;
++            nBest = static_cast<sal_Int32>(i);
++        }
++    }
++    return nBest;
++}
++
++tools::Rectangle SearchField::CharacterBounds(sal_Int32 nIndex) const
++{
++    const std::vector<double> aX = scene::text::CaretPositions(maEdit.GetText(), maLook.aStyle);
++    if (aX.empty() || nIndex < 0 || o3tl::make_unsigned(nIndex) >= aX.size())
++        return tools::Rectangle();
++    const double fLeft = aX[nIndex] - mfScroll;
++    // the next index that stands elsewhere ends the character (a cluster is one character)
++    size_t nNext = nIndex + 1;
++    while (nNext < aX.size() && aX[nNext] == aX[nIndex])
++        ++nNext;
++    const double fRight = nNext < aX.size() ? aX[nNext] - mfScroll : fLeft + 1;
++    return tools::Rectangle(Point(std::lround(fLeft), std::lround(LineTop())),
++                            Size(std::max<tools::Long>(1, std::lround(fRight - fLeft)), std::lround(LineHeight())));
++}
++
++sal_Int32 SearchField::IndexAtPoint(const Point& rPos) const
++{
++    const sal_Int32 nLen = maEdit.GetText().getLength();
++    for (sal_Int32 i = 0; i < nLen; ++i)
++        if (CharacterBounds(i).Contains(rPos))
++            return i;
++    return -1;
++}
++
++void SearchField::UpdateCursor()
++{
++    const tools::Long nWidth = GetOutputSizePixel().Width();
++    const std::vector<double> aX = scene::text::CaretPositions(maEdit.GetText(), maLook.aStyle);
++    const double fCaret = aX.empty() ? 0 : aX[std::clamp<size_t>(maEdit.GetCaret(), 0, aX.size() - 1)];
++    const double fTextWidth = aX.empty() ? 0 : aX.back();
++    const double fCursorWidth = std::max(1.0, GetSettings().GetStyleSettings().GetCursorSize() * 1.0);
++    // the caret in view, and no empty room at the right while the text is scrolled
++    const double fOldScroll = mfScroll;
++    if (fCaret - mfScroll > nWidth - fCursorWidth)
++        mfScroll = fCaret - nWidth + fCursorWidth;
++    if (fCaret - mfScroll < 0)
++        mfScroll = fCaret;
++    mfScroll = std::clamp(mfScroll, 0.0, std::max(0.0, fTextWidth + fCursorWidth - nWidth));
++    mfScroll = std::round(mfScroll);
++    if (mfScroll != fOldScroll)
++        Invalidate();
++
++    maCursor.SetPos(Point(std::lround(fCaret - mfScroll), std::lround(LineTop())));
++    maCursor.SetSize(Size(std::lround(fCursorWidth), std::lround(LineHeight())));
++    if (HasFocus() && !maEdit.HasSelection())
++        maCursor.Show();
++    else
++        maCursor.Hide();
++}
++
++void SearchField::PaintField(scene::Painter& rPainter, const tools::Rectangle& rArea) const
++{
++    rPainter.FillRect(rArea, maLook.aFill);
++    const OUString& rText = maEdit.GetText();
++    if (rText.isEmpty())
++    {
++        if (!maPlaceholder.isEmpty())
++            rPainter.Text(maPlaceholder, maLook.aStyle, maLook.aPlaceholder, 0, maLook.fCentreY, rArea.GetWidth());
++        return;
++    }
++    const tools::Long nTop = std::lround(LineTop());
++    const tools::Long nHeight = std::lround(LineHeight());
++    const double fX = -mfScroll;
++    rPainter.Text(rText, maLook.aStyle, maLook.aText, fX, maLook.fCentreY);
++    // the selection over the text: its own colours where it is (only while the field has the focus)
++    if (maEdit.HasSelection() && HasFocus())
++    {
++        const Selection aSel = maEdit.GetSelection();
++        const tools::Rectangle aBand(Point(std::lround(CaretX(aSel.Min())), nTop),
++                                     Point(std::lround(CaretX(aSel.Max())) - 1, nTop + nHeight - 1));
++        rPainter.SaveClip(aBand);
++        rPainter.FillRect(aBand, maLook.aSelection);
++        rPainter.Text(rText, maLook.aStyle, maLook.aSelectedText, fX, maLook.fCentreY);
++        rPainter.Restore();
++    }
++    // the composition of an input method: underlined
++    if (maEdit.IsComposing())
++    {
++        const Selection aComp = maEdit.GetComposition();
++        if (aComp.Len() > 0)
++        {
++            const tools::Long nY = nTop + nHeight - 1;
++            rPainter.HLine(std::lround(CaretX(aComp.Min())), std::lround(CaretX(aComp.Max())) - 1, nY,
++                           maLook.aText);
++        }
++    }
++}
++
++void SearchField::Paint(vcl::RenderContext& rDev, const tools::Rectangle& rRect)
++{
++    scene::Scene aScene;
++    const tools::Rectangle aAll(Point(0, 0), GetOutputSizePixel());
++    aScene.Add(aAll, [this, aAll](scene::Painter& rPainter) { PaintField(rPainter, aAll); });
++    scene::present::Present(rDev, { rRect.GetIntersection(aAll) }, aScene);
++}
++
++void SearchField::Resize()
++{
++    Control::Resize();
++    UpdateCursor();
++}
++
++void SearchField::Edited(const OUString& rOldText, bool bChanged)
++{
++    UpdateCursor();
++    Invalidate();
++    if (mxAccessible.is())
++        mxAccessible->TextChanged(rOldText);
++    if (bChanged && maChanged)
++        maChanged();
++}
++
++void SearchField::Moved()
++{
++    UpdateCursor();
++    Invalidate();
++    if (mxAccessible.is())
++        mxAccessible->CaretChanged();
++}
++
++void SearchField::SelectRange(sal_Int32 nStart, sal_Int32 nEnd)
++{
++    maEdit.Select(nStart, nEnd);
++    Moved();
++}
++
++bool SearchField::ReplaceRange(const Selection& rRange, const OUString& rText)
++{
++    const OUString aOld = maEdit.GetText();
++    maEdit.Select(rRange.Min(), rRange.Max());
++    if (!maEdit.Insert(rText))
++        return false;
++    Edited(aOld, aOld != maEdit.GetText());
++    return true;
++}
++
++void SearchField::CopyToClipboard(const OUString& rText)
++{
++    if (!rText.isEmpty())
++        vcl::unohelper::TextDataObject::CopyStringTo(rText, GetClipboard());
++}
++
++bool SearchField::Cut()
++{
++    if (!maEdit.HasSelection())
++        return false;
++    CopyToClipboard(maEdit.GetSelectedText());
++    const OUString aOld = maEdit.GetText();
++    maEdit.Delete(maEdit.GetSelection());
++    Edited(aOld, true);
++    return true;
++}
++
++bool SearchField::Paste()
++{
++    OUString aText;
++    const TransferableDataHelper aData = TransferableDataHelper::CreateFromClipboard(GetClipboard());
++    if (!aData.GetString(SotClipboardFormatId::STRING, aText) || aText.isEmpty())
++        return false;
++    const OUString aOld = maEdit.GetText();
++    if (!maEdit.Insert(aText))
++        return false;
++    Edited(aOld, aOld != maEdit.GetText());
++    return true;
++}
++
++void SearchField::KeyInput(const KeyEvent& rKEvt)
++{
++    const vcl::KeyCode& rKey = rKEvt.GetKeyCode();
++    const sal_uInt16 nCode = rKey.GetCode();
++    const bool bShift = rKey.IsShift();
++#ifdef MACOSX
++    const bool bWord = rKey.IsMod2(); // Option+arrow
++    const bool bLine = rKey.IsMod1(); // Command+arrow
++#else
++    const bool bWord = rKey.IsMod1();
++    const bool bLine = false;
++#endif
++    const OUString aOld = maEdit.GetText();
++    bool bEdited = false;
++    switch (rKey.GetFunction())
++    {
++        case KeyFuncType::CUT:
++            Cut();
++            return;
++        case KeyFuncType::COPY:
++            CopyToClipboard(maEdit.GetSelectedText());
++            return;
++        case KeyFuncType::PASTE:
++            Paste();
++            return;
++        case KeyFuncType::UNDO:
++            if (maEdit.Undo())
++                Edited(aOld, aOld != maEdit.GetText());
++            return;
++        case KeyFuncType::REDO:
++            if (maEdit.Redo())
++                Edited(aOld, aOld != maEdit.GetText());
++            return;
++        default:
++            break;
++    }
++    if (nCode == KEY_A && rKey.IsMod1() && !rKey.IsMod2() && !bShift)
++    {
++        maEdit.SelectAll();
++        return Moved();
++    }
++    switch (nCode)
++    {
++        case KEY_LEFT:
++        case KEY_RIGHT:
++        {
++            const bool bLeft = nCode == KEY_LEFT;
++            using Move = TextEdit::Move;
++            maEdit.MoveCaret(bLine   ? (bLeft ? Move::Home : Move::End)
++                             : bWord ? (bLeft ? Move::WordLeft : Move::WordRight)
++                                     : (bLeft ? Move::Left : Move::Right),
++                             bShift);
++            return Moved();
++        }
++        case KEY_HOME:
++        case KEY_END:
++            maEdit.MoveCaret(nCode == KEY_HOME ? TextEdit::Move::Home : TextEdit::Move::End, bShift);
++            return Moved();
++        case KEY_BACKSPACE:
++            bEdited = maEdit.DeleteBackward(bWord);
++            break;
++        case KEY_DELETE:
++            bEdited = maEdit.DeleteForward(bWord);
++            break;
++        case KEY_RETURN:
++            if (!rKey.GetModifier() && maActivate)
++                maActivate();
++            return;
++        default:
++        {
++            // a character typed (AltGr is Ctrl+Alt on Windows)
++            const sal_Unicode cChar = rKEvt.GetCharCode();
++            if (cChar >= 32 && cChar != 127 && !(rKey.IsMod1() && !rKey.IsMod2()) && !rKey.IsMod3())
++            {
++                bEdited = maEdit.Insert(OUString(cChar));
++                break;
++            }
++            return Control::KeyInput(rKEvt);
++        }
++    }
++    if (bEdited)
++        Edited(aOld, aOld != maEdit.GetText());
++}
++
++void SearchField::MouseButtonDown(const MouseEvent& rMEvt)
++{
++    if (!HasFocus())
++        GrabFocus();
++    if (!rMEvt.IsLeft())
++        return;
++    const sal_Int32 nIndex = IndexAtX(rMEvt.GetPosPixel().X());
++    if (rMEvt.GetClicks() >= 3)
++        maEdit.SelectAll();
++    else if (rMEvt.GetClicks() == 2)
++        maEdit.SelectWord(nIndex);
++    else
++    {
++        maEdit.Select(rMEvt.IsShift() ? maEdit.GetAnchor() : nIndex, nIndex);
++        mbDragging = true;
++        CaptureMouse();
++    }
++    Moved();
++}
++
++void SearchField::MouseMove(const MouseEvent& rMEvt)
++{
++    if (!mbDragging || !rMEvt.IsLeft())
++        return;
++    const sal_Int32 nIndex = IndexAtX(rMEvt.GetPosPixel().X());
++    if (nIndex != maEdit.GetCaret())
++    {
++        maEdit.Select(maEdit.GetAnchor(), nIndex);
++        Moved();
++    }
++}
++
++void SearchField::MouseButtonUp(const MouseEvent&)
++{
++    if (!mbDragging)
++        return;
++    mbDragging = false;
++    ReleaseMouse();
++}
++
++void SearchField::ShowContextMenu(const Point& rPos)
++{
++    ScopedVclPtrInstance<PopupMenu> xMenu;
++    xMenu->InsertItem(MENU_CUT, commandLabel(u".uno:Cut"_ustr));
++    xMenu->InsertItem(MENU_COPY, commandLabel(u".uno:Copy"_ustr));
++    xMenu->InsertItem(MENU_PASTE, commandLabel(u".uno:Paste"_ustr));
++    xMenu->InsertItem(MENU_DELETE, commandLabel(u".uno:Delete"_ustr));
++    xMenu->InsertSeparator();
++    xMenu->InsertItem(MENU_SELECT_ALL, commandLabel(u".uno:SelectAll"_ustr));
++    const bool bSelection = maEdit.HasSelection();
++    xMenu->EnableItem(MENU_CUT, bSelection);
++    xMenu->EnableItem(MENU_COPY, bSelection);
++    xMenu->EnableItem(MENU_DELETE, bSelection);
++    xMenu->EnableItem(MENU_SELECT_ALL, !maEdit.GetText().isEmpty());
++    const OUString aOld = maEdit.GetText();
++    switch (xMenu->Execute(this, tools::Rectangle(rPos, Size(1, 1)), PopupMenuFlags::ExecuteDown))
++    {
++        case MENU_CUT:
++            Cut();
++            break;
++        case MENU_COPY:
++            CopyToClipboard(maEdit.GetSelectedText());
++            break;
++        case MENU_PASTE:
++            Paste();
++            break;
++        case MENU_DELETE:
++            if (maEdit.Delete(maEdit.GetSelection()))
++                Edited(aOld, true);
++            break;
++        case MENU_SELECT_ALL:
++            maEdit.SelectAll();
++            Moved();
++            break;
++        default:
++            break;
++    }
++}
++
++void SearchField::Command(const CommandEvent& rCEvt)
++{
++    switch (rCEvt.GetCommand())
++    {
++        case CommandEventId::ContextMenu:
++        {
++            // from the keyboard: at the caret
++            const Point aPos = rCEvt.IsMouseEvent()
++                                   ? rCEvt.GetMousePosPixel()
++                                   : Point(std::lround(CaretX(maEdit.GetCaret())), std::lround(LineTop() + LineHeight()));
++            ShowContextMenu(aPos);
++            break;
++        }
++        case CommandEventId::StartExtTextInput:
++        {
++            const OUString aOld = maEdit.GetText();
++            maEdit.StartComposition();
++            if (aOld != maEdit.GetText())
++                Edited(aOld, true);
++            break;
++        }
++        case CommandEventId::ExtTextInput:
++        {
++            const CommandExtTextInputData* pData = rCEvt.GetExtTextInputData();
++            if (!pData)
++                break;
++            const OUString aOld = maEdit.GetText();
++            maEdit.Compose(pData->GetText(), pData->GetCursorPos());
++            Edited(aOld, false); // the search runs on the committed text
++            if (!pData->IsCursorVisible())
++                maCursor.Hide();
++            break;
++        }
++        case CommandEventId::EndExtTextInput:
++            // committed: the underline goes and the search follows
++            maEdit.EndComposition();
++            Moved();
++            if (maChanged)
++                maChanged();
++            break;
++        case CommandEventId::CursorPos:
++        {
++            // the input method's window next to the caret (or the composition's end)
++            const Selection aComp = maEdit.GetComposition();
++            const tools::Long nEnd = maEdit.IsComposing() ? std::lround(CaretX(aComp.Max())) : 0;
++            const tools::Rectangle aCaret(maCursor.GetPos(), maCursor.GetSize());
++            SetCursorRect(&aCaret, maEdit.IsComposing() ? std::max<tools::Long>(0, nEnd - aCaret.Left()) : 0);
++            break;
++        }
++        case CommandEventId::SelectionChange:
++            if (const CommandSelectionChangeData* pData = rCEvt.GetSelectionChangeData())
++                SelectRange(static_cast<sal_Int32>(pData->GetStart()), static_cast<sal_Int32>(pData->GetEnd()));
++            break;
++        default:
++            Control::Command(rCEvt);
++            break;
++    }
++}
++
++OUString SearchField::GetSurroundingText() const { return maEdit.GetText(); }
++
++Selection SearchField::GetSurroundingTextSelection() const
++{
++    // as the anchor and the caret are, not ordered
++    return Selection(maEdit.GetAnchor(), maEdit.GetCaret());
++}
++
++bool SearchField::DeleteSurroundingText(const Selection& rSelection)
++{
++    const OUString aOld = maEdit.GetText();
++    if (!maEdit.Delete(rSelection))
++        return false;
++    Edited(aOld, true);
++    return true;
++}
++
++void SearchField::GetFocus()
++{
++    Control::GetFocus();
++    SetInputContext(InputContext(GetFont(), InputContextFlags::Text | InputContextFlags::ExtText));
++    UpdateCursor();
++    Invalidate();
++    if (mxAccessible.is())
++        mxAccessible->FocusChanged(true);
++    if (maFocusChanged)
++        maFocusChanged(true);
++}
++
++void SearchField::LoseFocus()
++{
++    if (maEdit.IsComposing())
++    {
++        maEdit.EndComposition();
++        if (maChanged)
++            maChanged();
++    }
++    mbDragging = false;
++    maCursor.Hide();
++    SetInputContext(InputContext());
++    Invalidate();
++    if (mxAccessible.is())
++        mxAccessible->FocusChanged(false);
++    if (maFocusChanged)
++        maFocusChanged(false);
++    Control::LoseFocus();
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sfx2/source/startcenter/hststartcentersearchfield.hxx
+@@ -0,0 +1,121 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#pragma once
++
++#include "hststartcentertextedit.hxx"
++
++#include <rtl/ref.hxx>
++#include <tools/color.hxx>
++#include <vcl/ctrl.hxx>
++#include <vcl/cursor.hxx>
++#include <vcl/hst/scene.hxx>
++
++#include <functional>
++
++namespace sfx2::hst::startcenter
++{
++class SearchFieldAccessible;
++
++/** How the search field looks: its type, its colours and where the middle of its line is. */
++struct SearchFieldLook
++{
++    ::hst::scene::TextStyle aStyle;
++    Color aFill; ///< the field's colour (the canvas draws its frame around this window)
++    Color aText;
++    Color aPlaceholder;
++    Color aSelection; ///< behind selected text
++    Color aSelectedText;
++    double fCentreY = 0; ///< the middle of the field (window pixels): the capitals are centred on it
++    bool operator==(const SearchFieldLook&) const = default;
++};
++
++/* The Start Center's search field, drawn with the HST scene like the rest of the Start Center: the
++   text, the placeholder, the selection and an input method's composition, with the system's
++   blinking caret. It edits one line with the mouse (click, drag, double-click for a word, Shift+click)
++   and the keyboard (arrows, Home, End, Ctrl for words, Shift to select, Backspace, Delete, Ctrl+A,
++   Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, Ctrl+Y, the context menu), takes text from input methods (the
++   composition of IBus, the Windows IME, the Backspace-and-retype of Unikey and EVKey, the
++   surrounding text of IBus engines) and is a single-line text to assistive technology. */
++class SearchField final : public Control
++{
++public:
++    explicit SearchField(vcl::Window* pParent);
++    virtual ~SearchField() override;
++    virtual void dispose() override;
++
++    const OUString& GetText() const { return maEdit.GetText(); }
++    /** The text replaced (the caret at its end); bNotify calls the change handler. */
++    void SetSearchText(const OUString& rText, bool bNotify);
++    void SetPlaceholder(const OUString& rText);
++    void SetLook(const SearchFieldLook& rLook);
++    const SearchFieldLook& GetLook() const { return maLook; }
++
++    /** The text changed by the user; Enter was pressed; the focus came or went. */
++    void SetChangedHdl(std::function<void()> aHdl) { maChanged = std::move(aHdl); }
++    void SetActivateHdl(std::function<void()> aHdl) { maActivate = std::move(aHdl); }
++    void SetFocusHdl(std::function<void(bool)> aHdl) { maFocusChanged = std::move(aHdl); }
++
++    // for the accessible text
++    const TextEdit& GetEdit() const { return maEdit; }
++    /** The rectangle of the character at nIndex (window pixels; after the text: a caret's width). */
++    tools::Rectangle CharacterBounds(sal_Int32 nIndex) const;
++    /** The index of the character at rPos (window pixels), -1 when none is there. */
++    sal_Int32 IndexAtPoint(const Point& rPos) const;
++    /** Selects (or puts the caret: nStart == nEnd) as the user would. */
++    void SelectRange(sal_Int32 nStart, sal_Int32 nEnd);
++    /** An edit made by assistive technology: rRange replaced by rText. */
++    bool ReplaceRange(const Selection& rRange, const OUString& rText);
++    void CopyToClipboard(const OUString& rText);
++    bool Cut();
++    bool Paste();
++
++    virtual void Paint(vcl::RenderContext& rDev, const tools::Rectangle& rRect) override;
++    virtual void Resize() override;
++    virtual void KeyInput(const KeyEvent& rKEvt) override;
++    virtual void MouseButtonDown(const MouseEvent& rMEvt) override;
++    virtual void MouseMove(const MouseEvent& rMEvt) override;
++    virtual void MouseButtonUp(const MouseEvent& rMEvt) override;
++    virtual void Command(const CommandEvent& rCEvt) override;
++    virtual void GetFocus() override;
++    virtual void LoseFocus() override;
++    virtual OUString GetSurroundingText() const override;
++    virtual Selection GetSurroundingTextSelection() const override;
++    virtual bool DeleteSurroundingText(const Selection& rSelection) override;
++    virtual rtl::Reference<comphelper::OAccessible> CreateAccessible() override;
++    virtual FactoryFunction GetUITestFactory() const override;
++
++private:
++    /** After an edit: repaint, caret, assistive technology, and the change handler (bChanged). */
++    void Edited(const OUString& rOldText, bool bChanged);
++    /** After a caret or selection move. */
++    void Moved();
++    /** The caret and the horizontal scroll that keeps it in view. */
++    void UpdateCursor();
++    void PaintField(::hst::scene::Painter& rPainter, const tools::Rectangle& rArea) const;
++    /** x of the caret before nIndex (window pixels). */
++    double CaretX(sal_Int32 nIndex) const;
++    /** The caret index nearest to x (window pixels). */
++    sal_Int32 IndexAtX(tools::Long nX) const;
++    void ShowContextMenu(const Point& rPos);
++    double LineTop() const;
++    double LineHeight() const;
++
++    TextEdit maEdit;
++    SearchFieldLook maLook;
++    OUString maPlaceholder;
++    vcl::Cursor maCursor;
++    double mfScroll = 0; ///< how far the text is scrolled left to keep the caret in view
++    bool mbDragging = false;
++    std::function<void()> maChanged;
++    std::function<void()> maActivate;
++    std::function<void(bool)> maFocusChanged;
++    rtl::Reference<SearchFieldAccessible> mxAccessible;
++};
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sfx2/source/startcenter/hststartcentertextedit.cxx
+@@ -0,0 +1,289 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#include "hststartcentertextedit.hxx"
++
++#include <com/sun/star/i18n/CharacterIteratorMode.hpp>
++#include <com/sun/star/i18n/WordType.hpp>
++#include <com/sun/star/i18n/XBreakIterator.hpp>
++#include <comphelper/diagnose_ex.hxx>
++#include <i18nlangtag/languagetag.hxx>
++#include <vcl/settings.hxx>
++#include <vcl/svapp.hxx>
++#include <vcl/unohelp.hxx>
++
++#include <algorithm>
++
++using namespace css;
++
++namespace sfx2::hst::startcenter
++{
++namespace
++{
++/// the undo steps kept
++constexpr size_t MAX_UNDO = 100;
++
++lang::Locale uiLocale() { return Application::GetSettings().GetUILanguageTag().getLocale(); }
++
++/** One line: tabs and line breaks become spaces. */
++OUString oneLine(const OUString& rText)
++{
++    return rText.replaceAll("\r\n", " ").replace('\r', ' ').replace('\n', ' ').replace('\t', ' ');
++}
++}
++
++TextEdit::TextEdit() = default;
++TextEdit::~TextEdit() = default;
++
++Selection TextEdit::GetSelection() const
++{
++    return Selection(std::min(mnAnchor, mnCaret), std::max(mnAnchor, mnCaret));
++}
++
++OUString TextEdit::GetSelectedText() const
++{
++    const Selection aSel = GetSelection();
++    return maText.copy(aSel.Min(), aSel.Len());
++}
++
++const uno::Reference<i18n::XBreakIterator>& TextEdit::BreakIterator()
++{
++    if (!mxBreakIterator.is())
++    {
++        try
++        {
++            mxBreakIterator = vcl::unohelper::CreateBreakIterator();
++        }
++        catch (const uno::Exception&)
++        {
++            TOOLS_WARN_EXCEPTION("sfx.startcenter", "no break iterator");
++        }
++    }
++    return mxBreakIterator;
++}
++
++sal_Int32 TextEdit::NextCharacter(sal_Int32 nIndex, bool bForward)
++{
++    const sal_Int32 nLen = maText.getLength();
++    if (const auto& xBreak = BreakIterator(); xBreak.is())
++    {
++        sal_Int32 nDone = 0;
++        const sal_Int32 nNext
++            = bForward ? xBreak->nextCharacters(maText, nIndex, uiLocale(), i18n::CharacterIteratorMode::SKIPCELL, 1, nDone)
++                       : xBreak->previousCharacters(maText, nIndex, uiLocale(),
++                                                    i18n::CharacterIteratorMode::SKIPCELL, 1, nDone);
++        return std::clamp<sal_Int32>(nNext, 0, nLen);
++    }
++    // no break iterator: code points
++    if (bForward && nIndex < nLen)
++        maText.iterateCodePoints(&nIndex, 1);
++    else if (!bForward && nIndex > 0)
++        maText.iterateCodePoints(&nIndex, -1);
++    return nIndex;
++}
++
++sal_Int32 TextEdit::NextWord(sal_Int32 nIndex, bool bForward)
++{
++    const sal_Int32 nLen = maText.getLength();
++    const auto& xBreak = BreakIterator();
++    if (!xBreak.is())
++        return bForward ? nLen : 0;
++    // to the start of the next word, or of this or the previous one
++    const i18n::Boundary aWord = bForward ? xBreak->nextWord(maText, nIndex, uiLocale(),
++                                                             i18n::WordType::ANYWORD_IGNOREWHITESPACES)
++                                          : xBreak->previousWord(maText, nIndex, uiLocale(),
++                                                                 i18n::WordType::ANYWORD_IGNOREWHITESPACES);
++    if (bForward)
++        return aWord.startPos > nIndex ? std::min(aWord.startPos, nLen) : nLen;
++    return aWord.startPos < nIndex ? std::max<sal_Int32>(aWord.startPos, 0) : 0;
++}
++
++void TextEdit::Remember(bool bTyping)
++{
++    // a run of typed characters is one undo step
++    if (!(bTyping && mbTyping))
++    {
++        maUndo.push_back({ maText, mnAnchor, mnCaret });
++        if (maUndo.size() > MAX_UNDO)
++            maUndo.erase(maUndo.begin());
++    }
++    maRedo.clear();
++    mbTyping = bTyping;
++}
++
++void TextEdit::SetText(const OUString& rText)
++{
++    const OUString aText = oneLine(rText);
++    if (aText == maText)
++    {
++        Select(aText.getLength(), aText.getLength());
++        return;
++    }
++    Remember(false);
++    maText = aText;
++    mnAnchor = mnCaret = maText.getLength();
++}
++
++void TextEdit::Select(sal_Int32 nAnchor, sal_Int32 nCaret)
++{
++    const sal_Int32 nLen = maText.getLength();
++    mnAnchor = std::clamp<sal_Int32>(nAnchor, 0, nLen);
++    mnCaret = std::clamp<sal_Int32>(nCaret, 0, nLen);
++    mbTyping = false;
++}
++
++void TextEdit::SelectWord(sal_Int32 nIndex)
++{
++    const auto& xBreak = BreakIterator();
++    if (!xBreak.is())
++        return SelectAll();
++    const i18n::Boundary aWord = xBreak->getWordBoundary(
++        maText, std::clamp<sal_Int32>(nIndex, 0, maText.getLength()), uiLocale(),
++        i18n::WordType::ANYWORD_IGNOREWHITESPACES, true);
++    Select(aWord.startPos, aWord.endPos);
++}
++
++void TextEdit::MoveCaret(Move eMove, bool bExtend)
++{
++    sal_Int32 nCaret = mnCaret;
++    const Selection aSel = GetSelection();
++    switch (eMove)
++    {
++        case Move::Left:
++            // a selection collapses to its start
++            nCaret = HasSelection() && !bExtend ? aSel.Min() : NextCharacter(mnCaret, false);
++            break;
++        case Move::Right:
++            nCaret = HasSelection() && !bExtend ? aSel.Max() : NextCharacter(mnCaret, true);
++            break;
++        case Move::WordLeft:
++            nCaret = NextWord(mnCaret, false);
++            break;
++        case Move::WordRight:
++            nCaret = NextWord(mnCaret, true);
++            break;
++        case Move::Home:
++            nCaret = 0;
++            break;
++        case Move::End:
++            nCaret = maText.getLength();
++            break;
++    }
++    Select(bExtend ? mnAnchor : nCaret, nCaret);
++}
++
++bool TextEdit::Insert(const OUString& rText)
++{
++    const OUString aText = oneLine(rText);
++    if (aText.isEmpty() && !HasSelection())
++        return false;
++    Remember(!HasSelection() && aText.getLength() <= 2);
++    const Selection aSel = GetSelection();
++    maText = maText.replaceAt(aSel.Min(), aSel.Len(), aText);
++    mnAnchor = mnCaret = aSel.Min() + aText.getLength();
++    mbTyping = !aText.isEmpty() && aText.getLength() <= 2;
++    return true;
++}
++
++bool TextEdit::Delete(const Selection& rRange)
++{
++    const sal_Int32 nLen = maText.getLength();
++    const sal_Int32 nStart = std::clamp<sal_Int32>(std::min(rRange.Min(), rRange.Max()), 0, nLen);
++    const sal_Int32 nEnd = std::clamp<sal_Int32>(std::max(rRange.Min(), rRange.Max()), 0, nLen);
++    if (nStart == nEnd)
++        return false;
++    Remember(false);
++    maText = maText.replaceAt(nStart, nEnd - nStart, u"");
++    mnAnchor = mnCaret = nStart;
++    return true;
++}
++
++bool TextEdit::DeleteBackward(bool bWord)
++{
++    if (HasSelection())
++        return Delete(GetSelection());
++    if (bWord)
++        return Delete(Selection(NextWord(mnCaret, false), mnCaret));
++    // Backspace removes the last code point (a mark typed after its letter), not the whole cluster:
++    // input methods of Vietnamese (Unikey, EVKey) correct a word by Backspace and retype
++    sal_Int32 nPrev = mnCaret;
++    if (nPrev > 0)
++        maText.iterateCodePoints(&nPrev, -1);
++    return Delete(Selection(nPrev, mnCaret));
++}
++
++bool TextEdit::DeleteForward(bool bWord)
++{
++    if (HasSelection())
++        return Delete(GetSelection());
++    return Delete(Selection(mnCaret, bWord ? NextWord(mnCaret, true) : NextCharacter(mnCaret, true)));
++}
++
++bool TextEdit::Undo()
++{
++    if (maUndo.empty())
++        return false;
++    maRedo.push_back({ maText, mnAnchor, mnCaret });
++    const State aState = maUndo.back();
++    maUndo.pop_back();
++    maText = aState.aText;
++    mnAnchor = aState.nAnchor;
++    mnCaret = aState.nCaret;
++    mbTyping = false;
++    return true;
++}
++
++bool TextEdit::Redo()
++{
++    if (maRedo.empty())
++        return false;
++    maUndo.push_back({ maText, mnAnchor, mnCaret });
++    const State aState = maRedo.back();
++    maRedo.pop_back();
++    maText = aState.aText;
++    mnAnchor = aState.nAnchor;
++    mnCaret = aState.nCaret;
++    mbTyping = false;
++    return true;
++}
++
++void TextEdit::StartComposition()
++{
++    if (mbComposing)
++        return;
++    Remember(false);
++    const Selection aSel = GetSelection();
++    maText = maText.replaceAt(aSel.Min(), aSel.Len(), u"");
++    mnAnchor = mnCaret = mnComposeStart = aSel.Min();
++    mnComposeLength = 0;
++    mbComposing = true;
++}
++
++void TextEdit::Compose(const OUString& rText, sal_Int32 nCursor)
++{
++    if (!mbComposing)
++        StartComposition();
++    const OUString aText = oneLine(rText);
++    maText = maText.replaceAt(mnComposeStart, mnComposeLength, aText);
++    mnComposeLength = aText.getLength();
++    mnAnchor = mnCaret = mnComposeStart + std::clamp<sal_Int32>(nCursor, 0, mnComposeLength);
++}
++
++void TextEdit::EndComposition()
++{
++    mbComposing = false;
++    mnComposeLength = 0;
++    mbTyping = false;
++}
++
++Selection TextEdit::GetComposition() const
++{
++    return mbComposing ? Selection(mnComposeStart, mnComposeStart + mnComposeLength) : Selection(0, 0);
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sfx2/source/startcenter/hststartcentertextedit.hxx
+@@ -0,0 +1,105 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#pragma once
++
++#include <com/sun/star/uno/Reference.hxx>
++#include <rtl/ustring.hxx>
++#include <tools/gen.hxx>
++
++#include <vector>
++
++namespace com::sun::star::i18n
++{
++class XBreakIterator;
++}
++
++namespace sfx2::hst::startcenter
++{
++/** The text of a one-line field and how it is edited: the caret and the selection (the anchor is
++    where the selection started), moves by character (a letter with its marks is one), by word and
++    to either end, deleting, inserting, undo and redo, and the composition of an input method. All
++    indexes are UTF-16 indexes of the text. */
++class TextEdit
++{
++public:
++    enum class Move
++    {
++        Left,
++        Right,
++        WordLeft,
++        WordRight,
++        Home,
++        End
++    };
++
++    TextEdit();
++    ~TextEdit();
++
++    const OUString& GetText() const { return maText; }
++    sal_Int32 GetCaret() const { return mnCaret; }
++    sal_Int32 GetAnchor() const { return mnAnchor; }
++    bool HasSelection() const { return mnCaret != mnAnchor; }
++    /** The selection as start (smaller) and end. */
++    Selection GetSelection() const;
++    OUString GetSelectedText() const;
++
++    /** The whole text replaced (as by a paste over everything; undoable), the caret at its end. */
++    void SetText(const OUString& rText);
++    /** The selection from nAnchor to nCaret, both clamped to the text. */
++    void Select(sal_Int32 nAnchor, sal_Int32 nCaret);
++    void SelectAll() { Select(0, maText.getLength()); }
++    /** The word at nIndex selected (the spaces between words when it is in them). */
++    void SelectWord(sal_Int32 nIndex);
++    void MoveCaret(Move eMove, bool bExtend);
++
++    /** rText replaces the selection (line breaks become spaces); false when nothing changed. */
++    bool Insert(const OUString& rText);
++    /** Backspace and Delete: the selection, or a character or (bWord) a word before or after the caret. */
++    bool DeleteBackward(bool bWord);
++    bool DeleteForward(bool bWord);
++    /** The text of rRange removed (indexes clamped); the caret where it was. */
++    bool Delete(const Selection& rRange);
++    bool Undo();
++    bool Redo();
++
++    /** An input method composes text at the caret: it starts by removing the selection, each update
++        replaces the composed text, nCursor is the caret within it, and the end keeps the text. */
++    void StartComposition();
++    void Compose(const OUString& rText, sal_Int32 nCursor);
++    void EndComposition();
++    bool IsComposing() const { return mbComposing; }
++    /** The composed text's range in the text (empty when none). */
++    Selection GetComposition() const;
++
++private:
++    struct State
++    {
++        OUString aText;
++        sal_Int32 nAnchor;
++        sal_Int32 nCaret;
++    };
++    /** The state before a change is kept for undo; typing one character after another is one step. */
++    void Remember(bool bTyping);
++    sal_Int32 NextCharacter(sal_Int32 nIndex, bool bForward);
++    sal_Int32 NextWord(sal_Int32 nIndex, bool bForward);
++    const css::uno::Reference<css::i18n::XBreakIterator>& BreakIterator();
++
++    OUString maText;
++    sal_Int32 mnCaret = 0;
++    sal_Int32 mnAnchor = 0;
++    std::vector<State> maUndo;
++    std::vector<State> maRedo;
++    bool mbTyping = false; ///< the last change typed a character at the caret
++    bool mbComposing = false;
++    sal_Int32 mnComposeStart = 0;
++    sal_Int32 mnComposeLength = 0;
++    css::uno::Reference<css::i18n::XBreakIterator> mxBreakIterator;
++};
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sfx2/source/startcenter/hststartcenterwindow.cxx
++++ b/sfx2/source/startcenter/hststartcenterwindow.cxx
+@@ -5,7 +5,7 @@
+  * This file is part of HST Office.
+  */
+ 
+-// The Start Center window: the canvas and its toolkit child (the search entry), the texts,
++// The Start Center window: the canvas and its search field, the texts,
+ // the menu's and the tiles' actions, the HASON TECH solutions, dispatching and the keyboard. The
+ // recent and pinned files are in hststartcenterfiles.cxx.
+ 
+@@ -14,6 +14,7 @@
+ #include "hststartcenteractions.hxx"
+ #include "hststartcentercanvas.hxx"
+ #include "hststartcenterrecent.hxx"
++#include "hststartcentersearchfield.hxx"
+ 
+ #include <startcenter/hststartcenter.hrc>
+ 
+@@ -32,7 +33,6 @@
+ #include <unotools/moduleoptions.hxx>
+ #include <vcl/dndlistenercontainer.hxx>
+ #include <vcl/event.hxx>
+-#include <vcl/InterimItemWindow.hxx>
+ #include <vcl/hst/designtokens.hxx>
+ #include <vcl/hst/titlebar.hxx>
+ #include <vcl/syswin.hxx>
+@@ -41,14 +41,6 @@
+ #include <i18nlangtag/languagetag.hxx>
+ #include <vcl/svapp.hxx>
+ #include <vcl/uitest/uiobject.hxx>
+-#include <tools/mapunit.hxx>
+-#include <vcl/mapmod.hxx>
+-#include <vcl/virdev.hxx>
+-#include <vcl/wall.hxx>
+-#include <vcl/BitmapReadAccess.hxx>
+-#include <vcl/weld/Builder.hxx>
+-#include <vcl/weld/Container.hxx>
+-#include <vcl/weld/Entry.hxx>
+ 
+ #include <algorithm>
+ #include <cmath>
+@@ -215,19 +207,6 @@
+ 
+ namespace sfx2::hst::startcenter
+ {
+-/** The Start Center's toolkit widget (the search entry) in its slot of the canvas. */
+-class ChildHost final : public InterimItemWindow
+-{
+-public:
+-    ChildHost(vcl::Window* pParent, const OUString& rUIFile, const OUString& rId)
+-        : InterimItemWindow(pParent, rUIFile, rId)
+-    {
+-    }
+-    weld::Builder& GetBuilder() { return *m_xBuilder; }
+-    weld::Container& GetContainer() { return *m_xContainer; }
+-    void SetFocusWidget(weld::Widget* pWidget) { InitControlBase(pWidget); }
+-};
+-
+ void StartCenterActions::Activate(const Hit& rHit, bool bPin)
+ {
+     const tools::Rectangle aAt = mrWindow.mxCanvas->GetLayout().ItemRect(rHit);
+@@ -297,7 +276,7 @@
+     InitLogo();
+     InitSearch();
+     InitActionWindows();
+-    mxCanvas->SetSearchWindow(mxSearchHost.get());
++    mxCanvas->SetSearchWindow(mxSearch.get());
+     mxCanvas->Show();
+     ReloadFiles();
+     mxDropTarget = GetDropTarget();
+@@ -346,8 +325,7 @@
+     for (VclPtr<vcl::Window>& rWindow : maActionWindows)
+         rWindow.disposeAndClear();
+     maActionWindows.clear();
+-    mxSearch.reset();
+-    mxSearchHost.disposeAndClear();
++    mxSearch.disposeAndClear();
+     mxCanvas.disposeAndClear();
+     vcl::Window::dispose();
+ }
+@@ -400,19 +378,17 @@
+ 
+ void HstStartCenterWindow::InitSearch()
+ {
+-    mxSearchHost = VclPtr<ChildHost>::Create(mxCanvas.get(), u"sfx/ui/hststartcentersearch.ui"_ustr, u"SearchBox"_ustr);
+-    mxSearch = mxSearchHost->GetBuilder().weld_entry(u"search"_ustr);
+-    mxSearchHost->SetFocusWidget(mxSearch.get());
+-    // the entry sits on the canvas's rounded field, in the field's colour
+-    const ::hst::design::Palette& rPalette = ::hst::design::GetPalette(GetSettings().GetStyleSettings());
+-    mxSearchHost->SetBackground(rPalette.aCard);
+-    mxSearchHost->GetContainer().set_background(rPalette.aCard);
+-    mxSearch->set_background(rPalette.aCard);
+-    mxSearch->connect_changed(LINK(this, HstStartCenterWindow, SearchChangedHdl));
+-    mxSearch->connect_activate(LINK(this, HstStartCenterWindow, SearchActivateHdl));
+-    mxSearch->connect_focus_in(LINK(this, HstStartCenterWindow, SearchFocusHdl));
+-    mxSearch->connect_focus_out(LINK(this, HstStartCenterWindow, SearchFocusHdl));
+-    mxSearchHost->Show();
++    mxSearch = VclPtr<SearchField>::Create(mxCanvas.get());
++    const OUString aName = SfxResId(STR_HST_SC_SEARCH);
++    mxSearch->SetAccessibleName(aName);
++    mxSearch->SetPlaceholder(aName);
++    mxSearch->SetChangedHdl([this] { SearchChanged(); });
++    mxSearch->SetActivateHdl([this] { SearchActivate(); });
++    mxSearch->SetFocusHdl([this](bool bFocused) {
++        if (mxCanvas)
++            mxCanvas->SetSearchFocused(bFocused);
++    });
++    mxSearch->Show();
+ }
+ 
+ void HstStartCenterWindow::InitActionWindows()
+@@ -528,85 +504,22 @@
+ 
+ void HstStartCenterWindow::PlaceChildren()
+ {
+-    if (!mxCanvas || !mxSearchHost)
++    if (!mxCanvas || !mxSearch)
+         return;
+     const Layout& L = mxCanvas->GetLayout();
+-    // the entry's type shrinks with the canvas's (its own font, untouched while the canvas has the
+-    // design's size)
+-    const double fFont = mxCanvas->GetFontShare();
+-    if (mxSearch && std::abs(fFont - mfSearchFont) > 0.001)
+-    {
+-        if (!moSearchFont)
+-            moSearchFont = mxSearch->get_font();
+-        vcl::Font aFont(*moSearchFont);
+-        if (fFont < 1.0)
+-            aFont.SetFontSize(Size(0, std::max<tools::Long>(
+-                                          1, static_cast<tools::Long>(aFont.GetFontSize().Height() * fFont + 0.5))));
+-        mxSearch->set_font(aFont);
+-        mfSearchFont = fFont;
+-        mbSearchInkMeasured = false;
+-    }
+-    if (mxSearch && !mbSearchInkMeasured)
+-    {
+-        // The entry centres its line: the font's ascent and descent, which keep more room above the
+-        // letters than below them (accents) by an amount that differs between fonts and platforms,
+-        // so its text sat high in the field. The capitals' ink, measured, gives the shift that
+-        // centres the band from the baseline to the capitals' top, as the canvas centres its text.
+-        mbSearchInkMeasured = true;
+-        mnSearchLine = 0;
+-        // The ink of an "H" drawn as the entry draws its text (its font at its pixel size, its
+-        // colours, a line from the top): the rows that stand out from the field by a third of the
+-        // text's contrast or more. The outline's bounds are not that on Windows: hinting puts the
+-        // drawn capitals up to a pixel from them, by an amount that grows with the size.
+-        ScopedVclPtrInstance<VirtualDevice> xDev(*mxSearchHost->GetOutDev());
+-        xDev->SetMapMode(MapMode(MapUnit::MapPoint));
+-        vcl::Font aFont(mxSearch->get_font());
+-        aFont.SetFontSize(xDev->LogicToPixel(aFont.GetFontSize()));
+-        xDev->SetMapMode(MapMode(MapUnit::MapPixel));
+-        xDev->SetFont(aFont);
+-        const tools::Long nLine = xDev->GetTextHeight();
+-        const Size aSize(xDev->GetTextWidth(u"H"_ustr) + 4, nLine);
+-        const Color aField = ::hst::design::GetPalette(GetSettings().GetStyleSettings()).aCard;
+-        const Color aText = GetSettings().GetStyleSettings().GetFieldTextColor();
+-        if (nLine > 0 && xDev->SetOutputSizePixel(aSize))
+-        {
+-            xDev->SetBackground(Wallpaper(aField));
+-            xDev->Erase();
+-            xDev->SetTextColor(aText);
+-            xDev->DrawText(Point(2, 0), u"H"_ustr);
+-            const Bitmap aDrawn = xDev->GetBitmap(Point(), aSize);
+-            BitmapScopedReadAccess pDrawn(aDrawn);
+-            const int nField = aField.GetLuminance();
+-            const int nInk = std::max(1, std::abs(int(aText.GetLuminance()) - nField) / 3);
+-            tools::Long nTop = -1, nBottom = -1;
+-            for (tools::Long y = 0; pDrawn && y < aSize.Height(); ++y)
+-                for (tools::Long x = 0; x < aSize.Width(); ++x)
+-                    if (std::abs(int(pDrawn->GetColor(y, x).GetLuminance()) - nField) >= nInk)
+-                    {
+-                        if (nTop < 0)
+-                            nTop = y;
+-                        nBottom = y;
+-                        break;
+-                    }
+-            if (nTop >= 0)
+-            {
+-                mnSearchLine = nLine;
+-                mfSearchInkCentre = (nTop + nBottom + 1) / 2.0;
+-            }
+-        }
+-    }
+-    // the entry fills its slot and puts its line at (height - line) / 2, whole pixels; the slot
+-    // moves by the one rounding that brings the capitals' middle to the field's own middle, down
+-    // when half a pixel either way: the marks above Vietnamese capitals make the text look high
+-    tools::Long nShift = 0;
+-    if (mnSearchLine > 0)
+-    {
+-        const tools::Long nH = L.aSearchText.GetHeight();
+-        const double fInk = L.aSearchText.Top() + (nH - mnSearchLine) / 2 + mfSearchInkCentre;
+-        const double fField = L.aSearch.Top() + L.aSearch.GetHeight() / 2.0;
+-        nShift = static_cast<tools::Long>(std::floor(fField - fInk + 0.5));
+-    }
+-    mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft() + Point(0, nShift), L.aSearchText.GetSize());
++    // the field fills its slot and centres its capitals on the field's middle (as the canvas
++    // centres its texts), in the canvas's type and colours
++    const ::hst::design::Palette& rPalette = mxCanvas->GetPalette();
++    SearchFieldLook aLook;
++    aLook.aStyle = mxCanvas->Style(::hst::design::type::Body);
++    aLook.aFill = rPalette.aCard;
++    aLook.aText = rPalette.aText;
++    aLook.aPlaceholder = rPalette.aMuted;
++    aLook.aSelection = rPalette.aAccent;
++    aLook.aSelectedText = rPalette.aOnAccent;
++    aLook.fCentreY = L.aSearch.Top() + L.aSearch.GetHeight() / 2.0 - L.aSearchText.Top();
++    mxSearch->SetPosSizePixel(L.aSearchText.TopLeft(), L.aSearchText.GetSize());
++    mxSearch->SetLook(aLook);
+     // the pinned files have their own card again once the window is wide enough
+     if (L.bShowRight && mxCanvas->GetModel().bPinnedOnly)
+     {
+@@ -683,7 +596,7 @@
+         case NAV_HOME:
+             rModel.bPinnedOnly = false;
+             rModel.nSelectedNav = NAV_HOME;
+-            mxSearch->set_text(OUString());
++            mxSearch->SetSearchText(OUString(), false);
+             FillLists();
+             FocusSearch();
+             break;
+@@ -790,18 +703,12 @@
+         FillLists();
+ }
+ 
+-bool HstStartCenterWindow::SearchHasFocus() const { return mxSearch && mxSearch->has_focus(); }
++bool HstStartCenterWindow::SearchHasFocus() const { return mxSearch && mxSearch->HasFocus(); }
+ 
+ void HstStartCenterWindow::FocusSearch()
+ {
+     if (mxSearch)
+-        mxSearch->grab_focus();
+-}
+-
+-IMPL_LINK(HstStartCenterWindow, SearchFocusHdl, weld::Widget&, rWidget, void)
+-{
+-    if (mxCanvas)
+-        mxCanvas->SetSearchFocused(rWidget.has_focus());
++        mxSearch->GrabFocus();
+ }
+ 
+ void HstStartCenterWindow::FocusRegion(int nDelta)
+--- a/sfx2/uiconfig/ui/hststartcentersearch.ui
++++ /dev/null
+@@ -1,37 +0,0 @@
+-<?xml version="1.0" encoding="UTF-8"?>
+-<!-- SPDX-License-Identifier: LicenseRef-HST-Proprietary
+-     HST Office: the search entry of the Start Center (inside the canvas's rounded field, so it
+-     has no frame of its own); the rest is drawn by sfx2/source/startcenter/hststartcentercanvas.cxx.
+-     One toplevel object per file:
+-     VclBuilder (every toolkit but GTK) builds all toplevels of a file into the window that asks for
+-     one of them. No property may be empty (a self-closing property element): VclBuilder then nests
+-     the following siblings into the object before them. -->
+-<interface domain="sfx">
+-  <requires lib="gtk+" version="3.24"/>
+-  <object class="GtkBox" id="SearchBox">
+-    <property name="visible">True</property>
+-    <property name="can-focus">False</property>
+-    <property name="orientation">vertical</property>
+-    <child>
+-      <object class="GtkEntry" id="search">
+-        <property name="visible">True</property>
+-        <property name="can-focus">True</property>
+-        <property name="hexpand">True</property>
+-        <property name="vexpand">True</property>
+-        <property name="has-frame">False</property>
+-        <property name="width-chars">16</property>
+-        <property name="placeholder-text" translatable="yes" context="hststartcenter|search">Search recent documents</property>
+-        <child internal-child="accessible">
+-          <object class="AtkObject" id="search-atkobject">
+-            <property name="AtkObject::accessible-name" translatable="yes" context="hststartcenter|search-atkobject">Search recent documents</property>
+-          </object>
+-        </child>
+-      </object>
+-      <packing>
+-        <property name="expand">True</property>
+-        <property name="fill">True</property>
+-        <property name="position">0</property>
+-      </packing>
+-    </child>
+-  </object>
+-</interface>
+--- a/vcl/source/hst/scene/scene-internal.hxx
++++ b/vcl/source/hst/scene/scene-internal.hxx
+@@ -41,6 +41,8 @@
+ /** The platform's typeface for a font file's bytes: the only platform-specific part of the scene, as
+     Skia builds each platform's font manager only (fontconfig/FreeType, DirectWrite, CoreText). */
+ sk_sp<SkTypeface> MakeTypeface(const sk_sp<SkData>& rData);
++/** The system's typeface of a family (the user interface's), for a missing Noto Sans. */
++sk_sp<SkTypeface> SystemTypeface(const OUString& rFamily, bool bBold);
+ /** A system typeface for a character Noto Sans lacks (CJK, emoji...); nullptr when there is none. */
+ sk_sp<SkTypeface> FallbackTypeface(sal_uInt32 nChar, bool bBold);
+ 
+--- a/vcl/source/hst/scene/scene-text.cxx
++++ b/vcl/source/hst/scene/scene-text.cxx
+@@ -18,9 +18,12 @@
+ #include <rtl/bootstrap.hxx>
+ #include <rtl/character.hxx>
+ #include <sal/log.hxx>
++#include <vcl/settings.hxx>
++#include <vcl/svapp.hxx>
+ 
+ #include <SkFont.h>
+ #include <SkFontMetrics.h>
++#include <SkStream.h>
+ 
+ #include <cmath>
+ #include <cstdlib>
+@@ -32,8 +35,9 @@
+ {
+ constexpr OUString ELLIPSIS = u"…"_ustr;
+ 
+-/** The folders the installation keeps its fonts in, then the system's (the Windows installer puts
+-    the bundled fonts there). */
++/** The folders the installation keeps its fonts in (share/fonts/truetype; Resources/fonts/truetype
++    in the macOS bundle, whose share folder is Resources), then the system's (the Windows installer
++    puts the bundled fonts there). */
+ std::vector<OUString> fontFolders()
+ {
+     std::vector<OUString> aFolders;
+@@ -71,40 +75,66 @@
+ 
+ void destroyData(void* pData) { static_cast<SkData*>(pData)->unref(); }
+ 
+-std::unique_ptr<Face> loadFace(std::u16string_view aFileName)
++/** A face of a typeface and the bytes it was made from (nIndex: the face in a collection), shaped
++    by HarfBuzz from the same bytes. */
++std::unique_ptr<Face> makeFace(sk_sp<SkTypeface> xTypeface, sk_sp<SkData> xData, int nIndex)
++{
++    auto pFace = std::make_unique<Face>();
++    pFace->xTypeface = std::move(xTypeface);
++    // HarfBuzz reads the same bytes; the blob holds a reference to them
++    xData->ref();
++    pFace->pBlob = hb_blob_create(static_cast<const char*>(xData->data()), static_cast<unsigned>(xData->size()),
++                                  HB_MEMORY_MODE_READONLY, xData.get(), destroyData);
++    pFace->pHbFace = hb_face_create(pFace->pBlob, static_cast<unsigned>(std::max(0, nIndex)));
++    pFace->nUnitsPerEm = std::max(1u, hb_face_get_upem(pFace->pHbFace));
++    pFace->pHbFont = hb_font_create(pFace->pHbFace);
++    hb_font_set_scale(pFace->pHbFont, pFace->nUnitsPerEm, pFace->nUnitsPerEm);
++    pFace->xData = std::move(xData);
++    return pFace;
++}
++
++/** Noto Sans is missing (a damaged installation): the user interface's typeface of the system, so
++    the text still shows; its metrics differ from the design's. */
++std::unique_ptr<Face> systemFace(bool bBold)
++{
++    const OUString aFamily = Application::GetSettings().GetStyleSettings().GetAppFont().GetFamilyName();
++    sk_sp<SkTypeface> xTypeface = SystemTypeface(aFamily, bBold);
++    if (!xTypeface)
++        return nullptr;
++    int nIndex = 0;
++    std::unique_ptr<SkStreamAsset> pStream = xTypeface->openStream(&nIndex);
++    if (!pStream || !pStream->getLength())
++        return nullptr;
++    sk_sp<SkData> xData = SkData::MakeFromStream(pStream.get(), pStream->getLength());
++    if (!xData)
++        return nullptr;
++    SAL_WARN("vcl.hst", "scene: Noto Sans not found, the system's " << aFamily << " instead");
++    return makeFace(std::move(xTypeface), std::move(xData), nIndex);
++}
++
++std::unique_ptr<Face> loadFace(std::u16string_view aFileName, bool bBold)
+ {
+     for (const OUString& rFolder : fontFolders())
+     {
+         sk_sp<SkData> xData = readFile(rFolder + aFileName);
+         if (!xData)
+             continue;
+-        auto pFace = std::make_unique<Face>();
+-        pFace->xTypeface = MakeTypeface(xData);
+-        if (!pFace->xTypeface)
++        sk_sp<SkTypeface> xTypeface = MakeTypeface(xData);
++        if (!xTypeface)
+         {
+             SAL_WARN("vcl.hst", "scene: no typeface from " << rFolder << OUString(aFileName));
+             continue;
+         }
+-        // HarfBuzz reads the same bytes; the blob holds a reference to them
+-        xData->ref();
+-        pFace->pBlob = hb_blob_create(static_cast<const char*>(xData->data()),
+-                                      static_cast<unsigned>(xData->size()), HB_MEMORY_MODE_READONLY,
+-                                      xData.get(), destroyData);
+-        pFace->pHbFace = hb_face_create(pFace->pBlob, 0);
+-        pFace->nUnitsPerEm = std::max(1u, hb_face_get_upem(pFace->pHbFace));
+-        pFace->pHbFont = hb_font_create(pFace->pHbFace);
+-        hb_font_set_scale(pFace->pHbFont, pFace->nUnitsPerEm, pFace->nUnitsPerEm);
+-        pFace->xData = std::move(xData);
+-        return pFace;
++        return makeFace(std::move(xTypeface), std::move(xData), 0);
+     }
+     SAL_WARN("vcl.hst", "scene: font " << OUString(aFileName) << " not found");
+-    return nullptr;
++    return systemFace(bBold);
+ }
+ 
+ struct Faces
+ {
+-    std::unique_ptr<Face> pRegular = loadFace(u"NotoSans-Regular.ttf");
+-    std::unique_ptr<Face> pBold = loadFace(u"NotoSans-Bold.ttf");
++    std::unique_ptr<Face> pRegular = loadFace(u"NotoSans-Regular.ttf", false);
++    std::unique_ptr<Face> pBold = loadFace(u"NotoSans-Bold.ttf", true);
+ };
+ 
+ Faces& faces()
+@@ -316,6 +346,11 @@
+ 
+ double Width(const OUString& rText, const TextStyle& rStyle) { return Shape(rText, rStyle)->fWidth; }
+ 
++std::vector<double> CaretPositions(const OUString& rText, const TextStyle& rStyle)
++{
++    return Shape(rText, rStyle)->aPrefix;
++}
++
+ OUString Ellipsize(const OUString& rText, const TextStyle& rStyle, double fMaxWidth)
+ {
+     const auto pRun = Shape(rText, rStyle);
+--- a/vcl/source/hst/scene/scene-typeface.cxx
++++ b/vcl/source/hst/scene/scene-typeface.cxx
+@@ -61,6 +61,19 @@
+     return xManager->makeFromData(rData);
+ }
+ 
++sk_sp<SkTypeface> SystemTypeface(const OUString& rFamily, bool bBold)
++{
++    const sk_sp<SkFontMgr>& xManager = manager();
++    if (!xManager)
++        return nullptr;
++    const SkFontStyle aStyle = bBold ? SkFontStyle::Bold() : SkFontStyle::Normal();
++    const OString aFamily = rFamily.toUtf8();
++    sk_sp<SkTypeface> xTypeface = xManager->matchFamilyStyle(aFamily.isEmpty() ? nullptr : aFamily.getStr(), aStyle);
++    if (!xTypeface)
++        xTypeface = xManager->legacyMakeTypeface(nullptr, aStyle);
++    return xTypeface;
++}
++
+ sk_sp<SkTypeface> FallbackTypeface(sal_uInt32 nChar, bool bBold)
+ {
+     const sk_sp<SkFontMgr>& xManager = manager();

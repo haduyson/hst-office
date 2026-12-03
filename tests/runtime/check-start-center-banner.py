@@ -10,9 +10,8 @@ Usage: python3 tests/runtime/check-start-center-banner.py [--instdir upstream/li
            [--display :95] [--no-gui]
 
 Static part: the solution table of patches/libreoffice/hst-start-center-redesign.patch mirrors
-data/hst/solutions.json (name, tagline, URL, same order); the only Start Center .ui installed is
-hststartcentersearch.ui, holding just the search entry (the canvas draws everything else; no banner .ui); the
-installed program carries the texts; the vi sfx catalogue translates the heading ("HASON TECH - Digital solutions" ->
+data/hst/solutions.json (name, tagline, URL, same order); no Start Center .ui is installed (the canvas and its
+search field draw everything; no banner .ui); the installed program carries the texts; the vi sfx catalogue translates the heading ("HASON TECH - Digital solutions" ->
 "HASON TECH - Giải pháp chuyển đổi số") and the "Tài liệu chưa lưu" menu item.
 GUI part (unless --no-gui; needs a running X display, which the test never starts or stops; as root it re-executes
 itself as the build user under dbus-run-session for AT-SPI): the Start Center under an English and a Vietnamese UI
@@ -46,7 +45,6 @@ HEADING = {"en": "HASON TECH - Digital solutions", "vi": "HASON TECH - Giải ph
 UNSAVED = ("Unsaved Documents", "Tài liệu chưa lưu")
 PATCH = os.path.join(ROOT, "patches/libreoffice/hst-start-center-redesign.patch")
 UI_DIR = "share/config/soffice.cfg/sfx/ui"
-SEARCH_UI = "hststartcentersearch.ui"
 # the UI language is the profile's UILocale (Vietnamese when none is stored), not the locale of the process
 UI_LOCALE = {"en": "en-US", "vi": "vi"}
 NARROW = (820, 700)  # below the 860 px at which the left column folds to its menu glyphs
@@ -78,12 +76,7 @@ def static_checks(instdir, check):
           repr(table)[:200])
     ui_dir = os.path.join(instdir, UI_DIR)
     installed = sorted(os.path.basename(path) for path in glob.glob(os.path.join(ui_dir, "hststartcenter*.ui")))
-    check("the only Start Center .ui installed is the search entry's (no banner .ui)", installed == [SEARCH_UI],
-          installed)
-    ui_path = os.path.join(ui_dir, SEARCH_UI)
-    ui = open(ui_path, encoding="utf-8").read() if os.path.isfile(ui_path) else ""
-    check(f"{SEARCH_UI} holds just the search entry", re.findall(r'<object class="[^"]+" id="([^"]+)"', ui)
-          == ["SearchBox", "search", "search-atkobject"], ui_path)
+    check("no Start Center .ui is installed (no banner .ui, the search field is drawn)", installed == [], installed)
     libs = [path for path in glob.glob(os.path.join(instdir, "program/lib*.so")) if os.path.getsize(path) > 1000]
     blobs = [open(path, "rb").read() for path in libs]
     for name, tagline, url in expected:
