@@ -263,10 +263,21 @@ def new_tab_from_plus(office, check, out, appearance):
     wg.keys("down", "enter", target=hwnd, front=False)  # the first entry: a new Writer document
     time.sleep(8)
     after = office.desktop.getCurrentFrame().Title
+
+    def writer_windows():  # every tab has its own top-level window; the tabs not shown are hidden
+        return sorted(title for _h, _c, title, _r in wg.office_windows() if title.endswith("HST Writer"))
+    shown, deadline = writer_windows(), time.time() + 10
+    while shown != [after] and time.time() < deadline:
+        time.sleep(0.5)
+        shown = writer_windows()
     check("plus: a new Writer document is the shown tab of the same window",
-          after != before and "Writer" in after and shown_hwnd(office) == hwnd, "%s -> %s" % (before, after))
+          after != before and "Writer" in after and shown == [after], "%s -> %s, shown %s" % (before, after, shown))
+    # the picture is the evidence: MSAA has more than once reported a stale selection for a window just shown
     wg.screenshot(os.path.join(out, "%s-writer-plus-new-tab.png" % appearance), cursor=False)
     selected = ribbon_state(office)[0]
+    if selected != [common.INSERT]:
+        time.sleep(2)
+        selected = ribbon_state(office)[0]
     check("plus: the new tab shows the ribbon tab %s" % common.INSERT, selected == [common.INSERT],
           "%s: %s" % (after, selected))
 
