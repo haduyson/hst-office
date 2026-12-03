@@ -198,3 +198,32 @@ direct window present declines.
      tools::Rectangle aDamage;
      if (eArea == Part::LeftScroll)
      {
+@@ -805,7 +833,9 @@
+             // the rows that stay in view keep their pixels, moved by whole rows: only the rows
+             // coming into view, the part of a row below the whole ones and the scroll bar are painted
+             const tools::Rectangle aRows(aBody.TopLeft(), Size(aBody.GetWidth(), nShown * nStep));
++            const auto aWinScroll = std::chrono::steady_clock::now();
+             vcl::Window::Scroll(0, -nMoved * nStep, aRows);
++            sceneTrace("winscroll", aWinScroll);
+             if (aBody.Bottom() > aRows.Bottom())
+                 Invalidate(tools::Rectangle(Point(aBody.Left(), aRows.Bottom() + 1), aBody.BottomRight()));
+             if (!aTrack.IsEmpty())
+@@ -826,14 +856,18 @@
+         Invalidate(aDamage);
+     }
+     // the item under the mouse is another one now
++    const auto aHoverStart = std::chrono::steady_clock::now();
+     const Point aPointer = GetPointerPosPixel();
+     if (tools::Rectangle(Point(0, 0), GetOutputSizePixel()).Contains(aPointer))
+     {
+         const Hit aHit = maLayout.HitTest(aPointer);
+         SetHover(isItem(aHit.ePart) ? aHit : Hit{}, false);
+     }
++    sceneTrace("scrollhover", aHoverStart);
++    const auto aA11y = std::chrono::steady_clock::now();
+     if (mxAccessible.is())
+         mxAccessible->VisibleDataChanged();
++    sceneTrace("scrolla11y", aA11y);
+ }
+ 
+ void HstStartCenterCanvas::MouseMove(const MouseEvent& rMEvt)
