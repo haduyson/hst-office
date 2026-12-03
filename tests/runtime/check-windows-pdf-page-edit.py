@@ -9,12 +9,15 @@ In the console session, under C:\\hst-test\\console-lock.txt. Opens --pdf in HST
                        thumbnails, Save enabled, "Page changes not saved" in the status bar;
   2-menu-trang.png     the page commands menu (context menu key on the thumbnails);
   3-tao-pdf-tu-anh.png "Create PDF from Pictures" with --pictures listed (the service pdf_open.py uses);
-  4-hoi-luu.png        the question of Save (Replace File / Save a Copy / Cancel).
+  4-hoi-luu.png        the question of Save (Replace File / Save a Copy / Cancel);
+  5-hoi-trich.png      with --protected (a password file that allows copying): the question before pages go to a
+                       file without the password (Extract Without Password / Save a Copy / Cancel);
+  6-cam-trich.png      with --no-copy (copying forbidden): extraction refused.
 Then Save over a copy of --pdf (Overwrite) and checks the page count of the saved file with HSTPdfInfo after a reload.
 Dialogs are closed with WM_CLOSE; keys go only to the office's own windows (windows_gui guard).
 
 Usage: "<install>\\program\\python.exe" tests/runtime/check-windows-pdf-page-edit.py --install DIR --out DIR
-       --pdf FILE --pictures DIR [--port 2131] [--tag 100]
+       --pdf FILE --pictures DIR [--protected FILE] [--no-copy FILE] [--port 2131] [--tag 100]
 Evidence: <out>/<tag>-<n>-*.png and <out>/results.json. Exit 1 on any FAIL.
 """
 import argparse
@@ -65,6 +68,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--pdf", required=True)
     ap.add_argument("--pictures", required=True)
+    ap.add_argument("--protected", help="a PDF with a password that allows copying (owner password only is enough)")
+    ap.add_argument("--no-copy", help="a PDF whose permissions forbid copying the content")
     ap.add_argument("--port", type=int, default=2131)
     ap.add_argument("--tag", default="100")
     args = ap.parse_args()
@@ -191,6 +196,51 @@ def main():
         state = info(office, frame)
         check("the saved PDF has one page less", state["PageCount"] == pages - 1, state["PageCount"])
         frame.close(True)
+
+        def open_copy(source, name):
+            target = os.path.join(work, name)
+            shutil.copyfile(source, target)
+            loaded = office.load(uno.systemPathToFileUrl(target), HSTPdfOpenInViewer=True)
+            time.sleep(2)
+            return loaded.getFrame()
+
+        def extract_async(frame, target, **extra):
+            return office.dispatch_async(frame, ".uno:HSTPdfExtractPages", Pages=uno.Any("[]long", (1, 2)),
+                                         TargetURL=uno.systemPathToFileUrl(target), **extra)
+
+        # 5: pages of a protected file go to a file without its password: asked first, nothing written on Cancel
+        if args.protected:
+            frame = open_copy(args.protected, "bao-ve.pdf")
+            target = os.path.join(work, "bao-ve-trich.pdf")
+            thread = extract_async(frame, target)
+            dialog = wait_dialog(office)
+            check("extracting from a protected file asks first", dialog is not None)
+            time.sleep(1)
+            shot(5, "hoi-trich")
+            if dialog is not None:
+                wg.close_dialog(dialog)
+            thread.join(10)
+            check("cancelling writes nothing", not os.path.exists(target))
+            helper.executeDispatch(frame, ".uno:HSTPdfExtractPages", "", 0,
+                                   props(Pages=uno.Any("[]long", (1, 2)), TargetURL=uno.systemPathToFileUrl(target),
+                                         Unprotected=True))
+            check("confirmed, the pages are extracted", os.path.exists(target) and os.path.getsize(target) > 0)
+            frame.close(True)
+
+        # 6: copying forbidden: extraction refused
+        if args.no_copy:
+            frame = open_copy(args.no_copy, "cam-sao-chep.pdf")
+            target = os.path.join(work, "cam-sao-chep-trich.pdf")
+            thread = extract_async(frame, target, Unprotected=True)
+            dialog = wait_dialog(office)
+            check("extraction is refused when copying is forbidden", dialog is not None)
+            time.sleep(1)
+            shot(6, "cam-trich")
+            if dialog is not None:
+                wg.close_dialog(dialog)
+            thread.join(10)
+            check("nothing written when copying is forbidden", not os.path.exists(target))
+            frame.close(True)
     finally:
         for dialog, _title in wg.dialogs(office):
             wg.close_dialog(dialog)
