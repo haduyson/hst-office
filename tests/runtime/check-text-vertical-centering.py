@@ -16,23 +16,29 @@ import argparse
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from text_vcenter_measure import ROLES, measure  # noqa: E402
-from text_vcenter_shots import PROBE  # noqa: E402
+from text_vcenter_shots import EDITABLE_ROLES, probe_for  # noqa: E402
 
 # a combo box or spin field is judged through its text child (its own box holds the button too)
 JUDGED = {"TEXT", "COMBO_BOX", "SPIN_BOX"}
-MIN_WIDTH = 100
+
+
+def clipped(row):
+    """Ink lies against an edge of the field: a glyph may be cut by it (see text_vcenter_measure.edge_ink)."""
+    return row["edge_ink"]
 
 
 def rows_of(png, data, roles):
     from PIL import Image
     image = Image.open(png).convert("RGB")
     ox, oy = data["origin"]
+    scale = data.get("scale", 100)
     rows = []
     for node in data["nodes"]:
         if node["role"] not in roles:
@@ -43,12 +49,12 @@ def rows_of(png, data, roles):
         result = measure(image, (x - ox, y - oy, w, h), text)
         if result is None:
             continue
-        rows.append(dict(node=node, text=text, **result))
+        rows.append(dict(node=node, text=text, scale=scale, **result))
     return rows
 
 
 def report(shots, tolerance, everything, csv_path=None):
-    failures, lines = [], []
+    failures, lines, seen = [], [], set()
     for png in sorted(glob.glob(os.path.join(shots, "*.png"))):
         stem = os.path.splitext(png)[0]
         if not os.path.exists(stem + ".json"):
@@ -56,19 +62,32 @@ def report(shots, tolerance, everything, csv_path=None):
         with open(stem + ".json", encoding="utf-8") as handle:
             data = json.load(handle)
         for row in rows_of(png, data, ROLES if everything else JUDGED):
+
             offset = row.get("offset_cap")
             role = row["node"]["role"]
-            # judged: editable fields showing the probe text (known glyphs; read-only text views are not fields)
-            # (a field narrower than the probe scrolls it, and its first glyph is no longer the H)
-            judged = (role == "TEXT" and row["node"].get("editable") and row["text"] == PROBE
-                      and row["node"]["box"][2] >= MIN_WIDTH and offset is not None and row["bordered"])
+            # judged: editable fields showing the probe their width calls for (known glyphs; read-only text views are
+            # not fields). A field narrower than NARROW_WIDTH gets the capital alone, so no glyph is scrolled out.
+            judged = (role in EDITABLE_ROLES and row["node"].get("editable") and offset is not None and row["bordered"]
+                      and row["text"] == probe_for(row["node"]["box"][2], row["scale"]))
+            # a judged field with ink against its edge is not judged: its probe scrolled a glyph out of view
+            cut = judged and clipped(row)
+            judged = judged and not cut
+            # a spin typed into on its own shot ("-typed<k>") repeats the judged fields of its case: each once
+            key = (re.sub(r"-typed\d+", "", stem), tuple(row["node"]["box"]))
+            if judged:
+                if key in seen:
+                    continue
+                seen.add(key)
             bad = judged and abs(offset) > tolerance
-            line = (f"{os.path.basename(stem)}\t{role}\t{row['text'][:40]!r}\tframe {row['frame_top']}..{row['frame_bottom']}"
+            line = (f"{os.path.basename(stem)}\t{role}\t{row['text'][:40]!r}\tbox {row['node']['box'][2]}x{row['node']['box'][3]}"
+                    f"\tframe {row['frame_top']}..{row['frame_bottom']}"
                     f"\tcap {row.get('cap_top', '-')}..{row.get('cap_bottom', '-')}\toffset_cap {offset if offset is not None else '-'}"
-                    f"\tink {row['ink_top']}..{row['ink_bottom']}\toffset_ink {row['offset_ink']}" + ("\tBAD" if bad else ""))
-            lines.append((os.path.basename(stem), role, row["text"][:40], row["frame_bottom"] - row["frame_top"] - 1,
-                          offset, row["offset_ink"], bad if judged else None))
-            if bad or everything:
+                    f"\tink {row['ink_top']}..{row['ink_bottom']}\toffset_ink {row['offset_ink']}"
+                    + ("\tBAD" if bad else "") + ("\tCLIPPED?" if cut else ""))
+            lines.append((os.path.basename(stem), role, row["text"][:40], row["node"]["box"][2],
+                          row["frame_bottom"] - row["frame_top"] - 1, offset, row["offset_ink"],
+                          bad if judged else None, cut))
+            if bad or cut or everything:
                 print(line)
             if bad:
                 failures.append(line)
@@ -76,10 +95,13 @@ def report(shots, tolerance, everything, csv_path=None):
         import csv
         with open(csv_path, "w", encoding="utf-8", newline="") as handle:
             writer = csv.writer(handle)
-            writer.writerow(["shot", "role", "text", "inner_height", "offset_cap", "offset_ink", "bad"])
+            writer.writerow(["shot", "role", "text", "box_width", "inner_height", "offset_cap", "offset_ink", "bad",
+                             "clipped"])
             writer.writerows(lines)
-    judged = [line for line in lines if line[6] is not None]
-    print(f"{len(judged)} fields judged, {len(failures)} off centre by more than {tolerance} px")
+    judged = [line for line in lines if line[7] is not None]
+    cut = [line for line in lines if line[8]]
+    print(f"{len(judged)} fields judged, {len(failures)} off centre by more than {tolerance} px; "
+          f"{len(cut)} probe fields not judged because ink lies against their edge (the probe scrolled a glyph out)")
     return 1 if failures else 0
 
 

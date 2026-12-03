@@ -45,6 +45,14 @@ def _frame(px, size, x0, x1, y0, y1, fill):
     return top, bottom, True
 
 
+def edge_ink(px, width, box_columns, rows, fill):
+    """True when ink lies in the two columns just inside either side of the box: a glyph that the field's edge cuts
+    is drawn there, while the text of a field sits further in (its inset is about 4 px)."""
+    left, right = box_columns
+    columns = (left + 1, left + 2, right - 2, right - 1)
+    return any(abs(lum(px[c, r]) - fill) > INK for c in columns if 0 <= c < width for r in rows)
+
+
 def measure(image, box, text=""):
     """dict(frame_top, frame_bottom, ink_top, ink_bottom, cap_top, cap_bottom, offset_ink, offset_cap, bordered)
     for the control at `box` (x, y, w, h in image pixels), or None when it shows no ink."""
@@ -71,6 +79,7 @@ def measure(image, box, text=""):
     inner_top, inner_bottom = top + 1, bottom - 1
     result = dict(frame_top=top, frame_bottom=bottom, bordered=bordered,
                   ink_top=min(ink_rows), ink_bottom=max(ink_rows),
+                  edge_ink=edge_ink(px, width, (x, x + w - 1), rows, fill),
                   offset_ink=((inner_bottom - max(ink_rows)) - (min(ink_rows) - inner_top)) / 2)
     if text[:1] in FLAT_TOP and cap_rows:
         result.update(cap_top=min(cap_rows), cap_bottom=max(cap_rows),
