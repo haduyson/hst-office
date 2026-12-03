@@ -352,8 +352,11 @@ def office_window(office, args, keys, folder):
     it are its tabs."""
     import uno
     desktop = office.desktop()
-    for name in ("A", "B"):
-        shutil.copy(os.path.join(folder, "tai-lieu-%s.docx" % name), os.path.join(folder, "van-phong-%s.docx" % name))
+    for name, bold, size in (("A", True, 14.0), ("B", False, 11.0)):
+        source = os.path.join(folder, "tai-lieu-%s.docx" % name)
+        if not os.path.exists(source):  # --scenario office_window: the Writer scenario did not make them
+            common.make_writer(desktop, source, "Tài liệu %s" % name, bold, size)
+        shutil.copy(source, os.path.join(folder, "van-phong-%s.docx" % name))
     c = common.make_calc(desktop, os.path.join(folder, "bang-tinh-C.xlsx"))
     for url in [uno.systemPathToFileUrl(os.path.join(folder, "van-phong-%s.docx" % n)) for n in "AB"] + [c]:
         mainload.load(office.desktop(), url)

@@ -69,6 +69,9 @@ class Patch(unittest.TestCase):
         self.assertRegex(text, r"#ifdef MACOSX\n#else(.|\n)*focusSoon\(xFrame\);\n#endif\n#endif")
         self.assertIn("m_aFocusIdle.SetPriority(TaskPriority::POST_PAINT);", text)
         self.assertIn("lcl_get(pGroup->xActive) == xFrame", text)  # a later switch wins
+        # an animation that keeps repainting must not hold the activation back: a timer catches it within 100 ms
+        self.assertIn("m_aFocusTimer.SetTimeout(100);", text)
+        self.assertIn("m_aFocusTimer.SetInvokeHandler(LINK(this, DocumentTabGroup, FocusIdleHdl));", text)
 
     def test_windows_activates_cloaked_then_presents(self):
         text = "\n".join(added(CXX))

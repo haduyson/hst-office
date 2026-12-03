@@ -108,12 +108,13 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
      DECL_LINK(DispatchHdl, void*, void);
      DECL_LINK(CloseWindowHdl, void*, void);
      DECL_LINK(SaveLayoutHdl, Timer*, void);
-@@ -301,6 +317,17 @@ private:
+@@ -301,6 +317,18 @@ private:
      Timer m_aSaveLayoutTimer{ "framework DocumentTabGroup save layout" };
      /// Hides the previous tab once everything else is done (painting and the flush to the screen included).
      Idle m_aParkIdle{ "framework DocumentTabGroup park previous tab" };
 +    /// Activates the shown tab's frame after it has been painted (focusSoon).
 +    Idle m_aFocusIdle{ "framework DocumentTabGroup activate shown tab" };
++    Timer m_aFocusTimer{ "framework DocumentTabGroup activate shown tab at the latest" };
 +    css::uno::WeakReference<css::frame::XFrame> m_xFocusSoon;
 +    Idle m_aPresentIdle{ "framework DocumentTabGroup present cloaked tab" };
 +    /// The window whose "+" was used last: the next tab shown in it takes the ribbon tab it shows.
@@ -252,13 +253,17 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
  #include <vcl/settings.hxx>
  #include <vcl/svapp.hxx>
  #include <vcl/syswin.hxx>
-@@ -523,6 +524,15 @@ DocumentTabGroup::DocumentTabGroup()
+@@ -523,6 +524,19 @@ DocumentTabGroup::DocumentTabGroup()
      Application::AddEventListener(LINK(this, DocumentTabGroup, WindowEventHdl));
      m_aSaveLayoutTimer.SetTimeout(1500);
      m_aParkIdle.SetPriority(TaskPriority::LOWEST);
 +    // after vcl's own painting (gtk then shows the picture from its main loop, before vcl's tasks)
 +    m_aFocusIdle.SetPriority(TaskPriority::POST_PAINT);
 +    m_aFocusIdle.SetInvokeHandler(LINK(this, DocumentTabGroup, FocusIdleHdl));
++    // ... or after 100 ms at the latest: a window that keeps repainting (an animation) would starve the idle,
++    // and a frame that is not activated does not take the next Ctrl+Alt+. in time
++    m_aFocusTimer.SetTimeout(100);
++    m_aFocusTimer.SetInvokeHandler(LINK(this, DocumentTabGroup, FocusIdleHdl));
 +    // after the layout and painting an activation sets off, before the idle work of documents
 +    m_aPresentIdle.SetPriority(TaskPriority::POST_PAINT);
 +    m_aPresentIdle.SetInvokeHandler(LINK(this, DocumentTabGroup, PresentIdleHdl));
@@ -268,7 +273,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
      m_aParkIdle.SetInvokeHandler(LINK(this, DocumentTabGroup, ParkIdleHdl));
      m_aParkRetryTimer.SetTimeout(500);
      m_aParkRetryTimer.SetInvokeHandler(LINK(this, DocumentTabGroup, ParkIdleHdl));
-@@ -901,6 +911,22 @@ void DocumentTabGroup::copyGeometry(vcl::Window* pFrom, vcl::Window* pTo)
+@@ -901,6 +915,22 @@ void DocumentTabGroup::copyGeometry(vcl::Window* pFrom, vcl::Window* pTo)
          hst_vcl_set_window_state_in_place(pTo, aState);
  }
  
@@ -291,7 +296,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
  bool DocumentTabGroup::park(Member& rMember)
  {
      if (!rMember.pWindow || rMember.pWindow->isDisposed())
-@@ -1000,6 +1026,8 @@ void DocumentTabGroup::prepareShow(const uno::Reference<frame::XFrame>& xFrame,
+@@ -1000,6 +1030,8 @@ void DocumentTabGroup::prepareShow(const uno::Reference<frame::XFrame>& xFrame,
                  rMember.bParked = false;
                  m_aToPark.push_back(pPrevious->xFrame);
                  pGroup->xActive = xFrame;
@@ -300,7 +305,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
                  m_aParkIdle.Start();
                  update(*pGroup);
              }
-@@ -1118,6 +1146,8 @@ IMPL_LINK(DocumentTabGroup, WindowEventHdl, VclSimpleEvent&, rEvent, void)
+@@ -1118,6 +1150,8 @@ IMPL_LINK(DocumentTabGroup, WindowEventHdl, VclSimpleEvent&, rEvent, void)
              rMember.nRestoreOrder = nRestoreOrder;
          rMember.bParked = false;
          pGroup->xActive = xFrame;
@@ -309,7 +314,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
          if (!xPrevious.is())
          {
              // No active tab was known (the shown tab joined the group without a show event):
-@@ -1152,6 +1182,79 @@ IMPL_LINK(DocumentTabGroup, WindowEventHdl, VclSimpleEvent&, rEvent, void)
+@@ -1152,6 +1186,83 @@ IMPL_LINK(DocumentTabGroup, WindowEventHdl, VclSimpleEvent&, rEvent, void)
  
  IMPL_LINK_NOARG(DocumentTabGroup, ParkIdleHdl, Timer*, void) { ParkPreviousHdl(nullptr); }
  
@@ -374,10 +379,14 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
 +{
 +    m_xFocusSoon = xFrame;
 +    m_aFocusIdle.Start();
++    m_aFocusTimer.Start();
 +}
 +
 +IMPL_LINK_NOARG(DocumentTabGroup, FocusIdleHdl, Timer*, void)
 +{
++    // the idle or the timer, whichever comes first
++    m_aFocusIdle.Stop();
++    m_aFocusTimer.Stop();
 +    const uno::Reference<frame::XFrame> xFrame = lcl_get(m_xFocusSoon);
 +    m_xFocusSoon.clear();
 +    Group* pGroup = nullptr;
@@ -389,7 +398,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
  IMPL_LINK_NOARG(DocumentTabGroup, ParkPreviousHdl, void*, void)
  {
      // HST Office (Windows): the shown tab was cloaked until now: paint it, let its picture be
-@@ -1197,6 +1300,7 @@ void DocumentTabGroup::activate(const uno::Reference<frame::XFrame>& xFrame)
+@@ -1197,6 +1308,7 @@ void DocumentTabGroup::activate(const uno::Reference<frame::XFrame>& xFrame)
  {
      try
      {
@@ -397,7 +406,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
          Group* pGroup = nullptr;
          Member* pTarget = find(xFrame, &pGroup);
          if (!pTarget || !pTarget->pWindow || pTarget->pWindow->isDisposed())
-@@ -1211,7 +1315,10 @@ void DocumentTabGroup::activate(const uno::Reference<frame::XFrame>& xFrame)
+@@ -1211,7 +1323,10 @@ void DocumentTabGroup::activate(const uno::Reference<frame::XFrame>& xFrame)
          const uno::Reference<frame::XFrame> xPrevious
              = pPrevious ? lcl_get(pPrevious->xFrame) : uno::Reference<frame::XFrame>();
          if (pPrevious && pPrevious->pWindow && pPrevious->pWindow->IsVisible())
@@ -408,7 +417,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
          pTarget->bParked = false;
          VclPtr<vcl::Window> pTargetWindow = pTarget->pWindow;
          const sal_uInt32 nGroup = pGroup->nId;
-@@ -1238,15 +1345,52 @@ void DocumentTabGroup::activate(const uno::Reference<frame::XFrame>& xFrame)
+@@ -1238,15 +1353,52 @@ void DocumentTabGroup::activate(const uno::Reference<frame::XFrame>& xFrame)
              return;
          }
          pGroup->xActive = xFrame;
@@ -462,7 +471,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
          if (find(xFrame, &pGroup))
              update(*pGroup);
      }
-@@ -1281,7 +1425,10 @@ void DocumentTabGroup::closeTab(const uno::Reference<frame::XFrame>& xFrame)
+@@ -1281,7 +1433,10 @@ void DocumentTabGroup::closeTab(const uno::Reference<frame::XFrame>& xFrame)
              return;
          // The save query is parented to the frame's window: show it first when it has one.
          if (pMember->bParked && lcl_isModified(xFrame))
@@ -473,7 +482,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
          // .uno:CloseWin closes this view only (not other views of the document), asks to save
          // when it is the last view, and turns the last tab into the Start Center.
          lcl_dispatch(xFrame, u".uno:CloseWin"_ustr, u"_self"_ustr);
-@@ -1381,6 +1528,9 @@ IMPL_LINK_NOARG(DocumentTabGroup, DispatchHdl, void*, void)
+@@ -1381,6 +1536,9 @@ IMPL_LINK_NOARG(DocumentTabGroup, DispatchHdl, void*, void)
              touch(*pGroup);
              if (uno::Reference<frame::XFrame> xActive = lcl_get(pGroup->xActive); xActive.is())
                  xFrame = xActive;
@@ -483,7 +492,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
              lcl_dispatch(xFrame, rPending.aURL,
                           rPending.aURL.startsWith(".uno:") ? u"_self"_ustr : u"_blank"_ustr);
          }
-@@ -1425,6 +1575,8 @@ void DocumentTabGroup::removeMember(const uno::Reference<frame::XFrame>& xFrame,
+@@ -1425,6 +1583,8 @@ void DocumentTabGroup::removeMember(const uno::Reference<frame::XFrame>& xFrame,
          if (!pMember)
              return;
          const bool bWasActive = lcl_get(pGroup->xActive) == xFrame;
@@ -492,7 +501,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
          VclPtr<vcl::Window> pGeometry = pMember->pWindow;
          size_t nIndex = pMember - pGroup->aMembers.data();
          pMember->pBar.disposeAndClear();
-@@ -1448,6 +1600,7 @@ void DocumentTabGroup::removeMember(const uno::Reference<frame::XFrame>& xFrame,
+@@ -1448,6 +1608,7 @@ void DocumentTabGroup::removeMember(const uno::Reference<frame::XFrame>& xFrame,
              Member& rNext = pGroup->aMembers[std::min(nIndex, pGroup->aMembers.size() - 1)];
              if (pGeometry && !pGeometry->isDisposed() && pGeometry->IsVisible())
                  copyGeometry(pGeometry, rNext.pWindow);
@@ -500,7 +509,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
              uno::Reference<frame::XFrame> xNext = lcl_get(rNext.xFrame);
              rNext.bParked = false;
              pGroup->xActive = xNext;
-@@ -1858,10 +2011,14 @@ void DocumentTabGroup::detach(const uno::Reference<frame::XFrame>& xFrame,
+@@ -1858,10 +2019,14 @@ void DocumentTabGroup::detach(const uno::Reference<frame::XFrame>& xFrame,
          // computed before anything moves: the size the window has when not maximized
          const OUString aState = lcl_detachedState(pSourceWindow, rTopLeft);
          const sal_uInt32 nSource = pSource->nId;
@@ -515,7 +524,7 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
          aMoved.bParked = false;
          rTarget.aMembers.push_back(aMoved);
          rTarget.xActive = xFrame;
-@@ -1947,6 +2104,7 @@ bool DocumentTabGroup::mergeAt(const uno::Reference<frame::XFrame>& xFrame, cons
+@@ -1947,6 +2112,7 @@ bool DocumentTabGroup::mergeAt(const uno::Reference<frame::XFrame>& xFrame, cons
              const sal_uInt32 nSource = pSource->nId;
              Member aMoved = takeOut(*pSource, pMember - pSource->aMembers.data());
              Group& rTarget = *pGroup;
@@ -523,11 +532,12 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
              const uno::Reference<frame::XFrame> xPrevious = lcl_get(rTarget.xActive);
              VclPtr<vcl::Window> pPreviousWindow = pTarget->pWindow;
              auto it = rTarget.aMembers.begin() + (pTarget - rTarget.aMembers.data()) + 1;
-@@ -2278,6 +2436,11 @@ void DocumentTabGroup::shutdown()
+@@ -2278,6 +2444,12 @@ void DocumentTabGroup::shutdown()
      m_aApplyWindowModesTimer.Stop();
      m_aParkIdle.Stop();
      m_aParkRetryTimer.Stop();
 +    m_aFocusIdle.Stop();
++    m_aFocusTimer.Stop();
 +    m_aPresentIdle.Stop();
 +    m_aNewTabRibbonTimer.Stop();
 +    m_xNewTabRibbon.clear();
