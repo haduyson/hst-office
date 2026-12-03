@@ -13,7 +13,8 @@ Per UI language, read through AT-SPI (GTK3) with screenshots kept in --out:
   2. Writer: searches typed without diacritics find accented labels ("chu ky" -> "Chữ ký số",
      "dinh dang" -> "Định dạng"), the HST add-on commands ("van ban hanh chinh", "chuyen tcvn", "usb") and "đ" = "d";
      Enter on the "van ban hanh chinh" result opens the ND 30 wizard (add-on commands are dispatched). The last row
-     is "Tìm “…” trong tài liệu"; Enter on it opens Find & Replace.
+     is "Tìm “…” trong tài liệu"; Enter on it opens Find & Replace. Usual and English names of
+     common commands ("in dam", "align left", "bold") are in the first five.
   3. Writer with the classic menu bar: the HST menu offers "Tìm tính năng" right before the last two items.
 Exit status 1 on any FAIL. When started as root the script re-executes itself as the build user under
 dbus-run-session (AT-SPI needs a session bus).
@@ -41,8 +42,20 @@ OUT_DEFAULT = os.path.join(os.path.dirname(HERE), "output", "feature-search")
 HST_ITEM = "Tìm tính năng"  # the HST menu is Vietnamese in every UI language
 HOME_BUTTON = "Tìm tính năng"  # the former Home button: its label without "…"
 FIND_ROW = {"vi": ("Tìm “%s” trong tài liệu", r"^Tìm và thay thế$"), "en": ("Find “%s” in the document", r"^Find and Replace$")}
+
+
+def top(label, count=5):  # a row of the first `count` ends with the label (path before it, "…" after it)
+    pattern = re.compile(r"(^|▸ )%s…?$" % re.escape(label))
+    return lambda rows: any(pattern.search(r) for r in rows[:count])
+
+
 # query -> (description, predicate over the result labels)
 SEARCHES = {
+    "in dam": ("keyword finds Đậm", top("Đậm"), {"vi"}),
+    "canh giua": ("keyword finds Căn giữa", top("Căn giữa"), {"vi"}),
+    "align left": ("English name finds Căn trái", top("Căn trái"), {"vi"}),
+    "chen ngay": ("keyword finds a date field", lambda rows: any("Ngày" in r for r in rows[:5]), {"vi"}),
+    "bold": ("finds Bold", top("Bold"), {"en"}),
     "chu ky": ("finds Tệp tin ▸ … Chữ ký số", lambda rows: any(r.startswith("Tệp tin ▸") and "Chữ ký số" in r for r in rows), {"vi"}),
     "dinh dang": ("finds a Định dạng command first", lambda rows: bool(rows) and "Định dạng" in rows[0], {"vi"}),
     "đinh dang": ("đ = d", lambda rows: bool(rows) and "Định dạng" in rows[0], {"vi"}),
