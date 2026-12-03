@@ -2,13 +2,15 @@ HST Office: a document announced while AutoSave stores another one is registered
 
 Crash recovery check (two text documents in two windows, two spreadsheets as tabs of one window, SIGKILL): now and
 then the last documents created were not recovered (1.0.4 too). Their copies were missing from the backup folder at
-the time of the crash: AutoSave had never stored them, though they had been changed for more than 100 s while
-AutoSave stored the first document a second time. A timeline of the check (document events, backup folder, dirty
-state of every document) showed their OnNew arriving at the moment AutoSave was storing the first document.
+the time of the crash: AutoSave had never stored them, though they had been changed for more than 100 s and AutoSave
+stored the first document a second time meanwhile. A timeline of the check (document events, backup folder, dirty
+state of every document) showed their OnNew arriving within seconds of AutoSave storing the first document; in the
+runs that passed, no store ran then.
 
-AutoRecovery registers a document on OnNew/OnLoad, which sfx2 posts to an idle. implts_saveDocs holds the document
-cache for its whole pass (CacheLockGuard, LOCK_FOR_CACHE_USE) and lets the office run while it stores a document, so
-the idle can deliver the event then. implts_registerDocument needs the cache for adding (LOCK_FOR_CACHE_ADD_REMOVE),
+AutoRecovery registers a document on OnNew/OnLoad, which sfx2 posts to an idle (SfxEventAsyncer_Impl).
+implts_saveDocs holds the document cache for its whole pass (CacheLockGuard, LOCK_FOR_CACHE_USE), and the store
+lets the office run: gdb on the check showed Application::Reschedule called from the XML export's progress bar
+inside SfxBaseModel::storeToRecoveryFile, under the AutoRecovery timer. The idle can deliver the event there. implts_registerDocument needs the cache for adding (LOCK_FOR_CACHE_ADD_REMOVE),
 and CacheLockGuard::lock throws a RuntimeException when the cache is in use: the registration, the only one the
 document gets, was lost. AutoSave never knew the document.
 
