@@ -830,10 +830,11 @@ is centred on its capitals.
      {
 --- a/vcl/Library_vcl.mk
 +++ b/vcl/Library_vcl.mk
-@@ -766,6 +766,7 @@
+@@ -766,6 +766,8 @@
          vcl/skia/zone \
          vcl/skia/gdiimpl \
          vcl/source/hst/scene/scene-painter \
++        vcl/source/hst/scene/scene-present-skia \
 +        $(if $(filter WNT,$(OS)),vcl/source/hst/scene/scene-present-win) \
          vcl/source/hst/scene/scene-text \
          vcl/source/hst/scene/scene-typeface \
@@ -848,7 +849,7 @@ is centred on its capitals.
  };
  Metrics GetMetrics(const TextStyle& rStyle);
  
-@@ -116,6 +117,15 @@
+@@ -116,6 +117,20 @@
  {
      sk_sp<SkImage> xImage;
  };
@@ -856,6 +857,11 @@ is centred on its capitals.
 +/** Paints the nodes of rScene reaching into rArea onto a canvas whose origin is rArea's top left,
 +    fScale canvas pixels per device pixel. */
 +void PaintArea(SkCanvas& rCanvas, const tools::Rectangle& rArea, const Scene& rScene, double fScale);
++
++/** A device VCL draws with Skia, in device pixels: rArea of rScene painted straight onto the
++    device's surface, inside the clip VCL set for this paint, and marked for the surface's next
++    flush. False when rDev is not such a device; the caller then tries the next way. */
++bool PresentToSkiaSurface(OutputDevice& rDev, const tools::Rectangle& rArea, const Scene& rScene);
 +
 +/** Windows drawing through GDI (not Skia): rArea of rScene painted into a reused buffer and put on
 +    the window's device context in one call, inside the clip the window set for this paint. False
@@ -1184,15 +1190,127 @@ is centred on its capitals.
      }
      pWrite.reset();
      return aBitmap;
-@@ -523,6 +676,8 @@
+@@ -523,6 +676,9 @@
          tools::Rectangle aArea = rArea.GetIntersection(aDevice);
          if (aArea.IsEmpty())
              continue;
-+        if (fScale == 1.0 && PresentToWindowDC(rDev, aArea, rScene))
++        if (fScale == 1.0
++            && (PresentToSkiaSurface(rDev, aArea, rScene) || PresentToWindowDC(rDev, aArea, rScene)))
 +            continue;
          const Bitmap aBitmap = renderArea(aArea, rScene, fScale);
          if (aBitmap.IsEmpty())
              continue;
+--- /dev/null
++++ b/vcl/source/hst/scene/scene-present-skia.cxx
+@@ -0,0 +1,108 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++// The HST scene on a device that VCL draws with Skia (Windows by default). Going through a VCL
++// bitmap there paints the scene into the bitmap, converts the bitmap into a Skia image and draws
++// the image onto the device's surface: two full copies of every area. The scene is painted straight
++// onto the device's own surface instead, inside the clip VCL set for the paint, and the area is
++// marked for the surface's next flush to the screen, as VCL's own drawing does.
++
++#include <sal/config.h>
++
++#include "scene-internal.hxx"
++
++#include <salgdi.hxx>
++#include <skia/gdiimpl.hxx>
++#include <vcl/outdev.hxx>
++#include <vcl/region.hxx>
++#include <vcl/skia/SkiaHelper.hxx>
++
++#include <SkCanvas.h>
++#include <SkRect.h>
++
++namespace hst::scene
++{
++namespace
++{
++/** Reaches the protected drawing frame of SkiaSalGraphicsImpl (the call before drawing, the
++    surface's canvas, the clip VCL set, the region of the next flush, the call after drawing)
++    through pointers to members named in a derived class, as VCL's own Skia drawing uses them. */
++struct SkiaAccess : SkiaSalGraphicsImpl
++{
++    static void Begin(SkiaSalGraphicsImpl& rImpl) { (rImpl.*(&SkiaAccess::preDraw))(); }
++    static SkCanvas* Canvas(SkiaSalGraphicsImpl& rImpl)
++    {
++        return (rImpl.*(&SkiaAccess::getDrawCanvas))();
++    }
++    static const vcl::Region& Clip(const SkiaSalGraphicsImpl& rImpl)
++    {
++        return rImpl.*(&SkiaAccess::mClipRegion);
++    }
++    static void Flushes(SkiaSalGraphicsImpl& rImpl, const SkRect& rRect)
++    {
++        (rImpl.*(&SkiaAccess::addUpdateRegion))(rRect);
++    }
++    static void End(SkiaSalGraphicsImpl& rImpl) { (rImpl.*(&SkiaAccess::postDraw))(); }
++};
++
++/** Reaches OutputDevice::InitClipRegion, protected: the clip a window computes for the paint it is
++    in (its children cut out, the region being painted) reaches the graphics only by that call or by
++    VCL's own drawing. */
++struct ClipAccess : OutputDevice
++{
++    static void InitClip(OutputDevice& rDev) { (rDev.*(&ClipAccess::InitClipRegion))(); }
++};
++}
++
++bool PresentToSkiaSurface(OutputDevice& rDev, const tools::Rectangle& rArea, const Scene& rScene)
++{
++    if (!SkiaHelper::isVCLSkiaEnabled() || rArea.IsEmpty() || rDev.IsMapModeEnabled()
++        || rDev.HasMirroredGraphics() || rDev.GetConnectMetaFile()
++        || !rDev.IsDeviceOutputNecessary())
++        return false;
++    SalGraphics* pGraphics = rDev.GetGraphics();
++    auto* pImpl = pGraphics ? dynamic_cast<SkiaSalGraphicsImpl*>(pGraphics->GetImpl()) : nullptr;
++    if (!pImpl)
++        return false;
++
++    ClipAccess::InitClip(rDev);
++    const Point aOffset(rDev.GetOutOffXPixel(), rDev.GetOutOffYPixel());
++    const tools::Rectangle aDevice(rArea.TopLeft() + aOffset, rArea.GetSize());
++    // The clip's rectangles, each painted under a plain rectangular clip: an opaque cached layer
++    // is copied as whole rows only under such a clip (a window's, with a child cut out, is not)
++    vcl::Region aVisible(aDevice);
++    const vcl::Region& rClip = SkiaAccess::Clip(*pImpl);
++    if (!rClip.IsNull())
++        aVisible.Intersect(rClip);
++    RectangleVector aParts;
++    aVisible.GetRegionRectangles(aParts);
++
++    SkiaAccess::Begin(*pImpl);
++    SkCanvas* pCanvas = SkiaAccess::Canvas(*pImpl);
++    // the surface in device pixels only: a scaled surface (HiDPI) takes the bitmap at its scale
++    const bool bDrawn = pCanvas && pCanvas->getTotalMatrix().isIdentity();
++    if (bDrawn)
++    {
++        for (const tools::Rectangle& rPart : aParts)
++        {
++            if (rPart.IsEmpty())
++                continue;
++            SkAutoCanvasRestore aRestore(pCanvas, true);
++            pCanvas->translate(rPart.Left(), rPart.Top());
++            pCanvas->clipRect(SkRect::MakeWH(rPart.GetWidth(), rPart.GetHeight()));
++            const tools::Rectangle aScenePart(rPart.TopLeft() - aOffset, rPart.GetSize());
++            PaintArea(*pCanvas, aScenePart, rScene, 1.0);
++        }
++        SkiaAccess::Flushes(*pImpl, SkRect::MakeXYWH(aDevice.Left(), aDevice.Top(),
++                                                     aDevice.GetWidth(), aDevice.GetHeight()));
++    }
++    SkiaAccess::End(*pImpl);
++    return bDrawn;
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- /dev/null
 +++ b/vcl/source/hst/scene/scene-present-win.cxx
 @@ -0,0 +1,82 @@
