@@ -1,0 +1,181 @@
+Diagnostic only, never merged: HST_SCENE_TRACE=<file> logs the time of the Start Center's relayout,
+scene build, scroll handling, paint, and of the scene's render and GDI draw on Windows.
+
+--- a/vcl/source/hst/scene/scene-present-win.cxx
++++ b/vcl/source/hst/scene/scene-present-win.cxx
+@@ -24,7 +24,10 @@
+ #include <SkCanvas.h>
+ #include <SkImageInfo.h>
+ 
++#include <chrono>
+ #include <cstdint>
++#include <cstdio>
++#include <cstdlib>
+ #include <memory>
+ #include <vector>
+ 
+@@ -41,6 +44,26 @@
+ };
+ }
+ 
++namespace
++{
++/** Diagnostic: HST_SCENE_TRACE names a file that gets the time of the Start Center's steps. */
++void sceneTrace(const char* pWhat, std::chrono::steady_clock::time_point aStart, long nPixels = -1)
++{
++    static FILE* pFile = [] {
++        const char* pPath = std::getenv("HST_SCENE_TRACE");
++        return pPath ? std::fopen(pPath, "a") : nullptr;
++    }();
++    if (!pFile)
++        return;
++    std::fprintf(pFile, "%s_us=%lld px=%ld\n", pWhat,
++                 static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
++                                            std::chrono::steady_clock::now() - aStart)
++                                            .count()),
++                 nPixels);
++    std::fflush(pFile);
++}
++}
++
+ bool PresentToWindowDC(OutputDevice& rDev, const tools::Rectangle& rArea, const Scene& rScene)
+ {
+     if (SkiaHelper::isVCLSkiaEnabled() || rDev.GetOutDevType() != OUTDEV_WINDOW || rDev.IsMapModeEnabled()
+@@ -60,7 +83,9 @@
+         = SkCanvas::MakeRasterDirect(aInfo, aPixels.data(), static_cast<size_t>(nW) * 4);
+     if (!pCanvas)
+         return false;
++    const auto aRender = std::chrono::steady_clock::now();
+     PaintArea(*pCanvas, rArea, rScene, 1.0);
++    sceneTrace("render", aRender, long(nW) * nH);
+     pCanvas.reset();
+ 
+     ClipAccess::InitClip(rDev);
+@@ -74,7 +99,9 @@
+     const int nX = static_cast<int>(rArea.Left() + rDev.GetOutOffXPixel());
+     const int nY = static_cast<int>(rArea.Top() + rDev.GetOutOffYPixel());
+     // the scene is painted: a call the device context refuses (a lost display) changes nothing
++    const auto aDraw = std::chrono::steady_clock::now();
+     SetDIBitsToDevice(hDC, nX, nY, nW, nH, 0, 0, 0, nH, aPixels.data(), &aBitmapInfo, DIB_RGB_COLORS);
++    sceneTrace("draw", aDraw, long(nW) * nH);
+     return true;
+ }
+ }
+--- a/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
+@@ -15,6 +15,10 @@
+ #include "../backstage/hstbackstagedata.hxx"
+ #include <startcenter/hststartcentericons.hxx>
+ 
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++
+ #include <vcl/image.hxx>
+ #include <vcl/settings.hxx>
+ #include <vcl/window.hxx>
+@@ -100,6 +104,26 @@
+ }
+ }
+ 
++namespace
++{
++/** Diagnostic: HST_SCENE_TRACE names a file that gets the time of the Start Center's steps. */
++void sceneTrace(const char* pWhat, std::chrono::steady_clock::time_point aStart, long nPixels = -1)
++{
++    static FILE* pFile = [] {
++        const char* pPath = std::getenv("HST_SCENE_TRACE");
++        return pPath ? std::fopen(pPath, "a") : nullptr;
++    }();
++    if (!pFile)
++        return;
++    std::fprintf(pFile, "%s_us=%lld px=%ld\n", pWhat,
++                 static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
++                                            std::chrono::steady_clock::now() - aStart)
++                                            .count()),
++                 nPixels);
++    std::fflush(pFile);
++}
++}
++
+ bool HstStartCenterCanvas::ShowFocus(const Hit& rHit) const
+ {
+     return mbKeyboardFocus && HasFocus() && maFocus == rHit;
+@@ -107,8 +131,12 @@
+ 
+ void HstStartCenterCanvas::Paint(vcl::RenderContext& rDev, const tools::Rectangle& rRect)
+ {
++    const auto aStart = std::chrono::steady_clock::now();
+     if (!mbSceneValid)
++    {
+         BuildScene();
++        sceneTrace("buildscene", aStart);
++    }
+     // the rectangles of the area invalidated (two items far apart are two small areas, not the
+     // rectangle around both); painted into another device, the rectangle asked for
+     std::vector<tools::Rectangle> aAreas;
+@@ -123,6 +151,7 @@
+     if (aAreas.empty())
+         aAreas.push_back(rRect);
+     scene::present::Present(rDev, aAreas, maScene);
++    sceneTrace("paint", aStart, long(rRect.GetWidth()) * rRect.GetHeight());
+ }
+ 
+ void HstStartCenterCanvas::BuildScene()
+--- a/sfx2/source/startcenter/hststartcentercanvas.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvas.cxx
+@@ -14,6 +14,10 @@
+ 
+ #include "../backstage/hstbackstagedata.hxx"
+ #include <startcenter/hststartcentericons.hxx>
++
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
+ #include <startcenter/hststartcenterlogos.hxx>
+ 
+ #include <sal/log.hxx>
+@@ -435,12 +439,34 @@
+     mrListener.LayoutChanged();
+ }
+ 
++namespace
++{
++/** Diagnostic: HST_SCENE_TRACE names a file that gets the time of the Start Center's steps. */
++void sceneTrace(const char* pWhat, std::chrono::steady_clock::time_point aStart, long nPixels = -1)
++{
++    static FILE* pFile = [] {
++        const char* pPath = std::getenv("HST_SCENE_TRACE");
++        return pPath ? std::fopen(pPath, "a") : nullptr;
++    }();
++    if (!pFile)
++        return;
++    std::fprintf(pFile, "%s_us=%lld px=%ld\n", pWhat,
++                 static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
++                                            std::chrono::steady_clock::now() - aStart)
++                                            .count()),
++                 nPixels);
++    std::fflush(pFile);
++}
++}
++
+ void HstStartCenterCanvas::Resize()
+ {
+     Control::Resize();
+     const bool bShowRight = maLayout.bShowRight;
+     const bool bCompact = maLayout.bCompact;
++    const auto aStart = std::chrono::steady_clock::now();
+     Relayout();
++    sceneTrace("relayout", aStart);
+     Invalidate();
+     if (!mxAccessible.is())
+         return;
+@@ -768,6 +794,8 @@
+ 
+ void HstStartCenterCanvas::ScrollChanged(Part eArea)
+ {
++    const auto aStart = std::chrono::steady_clock::now();
++    struct Done { std::chrono::steady_clock::time_point t; ~Done() { sceneTrace("scrollchanged", t); } } aDone{ aStart };
+     tools::Rectangle aDamage;
+     if (eArea == Part::LeftScroll)
+     {
