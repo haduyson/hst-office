@@ -40,7 +40,8 @@ def shoot_at(percent, args):
     os.makedirs(out, exist_ok=True)
     cmd = [office_python(), os.path.join(HERE, "text_vcenter_shots.py"), "--instdir", args.instdir,
            "--work", os.path.join(args.work, f"p{percent}"), "--out", out, "--label", f"hst5-p{percent}",
-           "--wait", str(args.wait), "--width", str(args.width), "--height", str(args.height)] + args.cases
+           "--wait", str(args.wait), "--width", str(args.width), "--height", str(args.height),
+           "--scale", str(percent)] + args.cases
     print(f"[{percent} %] {' '.join(cmd)}", flush=True)
     return subprocess.run(cmd, timeout=3600, check=False).returncode
 

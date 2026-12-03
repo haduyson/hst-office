@@ -51,6 +51,15 @@ class ProbeChoiceTest(unittest.TestCase):
         self.assertEqual(shots.probe_for(100), shots.PROBE)
         self.assertEqual(shots.probe_for(57), "H")
 
+    def test_narrow_limit_scales_with_the_display(self):
+        # 100 logical pixels: 125 px at 125 %, 150 px at 150 %
+        self.assertEqual(shots.probe_for(112, 100), shots.PROBE)
+        self.assertEqual(shots.probe_for(112, 150), "H")
+        self.assertEqual(shots.probe_for(149, 150), "H")
+        self.assertEqual(shots.probe_for(150, 150), shots.PROBE)
+        self.assertEqual(shots.probe_for(124, 125), "H")
+        self.assertEqual(shots.probe_for(125, 125), shots.PROBE)
+
 
 @unittest.skipIf(Image is None, "Pillow is not installed")
 class MeasureTest(unittest.TestCase):
@@ -108,6 +117,32 @@ class ReportTest(unittest.TestCase):
 
     def test_narrow_spin_field_with_capital_is_judged(self):
         folder = self._shots(field_image(0), (10, 10, 60, 30), "H", role="SPIN_BOX")
+        status, text = self._report(folder)
+        self.assertEqual(status, 0)
+        self.assertIn("1 fields judged, 0 off centre", text)
+
+    def test_scale_recorded_in_the_shot_sets_the_narrow_limit(self):
+        # a 112 px field at 150 %: narrow, so the capital is its probe and it is judged
+        folder = self._shots(field_image(0), (10, 10, 112, 30), "H")
+        with open(os.path.join(folder, "case-natural.json"), encoding="utf-8") as handle:
+            data = json.load(handle)
+        data["scale"] = 150
+        with open(os.path.join(folder, "case-natural.json"), "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        status, text = self._report(folder)
+        self.assertEqual(status, 0)
+        self.assertIn("1 fields judged, 0 off centre", text)
+
+    def test_a_field_typed_into_its_own_shot_is_judged_once(self):
+        folder = self._shots(field_image(0), (10, 10, 60, 30), "H", role="SPIN_BOX")
+        for ext in ("png", "json"):  # the main probe shot, named as text_vcenter_shots names it
+            os.replace(os.path.join(folder, f"case-natural.{ext}"), os.path.join(folder, f"case-probe.{ext}"))
+        with open(os.path.join(folder, "case-probe.json"), encoding="utf-8") as handle:
+            data = json.load(handle)
+        # the same field again in a shot made after typing into it
+        field_image(0).save(os.path.join(folder, "case-probe-typed0.png"))
+        with open(os.path.join(folder, "case-probe-typed0.json"), "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
         status, text = self._report(folder)
         self.assertEqual(status, 0)
         self.assertIn("1 fields judged, 0 off centre", text)

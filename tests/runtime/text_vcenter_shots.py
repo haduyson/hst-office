@@ -27,6 +27,7 @@ WINDOWS = os.name == "nt"
 # The first glyph (H, alone before a space) has neither marks nor descenders: its ink is the capital band. Then
 # stacked Vietnamese marks and descenders.
 PROBE = "H ẾỞỮ gyp"
+PROBE_LOG = []  # disabled spin fields of the run, written to probe-log.txt in the shot folder
 # A field narrower than NARROW_WIDTH px cannot show the whole PROBE: it scrolls, and its first glyph is cut. Such a
 # field gets the capital alone, which fits in any field that shows a capital at all.
 NARROW_PROBE = "H"
@@ -37,9 +38,10 @@ SIDEBAR_DECK = ".uno:SidebarDeck.PropertyDeck"
 EDITABLE_ROLES = ("TEXT", "SPIN_BOX")
 
 
-def probe_for(width):
-    """The text a field of `width` screen pixels is filled with."""
-    return PROBE if width >= NARROW_WIDTH else NARROW_PROBE
+def probe_for(width, scale=100):
+    """The text a field of `width` screen pixels is filled with at a display scale of `scale` percent: a field
+    narrower than NARROW_WIDTH logical pixels, i.e. NARROW_WIDTH * scale / 100 screen pixels, gets NARROW_PROBE."""
+    return PROBE if width >= NARROW_WIDTH * scale / 100 else NARROW_PROBE
 
 
 # name: (document factory or None for the document window itself, command or None)
@@ -140,25 +142,47 @@ def nodes(window, roles):
     return found
 
 
-def fill_probe(window, roles):
-    """Put probe_for(width) into every showing, enabled, editable single-line text or spin field below `window`.
-    Returns how many."""
-    filled = 0
+def fill_probe(window, roles, scale=100):
+    """Put probe_for(width, scale) into every showing, enabled, editable single-line text or spin field below
+    `window`. Returns (how many were filled, [(context, width)] of the spin fields among the candidates). A spin field
+    is its own editable text (no TEXT child); some refuse setText, and some lose the probe when the window repaints,
+    so the caller checks the spin fields on the shot itself (unshown_spins)."""
+    filled, spins = 0, []
     for node_context in _contexts(window):
         try:
             states = node_context.getAccessibleStateSet()
-            # a spin field is its own editable text (no TEXT child): its number is probed like a text field's
             if roles.get(node_context.getAccessibleRole()) not in EDITABLE_ROLES:
                 continue
             if not (states & state_flag("SHOWING") and states & state_flag("EDITABLE") and states & state_flag("ENABLED")):
                 continue
             if states & state_flag("MULTI_LINE"):
                 continue
-            node_context.setText(probe_for(node_context.getSize().Width))
+            width = node_context.getSize().Width
+        except Exception:  # noqa: BLE001 - not an accessible field
+            continue
+        if roles.get(node_context.getAccessibleRole()) == "SPIN_BOX":
+            spins.append((node_context, width))
+        try:
+            node_context.setText(probe_for(width, scale))
             filled += 1
         except Exception:  # noqa: BLE001 - not an XAccessibleEditableText, or a read-only field
             continue
-    return filled
+    return filled, spins
+
+
+def unshown_spins(spins, scale):
+    """The spin fields (from fill_probe) that do not show their probe in the shot just taken, as (failed, disabled)
+    lists of widths. A disabled spin field cannot be typed into: it is reported apart from the enabled ones."""
+    failed, disabled = [], []
+    for context, width in spins:
+        try:
+            if context.getText() == probe_for(width, scale):
+                continue
+            enabled = bool(context.getAccessibleStateSet() & state_flag("ENABLED"))
+        except Exception:  # noqa: BLE001 - the field went away
+            continue
+        (failed if enabled else disabled).append(f"{width} px")
+    return failed, disabled
 
 
 def _contexts(window):
@@ -184,6 +208,7 @@ class Platform:
 
     def __init__(self, args):
         self.args = args
+        self.scale = args.scale
         config = list(NO_PROMPTS) + [("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance",
                                       "2" if args.theme == "dark" else "1")]
         if args.ui_lang:
@@ -245,11 +270,14 @@ def repaint(window):
 
 
 def shoot(platform, window, roles, out, stem, probe):
-    """Natural shot, then (probe) the same window with PROBE in its fields."""
+    """Natural shot, then (probe) the same window with probe texts in its fields. Returns the failures of the case: a
+    shot that could not be taken, and an enabled spin field that does not show its probe in the probe shot."""
     results = []
     for kind in ("natural", "probe") if probe else ("natural",):
+        spins = []
         if kind == "probe":
-            if not fill_probe(window, roles):
+            filled, spins = fill_probe(window, roles, platform.scale)
+            if not filled:
                 break
             repaint(window)
         png = os.path.join(out, f"{stem}-{kind}.png")
@@ -258,7 +286,15 @@ def shoot(platform, window, roles, out, stem, probe):
             results.append(f"{stem}-{kind}: capture failed")
             continue
         with open(os.path.join(out, f"{stem}-{kind}.json"), "w", encoding="utf-8") as handle:
-            json.dump({"origin": origin, "nodes": nodes(window, roles)}, handle, ensure_ascii=False)
+            json.dump({"origin": origin, "nodes": nodes(window, roles), "scale": platform.scale}, handle,
+                      ensure_ascii=False)
+        if kind != "probe":
+            continue
+        failed, disabled = unshown_spins(spins, platform.scale)
+        for width in failed:
+            results.append(f"{stem}: enabled spin field of {width} does not show its probe")
+        for width in disabled:
+            PROBE_LOG.append(f"{stem}: spin field of {width} is disabled, not probed")
     return results
 
 
@@ -418,6 +454,8 @@ def main():
     parser.add_argument("--ui-lang", help="UI language of the profile, e.g. en-US (default: the office's own)")
     parser.add_argument("--coat-off", action="store_true", help="HST_UI_COAT=0: the platform's own look")
     parser.add_argument("--port", type=int, default=2337)
+    parser.add_argument("--scale", type=int, default=100,
+                        help="the display scale in percent this run is at (recorded in the shots, sets the narrow limit)")
     parser.add_argument("--pdf", help="PDF for the pdf case (default: one exported from Writer)")
     parser.add_argument("--wait", type=float, default=6, help="seconds for a dialog to appear and paint")
     parser.add_argument("--width", type=int, default=1366)
@@ -431,6 +469,8 @@ def main():
     failures = run(args)
     for line in failures:
         print("FAILED", line, flush=True)
+    with open(os.path.join(args.out, "probe-log.txt"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(failures + PROBE_LOG) + "\n")
     return 1 if failures else 0
 
 

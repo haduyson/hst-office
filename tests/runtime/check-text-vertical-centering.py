@@ -16,6 +16,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -37,6 +38,7 @@ def rows_of(png, data, roles):
     from PIL import Image
     image = Image.open(png).convert("RGB")
     ox, oy = data["origin"]
+    scale = data.get("scale", 100)
     rows = []
     for node in data["nodes"]:
         if node["role"] not in roles:
@@ -47,12 +49,12 @@ def rows_of(png, data, roles):
         result = measure(image, (x - ox, y - oy, w, h), text)
         if result is None:
             continue
-        rows.append(dict(node=node, text=text, **result))
+        rows.append(dict(node=node, text=text, scale=scale, **result))
     return rows
 
 
 def report(shots, tolerance, everything, csv_path=None):
-    failures, lines = [], []
+    failures, lines, seen = [], [], set()
     for png in sorted(glob.glob(os.path.join(shots, "*.png"))):
         stem = os.path.splitext(png)[0]
         if not os.path.exists(stem + ".json"):
@@ -60,15 +62,22 @@ def report(shots, tolerance, everything, csv_path=None):
         with open(stem + ".json", encoding="utf-8") as handle:
             data = json.load(handle)
         for row in rows_of(png, data, ROLES if everything else JUDGED):
+
             offset = row.get("offset_cap")
             role = row["node"]["role"]
             # judged: editable fields showing the probe their width calls for (known glyphs; read-only text views are
             # not fields). A field narrower than NARROW_WIDTH gets the capital alone, so no glyph is scrolled out.
             judged = (role in EDITABLE_ROLES and row["node"].get("editable") and offset is not None and row["bordered"]
-                      and row["text"] == probe_for(row["node"]["box"][2]))
+                      and row["text"] == probe_for(row["node"]["box"][2], row["scale"]))
             # a judged field with ink against its edge is not judged: its probe scrolled a glyph out of view
             cut = judged and clipped(row)
             judged = judged and not cut
+            # a spin typed into on its own shot ("-typed<k>") repeats the judged fields of its case: each once
+            key = (re.sub(r"-typed\d+", "", stem), tuple(row["node"]["box"]))
+            if judged:
+                if key in seen:
+                    continue
+                seen.add(key)
             bad = judged and abs(offset) > tolerance
             line = (f"{os.path.basename(stem)}\t{role}\t{row['text'][:40]!r}\tbox {row['node']['box'][2]}x{row['node']['box'][3]}"
                     f"\tframe {row['frame_top']}..{row['frame_bottom']}"
