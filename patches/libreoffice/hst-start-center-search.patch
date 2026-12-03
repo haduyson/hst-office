@@ -366,7 +366,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
      const Hit aFocus = mxCanvas->GetFocusItem();
  
 -    rModel.aQuery = mxSearch ? mxSearch->get_text() : OUString();
-+    rModel.aQuery = mxSearch ? mxSearch->GetText() : OUString();
++    rModel.aQuery = mxSearch ? mxSearch->GetSearchText() : OUString();
      const OUString aQuery = FoldForSearch(rModel.aQuery);
      rModel.aRecent.clear();
      rModel.aPinned.clear();
@@ -456,7 +456,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
 +
 +void SearchFieldAccessible::CheckRange(sal_Int32 nStart, sal_Int32 nEnd)
 +{
-+    if (!implIsValidRange(nStart, nEnd, Field().GetText().getLength()))
++    if (!implIsValidRange(nStart, nEnd, Field().GetSearchText().getLength()))
 +        throw lang::IndexOutOfBoundsException();
 +}
 +
@@ -464,12 +464,12 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
 +{
 +    if (!mxField)
 +        return;
-+    const OUString aNew = mxField->GetText();
++    const OUString aNew = mxField->GetSearchText();
 +    if (aNew != rOldText)
 +    {
-+        TextSegment aDeleted, aInserted;
++        uno::Any aDeleted, aInserted;
 +        if (implInitTextChangedEvent(rOldText, aNew, aDeleted, aInserted))
-+            NotifyAccessibleEvent(AccessibleEventId::TEXT_CHANGED, uno::Any(aDeleted), uno::Any(aInserted));
++            NotifyAccessibleEvent(AccessibleEventId::TEXT_CHANGED, aDeleted, aInserted);
 +    }
 +    CaretChanged();
 +}
@@ -586,7 +586,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
 +
 +OUString SearchFieldAccessible::implGetText()
 +{
-+    return mxField && !mxField->isDisposed() ? mxField->GetText() : OUString();
++    return mxField && !mxField->isDisposed() ? mxField->GetSearchText() : OUString();
 +}
 +
 +lang::Locale SearchFieldAccessible::implGetLocale()
@@ -620,14 +620,14 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
 +sal_Unicode SAL_CALL SearchFieldAccessible::getCharacter(sal_Int32 nIndex)
 +{
 +    SolarMutexGuard aGuard;
-+    return OCommonAccessibleText::implGetCharacter(Field().GetText(), nIndex);
++    return OCommonAccessibleText::implGetCharacter(Field().GetSearchText(), nIndex);
 +}
 +
 +uno::Sequence<beans::PropertyValue> SAL_CALL
 +SearchFieldAccessible::getCharacterAttributes(sal_Int32 nIndex, const uno::Sequence<OUString>&)
 +{
 +    SolarMutexGuard aGuard;
-+    if (!implIsValidIndex(nIndex, Field().GetText().getLength()))
++    if (!implIsValidIndex(nIndex, Field().GetSearchText().getLength()))
 +        throw lang::IndexOutOfBoundsException();
 +    return {};
 +}
@@ -637,7 +637,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
 +    SolarMutexGuard aGuard;
 +    SearchField& rField = Field();
 +    // the index after the last character is valid: the caret's place there
-+    if (nIndex < 0 || nIndex > rField.GetText().getLength())
++    if (nIndex < 0 || nIndex > rField.GetSearchText().getLength())
 +        throw lang::IndexOutOfBoundsException();
 +    return toAwt(rField.CharacterBounds(nIndex));
 +}
@@ -645,7 +645,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
 +sal_Int32 SAL_CALL SearchFieldAccessible::getCharacterCount()
 +{
 +    SolarMutexGuard aGuard;
-+    return Field().GetText().getLength();
++    return Field().GetSearchText().getLength();
 +}
 +
 +sal_Int32 SAL_CALL SearchFieldAccessible::getIndexAtPoint(const awt::Point& rPoint)
@@ -683,13 +683,13 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
 +OUString SAL_CALL SearchFieldAccessible::getText()
 +{
 +    SolarMutexGuard aGuard;
-+    return Field().GetText();
++    return Field().GetSearchText();
 +}
 +
 +OUString SAL_CALL SearchFieldAccessible::getTextRange(sal_Int32 nStart, sal_Int32 nEnd)
 +{
 +    SolarMutexGuard aGuard;
-+    return OCommonAccessibleText::implGetTextRange(Field().GetText(), nStart, nEnd);
++    return OCommonAccessibleText::implGetTextRange(Field().GetSearchText(), nStart, nEnd);
 +}
 +
 +TextSegment SAL_CALL SearchFieldAccessible::getTextAtIndex(sal_Int32 nIndex, sal_Int16 nType)
@@ -718,7 +718,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
 +    SolarMutexGuard aGuard;
 +    CheckRange(nStart, nEnd);
 +    SearchField& rField = Field();
-+    rField.CopyToClipboard(OCommonAccessibleText::implGetTextRange(rField.GetText(), nStart, nEnd));
++    rField.CopyToClipboard(OCommonAccessibleText::implGetTextRange(rField.GetSearchText(), nStart, nEnd));
 +    return true;
 +}
 +
@@ -945,7 +945,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
 +    virtual StringMap get_state() override
 +    {
 +        StringMap aMap = WindowUIObject::get_state();
-+        aMap[u"Text"_ustr] = mxField->GetText();
++        aMap[u"Text"_ustr] = mxField->GetSearchText();
 +        return aMap;
 +    }
 +    static std::unique_ptr<UIObject> create(vcl::Window* pWindow)
@@ -1561,7 +1561,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
 +    virtual ~SearchField() override;
 +    virtual void dispose() override;
 +
-+    const OUString& GetText() const { return maEdit.GetText(); }
++    const OUString& GetSearchText() const { return maEdit.GetText(); }
 +    /** The text replaced (the caret at its end); bNotify calls the change handler. */
 +    void SetSearchText(const OUString& rText, bool bNotify);
 +    void SetPlaceholder(const OUString& rText);
