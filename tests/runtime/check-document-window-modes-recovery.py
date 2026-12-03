@@ -46,6 +46,24 @@ def documents(office):
     return result
 
 
+def stored_copies(out):
+    """Titles of the documents AutoRecovery holds a copy of (backup/hst-recovery-index.txt: one "entry" line per
+    document, tab separated: entry, id, state, original URL, copy URL, template, filter, module, title)."""
+    backup = os.path.join(out, "profile", "user", "backup")
+    try:
+        with open(os.path.join(backup, "hst-recovery-index.txt"), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return []
+    titles = []
+    for line in lines:
+        fields = line.split("\t")
+        if fields[0] == "entry" and len(fields) > 8 and fields[4].startswith("file://") \
+                and os.path.exists(fields[4][len("file://"):]):
+            titles.append(fields[8])
+    return titles
+
+
 def press_first_button(office):
     """Recovery dialog: its first button ("Khôi phục mục đã chọn", then "Hoàn tất")."""
     dialogs = [(w, n) for w, n in hst_gui.toplevels(office.display, office.pid) if " — HST " not in n and n]
@@ -85,13 +103,14 @@ def run(args):
                 c.wait(lambda: len(c.windows()) == 4, 10) and len(before) == 4, repr(c.windows()))
         office.set_config(MISC, "DocumentTabsCalc", False)  # not applied to the open windows
         office.set_config("/org.openoffice.Office.Recovery/AutoSave", "TimeIntervall", 1)
-        time.sleep(75)  # adaptive autorecovery skips documents changed less than one interval ago
-        from com.sun.star.util import URL
-        recovery = office.ctx.getValueByName("/singletons/com.sun.star.frame.theAutoRecovery")
-        url = URL()
-        url.Complete = "vnd.sun.star.autorecovery:/doAutoSave"
-        recovery.dispatch(office.service("com.sun.star.util.URLTransformer").parseStrict(url)[1], ())
-        time.sleep(10)
+        # Crash only once AutoSave has stored every document: AutoRecovery stores a changed document when it has
+        # been changed for an interval and the user is idle, one after the other, so a fixed wait crashed it in
+        # the middle of a save on a busy machine (and "vnd.sun.star.autorecovery:/doAutoSave" is no job AutoRecovery
+        # knows: it does nothing).
+        changed = time.time()
+        stored = c.wait(lambda: len(stored_copies(args.out)) == len(before), 240)
+        c.check("AutoSave stored every document before the crash", stored,
+                "%s after %.0f s" % (stored_copies(args.out), time.time() - changed))
         c.shot("10-before-crash.png")
         os.kill(office.pid, signal.SIGKILL)
         time.sleep(3)

@@ -1,0 +1,63 @@
+HST Office: AutoSave knows a new document as soon as it has a view, not only once its OnNew event arrives
+
+Crash recovery check (two text documents in two windows, two spreadsheets as tabs of one window, SIGKILL): now and
+then the last documents created were not recovered (1.0.4 too). Their copies were missing from the backup folder at
+the time of the crash: AutoRecovery had never stored them. AutoRecovery registers a new document on its OnNew event,
+which sfx2 posts to an idle (SfxEventAsyncer_Impl) when the document's window is first activated. A trace of the
+check (document events and scheduler tasks) showed OnNew arriving 27-45 s after the document's view, and in one run
+the idle did not run until the office had finished opening the next document. Until then AutoSave did not know the
+document, and its first copy is due 30 s after the change it sees (or after a late registration).
+
+- framework/source/services/autorecovery.cxx: a new document (no location) that was not created hidden is
+  registered on OnViewCreated, which the view sends synchronously; OnNew and OnLoad still register as before, and a
+  second registration finds the document and only updates its state.
+
+License: modified upstream files keep their license (MPL-2.0).
+Test: tests/runtime/check-document-window-modes-recovery.py, which now waits until AutoSave has stored every document
+before the crash (it fails when it does not within 4 minutes) instead of a fixed 85 s and a "doAutoSave" dispatch
+that AutoRecovery does not know (implst_classifyJob: no job, nothing happens).
+---
+--- a/framework/source/services/autorecovery.cxx
++++ b/framework/source/services/autorecovery.cxx
+@@ -1112,6 +1112,7 @@ constexpr OUStringLiteral CFG_ENTRY_PROP_FACTORYSERVICE = u"ooSetupFactoryDocume
+ 
+ constexpr OUStringLiteral EVENT_ON_NEW = u"OnNew";
+ constexpr OUStringLiteral EVENT_ON_LOAD = u"OnLoad";
++constexpr OUStringLiteral EVENT_ON_VIEWCREATED = u"OnViewCreated"; // HST Office
+ constexpr OUStringLiteral EVENT_ON_UNLOAD = u"OnUnload";
+ constexpr OUStringLiteral EVENT_ON_MODIFYCHANGED = u"OnModifyChanged";
+ constexpr OUStringLiteral EVENT_ON_SAVE = u"OnSave";
+@@ -1663,6 +1664,18 @@ void SAL_CALL AutoRecovery::removeStatusListener(const css::uno::Reference< css:
+     m_lListener.removeInterface(aURL.Complete, xListener);
+ }
+ 
++namespace
++{
++// HST Office: a new document (no location yet) that was not created hidden
++bool hst_isShownNewDocument(const css::uno::Reference<css::frame::XModel3>& xDocument)
++{
++    if (!xDocument.is() || !xDocument->getURL().isEmpty())
++        return false;
++    const comphelper::SequenceAsHashMap aArgs(xDocument->getArgs2({ utl::MediaDescriptor::PROP_HIDDEN }));
++    return !aArgs.getUnpackedValueOrDefault(utl::MediaDescriptor::PROP_HIDDEN, false);
++}
++}
++
+ void SAL_CALL AutoRecovery::documentEventOccured(const css::document::DocumentEvent& aEvent)
+ {
+     css::uno::Reference< css::frame::XModel3 > xDocument(aEvent.Source, css::uno::UNO_QUERY);
+@@ -1675,6 +1688,14 @@ void SAL_CALL AutoRecovery::documentEventOccured(const css::document::DocumentEv
+     {
+         implts_registerDocument(xDocument);
+     }
++    // HST Office: a new document is registered as soon as it has a view. OnNew is posted to an idle when its
++    // window is first activated and came 30 s and more after the document while the office was opening further
++    // documents; until then AutoSave did not know the document, and a crash meanwhile lost it. The registration
++    // on OnNew then finds the document and only updates its state.
++    else if ( aEvent.EventName == EVENT_ON_VIEWCREATED && hst_isShownNewDocument(xDocument) )
++    {
++        implts_registerDocument(xDocument);
++    }
+     // document modified => set its modify state new (means modified against the original file!)
+     else if ( aEvent.EventName == EVENT_ON_MODIFYCHANGED )
+     {
