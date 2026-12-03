@@ -13,7 +13,8 @@ Tab B dragged out of the window and back keeps the ribbon tab. Then the HST Offi
 Writer to Writer keeps the ribbon tab, Sheets shows the Sheets ribbon and Writer its own again.
 Ribbon state is read through AT-SPI (the shown window only).
 Usage: python3 tests/runtime/check-ribbon-stable-tab-switch.py --instdir DIR [--display :93] [--out DIR]
-[--switches 8] [--budget-ms 50] [--no-gdb] [--shots] [--appearance light|dark] [--scale 125]. Started as root it runs itself as the build user under
+[--switches 8] [--budget-ms 50] [--no-gdb] [--shots] [--appearance light|dark] [--scale 125]
+[--scenario writer_window|office_window]. Started as root it runs itself as the build user under
 dbus-run-session (AT-SPI) and attaches gdb for it (Yama allows that only to root).
 Writes results.json and switches.jsonl to --out; exit 1 on any FAIL.
 """
@@ -163,6 +164,36 @@ def switches(office, args, keys, label, count, judge, gdb=None, timing=False, ch
     return rows
 
 
+def announced_selection(action, name):
+    """Run `action` while listening to AT-SPI: the ribbon tab `name` must announce that it is selected (a screen
+    reader learns a selection it did not cause from this event; the state alone is read on demand)."""
+    import threading
+    import pyatspi
+    heard, others = [], []  # others: focus changes, proof that the listener hears the office at all
+
+    def listen(event):
+        try:
+            if event.type.endswith(":selected"):
+                heard.append((event.source.getRoleName(), event.source.name, event.detail1))
+            else:
+                others.append(event.type)
+        except Exception as error:  # noqa: BLE001 - a node gone meanwhile
+            heard.append(("?", repr(error)[:60], event.detail1))
+    pyatspi.Registry.registerEventListener(listen, "object:state-changed:selected", "object:state-changed:focused")
+    loop = threading.Thread(target=pyatspi.Registry.start, daemon=True)
+    loop.start()
+    try:
+        time.sleep(1)
+        action()
+        time.sleep(3)
+    finally:
+        pyatspi.Registry.stop()
+        loop.join(5)
+        pyatspi.Registry.deregisterEventListener(listen, "object:state-changed:selected",
+                                                 "object:state-changed:focused")
+    return ("page tab", name, 1) in heard, (heard[:12], len(others))
+
+
 def same_module(args, documents, ribbon_tab, counted):
     def judge(before, after, state, row):
         if row["pass_"] == "timing":
@@ -229,6 +260,15 @@ def writer_window(office, args, keys, folder):
                 gdb.stop()
             time.sleep(2)
             ensure_shown(office, keys, "A.docx")
+        if ribbon_tab == common.HOME:  # B's ribbon has been read (AT-SPI nodes exist) and showed Chèn: set while hidden
+            ok, heard = announced_selection(lambda: keys.chord(*CHORDS[0]), common.HOME)
+            record("AT-SPI announces the ribbon tab %s selected on the switch" % common.HOME, ok, heard)
+            ensure_shown(office, keys, "A.docx")
+            ok, heard = announced_selection(
+                lambda: select_ribbon_tab(args.display, current(office), common.INSERT), common.INSERT)
+            record("AT-SPI announces the ribbon tab %s selected on a click (the listener hears selections)"
+                   % common.INSERT, ok, heard)
+            select_ribbon_tab(args.display, current(office), common.HOME)
         judge = same_module(args, documents, ribbon_tab, False)
         rows += switches(office, args, keys, "writer", args.switches, judge)
         rows += switches(office, args, keys, "writer", args.switches, judge, timing=True)
@@ -245,6 +285,7 @@ def writer_window(office, args, keys, folder):
             time.sleep(2)
             pictures = probe.film(args.display, rect, keys, chord, os.path.join(args.out, "film-writer-%d" % n))
             print("INFO  film of switch %d: %d distinct pictures of %s" % (n, pictures, rect), flush=True)
+    new_tab_from_plus(office, args, keys)
     return rows
 
 
@@ -312,13 +353,55 @@ def drag_out_and_back(office, args, ribbon_tab):
            "%s: %s" % (current(office).Title, selected))
 
 
+def new_tab_from_plus(office, args, keys):
+    """The "+" of the tab strip, New HST Writer document: the new tab shows the ribbon tab its window showed."""
+    ensure_shown(office, keys, "B.docx")
+    focus_shown(office, args.display)
+    if not record("plus: ribbon tab %s selected in B" % common.INSERT,
+                  select_ribbon_tab(args.display, current(office), common.INSERT)):
+        return
+    before = writer_windows(office, args.display)
+    span = shown_tab_span(args.display, current(office), args.scale)
+    if not record("plus: tab strip of the window found", span is not None, span):
+        return
+    _left, right, y = span
+    xdo(args.display, "mousemove", str(right + 18 * args.scale // 100), str(y + 10 * args.scale // 100))
+    time.sleep(0.3)
+    xdo(args.display, "click", "1")
+    time.sleep(1.5)
+    xdo(args.display, "key", "Down", "Return")  # the first entry: a new document of this application
+    xdo(args.display, "mousemove", str(SCREEN[0] - 2), str(SCREEN[1] - 2))
+    deadline = time.time() + 30
+    while time.time() < deadline and "B.docx" in current(office).Title:
+        time.sleep(0.5)
+    time.sleep(4)
+    title = current(office).Title
+    after, deadline = writer_windows(office, args.display), time.time() + 10
+    while after != [title] and time.time() < deadline:  # the window of the tab left is hidden when idle
+        time.sleep(0.5)
+        after = writer_windows(office, args.display)
+    record("plus: a new Writer document is the shown tab of the same window",
+           "B.docx" not in title and after == [title] and len(before) == 1,
+           "%s; windows before %s, after %s" % (title, before, after))
+    selected = ribbon_state(current(office))[0]
+    record("plus: the new tab shows the ribbon tab %s" % common.INSERT, selected == [common.INSERT],
+           "%s: %s" % (title, selected))
+    if args.shots:
+        office.screenshot(os.path.join(args.out, "writer-plus-new-tab.png"))
+
+
 def office_window(office, args, keys, folder):
     """The office started with its Start Center (an HST Office window): Writer A2, Writer B2 and Sheets C opened from
     it are its tabs."""
     import uno
+    # Xvfb has no window manager: the keyboard follows the pointer, which the Writer scenario left off its windows
+    xdo(args.display, "mousemove", str(SCREEN[0] // 2), str(SCREEN[1] // 2))
     desktop = office.desktop()
-    for name in ("A", "B"):
-        shutil.copy(os.path.join(folder, "tai-lieu-%s.docx" % name), os.path.join(folder, "van-phong-%s.docx" % name))
+    for name, bold, size in (("A", True, 14.0), ("B", False, 11.0)):
+        source = os.path.join(folder, "tai-lieu-%s.docx" % name)
+        if not os.path.exists(source):  # --scenario office_window: the Writer scenario did not make them
+            common.make_writer(desktop, source, "Tài liệu %s" % name, bold, size)
+        shutil.copy(source, os.path.join(folder, "van-phong-%s.docx" % name))
     c = common.make_calc(desktop, os.path.join(folder, "bang-tinh-C.xlsx"))
     for url in [uno.systemPathToFileUrl(os.path.join(folder, "van-phong-%s.docx" % n)) for n in "AB"] + [c]:
         mainload.load(office.desktop(), url)
@@ -341,6 +424,8 @@ def run(args, folder):
     rows = []
     try:
         for scenario, nodefault in ((writer_window, True), (office_window, False)):
+            if args.scenario and scenario.__name__ != args.scenario:
+                continue
             appearance = ("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance",
                           "2" if args.appearance == "dark" else "1")
             office = hst_gui.Office(args.instdir, args.out, PORT, display=args.display, nodefault=nodefault,
@@ -380,6 +465,7 @@ def main():
     parser.add_argument("--shots", action="store_true")
     parser.add_argument("--appearance", default="light", choices=("light", "dark"))
     parser.add_argument("--scale", type=int, default=100, help="UI scale in percent (SAL_FORCEDPI = 96 * scale / 100)")
+    parser.add_argument("--scenario", choices=("writer_window", "office_window"), help="only this scenario")
     args = parser.parse_args()
     if os.geteuid() == 0:
         return as_build_user(args)

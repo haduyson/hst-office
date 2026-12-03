@@ -55,12 +55,29 @@ class Patch(unittest.TestCase):
         self.assertIn("carryRibbon(*pSource, pShown, nullptr);", text)  # ... with the tab its window shows now
         self.assertIn("carryRibbon(rTarget, nullptr, &aMoved);", text)
 
+    def test_new_tab_from_plus_takes_the_ribbon_tab(self):
+        text = "\n".join(added(CXX))
+        # "+" remembers what its window shows; the next tab shown there takes it once its ribbon exists
+        self.assertLess(text.index("carryRibbon(*pGroup, activeMember(*pGroup), nullptr);"),
+                        text.index("m_nNewTabGroup = pGroup->nId;"))
+        self.assertEqual(text.count("if (m_nNewTabGroup == pGroup->nId)"), 2)
+        self.assertIn("m_nNewTabGroup = 0; // a", text)  # a switch ends a "+" whose document never came
+        # the ribbon of the new document is built twice (while loading, then for the loaded document, on its first
+        # tab): the remembered tab is shown again for a while after the first ribbon exists
+        watch = text[text.index("IMPL_LINK_NOARG(DocumentTabGroup, NewTabRibbonHdl"):]
+        self.assertIn("m_bNewTabRibbonBuilt = true;", watch)
+        self.assertIn("if (aShown != aPage)", watch)
+        self.assertIn("m_aNewTabRibbonTimer.Start();", watch)
+
     def test_activation_after_the_picture_on_linux(self):
         text = "\n".join(added(CXX))
         # gtk: the frame is activated once the shown tab is painted; macOS keeps its synchronous focus(xFrame)
         self.assertRegex(text, r"#ifdef MACOSX\n#else(.|\n)*focusSoon\(xFrame\);\n#endif\n#endif")
         self.assertIn("m_aFocusIdle.SetPriority(TaskPriority::POST_PAINT);", text)
         self.assertIn("lcl_get(pGroup->xActive) == xFrame", text)  # a later switch wins
+        # an animation that keeps repainting must not hold the activation back: a timer catches it within 100 ms
+        self.assertIn("m_aFocusTimer.SetTimeout(100);", text)
+        self.assertIn("m_aFocusTimer.SetInvokeHandler(LINK(this, DocumentTabGroup, FocusIdleHdl));", text)
 
     def test_windows_activates_cloaked_then_presents(self):
         text = "\n".join(added(CXX))
