@@ -50,6 +50,16 @@ ONLYOFFICE tại commit `e0517d71c813535087c401b2683bec0784d71fd8`. Nó kiểm t
 đường dẫn tệp Markdown cục bộ trong README, NOTICE, THIRD_PARTY_NOTICES, docs và
 plans; không truy cập mạng hoặc xác minh anchor. Liên kết cũ bị hỏng vẫn báo lỗi.
 
+## Kiểm tra tay trên máy thử Windows
+
+`tests/runtime/check-mail-merge-date-names.py` (tên thứ và tháng khi trộn thư) và
+`tests/runtime/check-hang-diagnostics.py --kind sendmessage|section` (báo cáo khi HST Office treo)
+không chạy trong CI: cần bộ cài HST Office và phiên console của máy thử. Chạy bằng `python.exe` đi
+kèm bộ cài, với cổng UNO riêng (`--port`), và bỏ `URE_BOOTSTRAP`, `UNO_PATH`, `PYTHONHOME`,
+`PYTHONPATH` khỏi môi trường tiến trình office. Kiểm tra treo chỉ ghi tên `.exe` của tiến trình khác,
+không ghi đường dẫn, tiêu đề cửa sổ hay nội dung clipboard, và không gửi báo lỗi. Kỳ vọng tên thứ và
+tháng được kiểm trên Linux bởi `tests/unit/test_mail_merge_date_names.py`.
+
 ## Tài nguyên Linux và các điều kiện còn chặn
 
 [probe-runner.py](../scripts/probe-runner.py) ghi CPU khả dụng, RAM tổng/khả dụng,
