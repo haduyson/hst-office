@@ -10,6 +10,8 @@ order, each file loaded before the next argument, and creates this service for e
   - trigger("") (the last argument) compares with that note (or with now, without "begin") on the main loop: when the
     command line opened something, nothing more; otherwise the PDF dialog, whose files open in HST PDF
     (HSTPdfOpenInViewer, as "Mở trong HST PDF").
+Pictures chosen in the dialog (instead of PDFs) go to "Create PDF from Pictures"
+(org.hasontech.comp.PdfFromImages of the viewer), which saves the new PDF and opens it in HST PDF.
 Cancel opens nothing. When no window is left then, the office quits instead of waiting windowless: --nodefault kept the
 Start Center away. Until the dialog has run, a terminate listener keeps the office from quitting under it. macOS has a
 native launcher with its own panel (scripts/macos/hst-app-launcher.m) and never runs this.
@@ -24,8 +26,12 @@ from . import diag_log
 SERVICE = "org.hst.office.vi.PdfOpen"
 BEGIN = "begin"
 VIEWER_FLAG = "HSTPdfOpenInViewer"
-TEXTS = {"vi": {"title": "HST PDF — Mở tệp PDF", "filter": "Tệp PDF"},
-         "en": {"title": "HST PDF — Open PDF file", "filter": "PDF files"}}
+IMAGES_SERVICE = "org.hasontech.hstoffice.PdfFromImages"
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".dib", ".tif", ".tiff", ".webp", ".gif")
+TEXTS = {"vi": {"title": "HST PDF — Mở tệp PDF", "filter": "Tệp PDF",
+                "images": "Ảnh để tạo PDF"},
+         "en": {"title": "HST PDF — Open PDF file", "filter": "PDF files",
+                "images": "Pictures to make a PDF"}}
 _noted = []  # the "begin" note of the command line being handled: [(windows, documents)]
 
 
@@ -69,6 +75,8 @@ def choose(ctx, language):
         name = "%s (*.pdf)" % text["filter"]
         picker.setTitle(text["title"])
         picker.appendFilter(name, "*.pdf;*.PDF")
+        patterns = ";".join("*" + e for e in IMAGE_EXTENSIONS)
+        picker.appendFilter("%s (%s)" % (text["images"], patterns), patterns)
         picker.setCurrentFilter(name)
         picker.setMultiSelectionMode(True)
         if picker.execute() != 1:
@@ -76,6 +84,19 @@ def choose(ctx, language):
         return list(picker.getSelectedFiles())
     finally:
         picker.dispose()
+
+
+def is_image(url):
+    return url.lower().endswith(IMAGE_EXTENSIONS)
+
+
+def pictures_to_pdf(ctx, urls):
+    """The viewer's "Create PDF from Pictures" with these pictures listed (it opens the new PDF)."""
+    job = ctx.ServiceManager.createInstanceWithContext(IMAGES_SERVICE, ctx)
+    if job is None:
+        diag_log.warning("pdf_open", "no %s" % IMAGES_SERVICE)
+        return
+    job.trigger("\n".join(urls))
 
 
 def open_in_viewer(desktop, urls):
@@ -110,7 +131,10 @@ def run(ctx, desktop, before, hold, choose_files=None, language=None):
             language = ui_language(ctx)
         urls = (choose_files or choose)(ctx, language)
         if urls:
-            open_in_viewer(desktop, urls)
+            pictures = [u for u in urls if is_image(u)]
+            open_in_viewer(desktop, [u for u in urls if not is_image(u)])
+            if pictures:
+                pictures_to_pdf(ctx, pictures)
             return "chosen"
         return "cancelled"
     finally:
