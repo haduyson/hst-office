@@ -757,7 +757,7 @@ is centred on its capitals.
  #include <vcl/weld/Builder.hxx>
  #include <vcl/weld/Container.hxx>
  #include <vcl/weld/Entry.hxx>
-@@ -434,8 +439,68 @@
+@@ -434,8 +439,69 @@
                                            1, static_cast<tools::Long>(aFont.GetFontSize().Height() * fFont + 0.5))));
          mxSearch->set_font(aFont);
          mfSearchFont = fFont;
@@ -814,14 +814,15 @@ is centred on its capitals.
 +        }
 +    }
 +    // the entry fills its slot and puts its line at (height - line) / 2, whole pixels; the slot
-+    // moves by the one rounding that brings the capitals' middle to the field's own middle
++    // moves by the one rounding that brings the capitals' middle to the field's own middle, down
++    // when half a pixel either way: the marks above Vietnamese capitals make the text look high
 +    tools::Long nShift = 0;
 +    if (mnSearchLine > 0)
 +    {
 +        const tools::Long nH = L.aSearchText.GetHeight();
 +        const double fInk = L.aSearchText.Top() + (nH - mnSearchLine) / 2 + mfSearchInkCentre;
 +        const double fField = L.aSearch.Top() + L.aSearch.GetHeight() / 2.0;
-+        nShift = static_cast<tools::Long>(std::lround(fField - fInk));
++        nShift = static_cast<tools::Long>(std::floor(fField - fInk + 0.5));
 +    }
 +    mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft() + Point(0, nShift), L.aSearchText.GetSize());
      // the pinned files have their own card again once the window is wide enough
