@@ -2327,10 +2327,11 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
  
 --- a/vcl/source/hst/scene/scene-text.cxx
 +++ b/vcl/source/hst/scene/scene-text.cxx
-@@ -18,9 +18,12 @@
+@@ -18,9 +18,13 @@
  #include <rtl/bootstrap.hxx>
  #include <rtl/character.hxx>
  #include <sal/log.hxx>
++#include <vcl/font.hxx>
 +#include <vcl/settings.hxx>
 +#include <vcl/svapp.hxx>
  
@@ -2340,7 +2341,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
  
  #include <cmath>
  #include <cstdlib>
-@@ -32,8 +35,9 @@
+@@ -32,8 +36,9 @@
  {
  constexpr OUString ELLIPSIS = u"…"_ustr;
  
@@ -2352,7 +2353,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
  std::vector<OUString> fontFolders()
  {
      std::vector<OUString> aFolders;
-@@ -71,40 +75,66 @@
+@@ -71,40 +76,66 @@
  
  void destroyData(void* pData) { static_cast<SkData*>(pData)->unref(); }
  
@@ -2437,7 +2438,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
  };
  
  Faces& faces()
-@@ -316,6 +346,11 @@
+@@ -316,6 +347,11 @@
  
  double Width(const OUString& rText, const TextStyle& rStyle) { return Shape(rText, rStyle)->fWidth; }
  
@@ -2451,7 +2452,7 @@ HST Office: the Start Center's search field is drawn like the rest of the Start 
      const auto pRun = Shape(rText, rStyle);
 --- a/vcl/source/hst/scene/scene-typeface.cxx
 +++ b/vcl/source/hst/scene/scene-typeface.cxx
-@@ -61,6 +61,19 @@
+@@ -64,6 +64,19 @@
      return xManager->makeFromData(rData);
  }
  
