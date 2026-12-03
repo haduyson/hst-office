@@ -149,7 +149,14 @@ def run_switches(office, args, check, label, count, documents, ribbon_tab, patch
                 row.update(common.analyse(recorder.frames, ribbon, document, start, start + 1.4) or {})
                 checks = common.timing_checks(row, args.budget_ms if ribbon_tab else None)
             else:
+                if k == 0:  # the picture shows which ribbon tab is selected, whatever MSAA reports
+                    wg.screenshot(os.path.join(args.out, "%s-%s-first-switch-%s.png"
+                                               % (args.appearance, label, ribbon_tab or "office")), cursor=False)
                 selected, tabs, bold = ribbon_state(office)
+                if k == 0 and ribbon_tab and selected != [ribbon_tab]:
+                    time.sleep(1)  # read again: an accessible tree that has not caught up yet
+                    row["selected_first_read"] = selected
+                    selected, tabs, bold = ribbon_state(office)
                 row.update(selected=selected, tabs=tabs, bold=bold)
                 time.sleep(1.5)
                 if ribbon_tab:
