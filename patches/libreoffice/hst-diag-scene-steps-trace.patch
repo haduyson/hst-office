@@ -1,5 +1,6 @@
 Diagnostic only, never merged: HST_SCENE_TRACE=<file> logs the time of the Start Center's relayout,
-scene build, scroll handling, paint, and of the scene's render and GDI draw on Windows.
+scene build, scroll handling, paint, and of the scene's render and GDI draw on Windows, and why the
+direct window present declines.
 
 --- a/vcl/source/hst/scene/scene-present-win.cxx
 +++ b/vcl/source/hst/scene/scene-present-win.cxx
@@ -14,7 +15,7 @@ scene build, scroll handling, paint, and of the scene's render and GDI draw on W
  #include <memory>
  #include <vector>
  
-@@ -41,6 +44,26 @@
+@@ -41,8 +44,44 @@
  };
  }
  
@@ -40,8 +41,26 @@ scene build, scroll handling, paint, and of the scene's render and GDI draw on W
 +
  bool PresentToWindowDC(OutputDevice& rDev, const tools::Rectangle& rArea, const Scene& rScene)
  {
++    {
++        static int nReported = 0;
++        if (nReported++ < 40)
++            if (const char* pPath = std::getenv("HST_SCENE_TRACE"))
++                if (FILE* pFile = std::fopen(pPath, "a"))
++                {
++                    auto* pProbe = dynamic_cast<WinSalGraphics*>(rDev.GetGraphics());
++                    std::fprintf(pFile, "present skia=%d type=%d map=%d mirror=%d meta=%d necessary=%d graphics=%d hdc=%d area=%ldx%ld\n",
++                                 int(SkiaHelper::isVCLSkiaEnabled()), int(rDev.GetOutDevType()),
++                                 int(rDev.IsMapModeEnabled()), int(rDev.HasMirroredGraphics()),
++                                 int(rDev.GetConnectMetaFile() != nullptr), int(rDev.IsDeviceOutputNecessary()),
++                                 int(rDev.GetGraphics() != nullptr), int(pProbe && pProbe->getHDC()),
++                                 long(rArea.GetWidth()), long(rArea.GetHeight()));
++                    std::fclose(pFile);
++                }
++    }
      if (SkiaHelper::isVCLSkiaEnabled() || rDev.GetOutDevType() != OUTDEV_WINDOW || rDev.IsMapModeEnabled()
-@@ -60,7 +83,9 @@
+         || rDev.HasMirroredGraphics() || rDev.GetConnectMetaFile() || !rDev.IsDeviceOutputNecessary())
+         return false;
+@@ -60,7 +99,9 @@
          = SkCanvas::MakeRasterDirect(aInfo, aPixels.data(), static_cast<size_t>(nW) * 4);
      if (!pCanvas)
          return false;
@@ -51,7 +70,7 @@ scene build, scroll handling, paint, and of the scene's render and GDI draw on W
      pCanvas.reset();
  
      ClipAccess::InitClip(rDev);
-@@ -74,7 +99,9 @@
+@@ -74,7 +115,9 @@
      const int nX = static_cast<int>(rArea.Left() + rDev.GetOutOffXPixel());
      const int nY = static_cast<int>(rArea.Top() + rDev.GetOutOffYPixel());
      // the scene is painted: a call the device context refuses (a lost display) changes nothing
