@@ -164,6 +164,33 @@ def switches(office, args, keys, label, count, judge, gdb=None, timing=False, ch
     return rows
 
 
+def announced_selection(keys, name):
+    """Switch to the other tab while listening to AT-SPI: the ribbon tab `name` of the window shown must announce
+    that it is selected (a screen reader learns the selection from this event; the state alone is read on demand)."""
+    import threading
+    import pyatspi
+    heard = []
+
+    def listen(event):
+        try:
+            if event.source.getRoleName() == "page tab" and event.detail1 == 1:
+                heard.append(event.source.name)
+        except Exception:  # noqa: BLE001 - a node gone meanwhile
+            pass
+    pyatspi.Registry.registerEventListener(listen, "object:state-changed:selected")
+    loop = threading.Thread(target=pyatspi.Registry.start, daemon=True)
+    loop.start()
+    try:
+        time.sleep(1)
+        keys.chord(*CHORDS[0])
+        time.sleep(3)
+    finally:
+        pyatspi.Registry.stop()
+        loop.join(5)
+        pyatspi.Registry.deregisterEventListener(listen, "object:state-changed:selected")
+    return name in heard, heard
+
+
 def same_module(args, documents, ribbon_tab, counted):
     def judge(before, after, state, row):
         if row["pass_"] == "timing":
@@ -229,6 +256,10 @@ def writer_window(office, args, keys, folder):
             finally:
                 gdb.stop()
             time.sleep(2)
+            ensure_shown(office, keys, "A.docx")
+        if ribbon_tab == common.HOME:  # B's ribbon has been read (AT-SPI nodes exist) and showed Chèn: set while hidden
+            ok, heard = announced_selection(keys, common.HOME)
+            record("AT-SPI announces the ribbon tab %s selected on the switch" % common.HOME, ok, heard)
             ensure_shown(office, keys, "A.docx")
         judge = same_module(args, documents, ribbon_tab, False)
         rows += switches(office, args, keys, "writer", args.switches, judge)
