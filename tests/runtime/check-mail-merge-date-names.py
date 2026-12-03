@@ -12,7 +12,6 @@ Expectations are checked for Linux by tests/unit/test_mail_merge_date_names.py."
 import argparse
 import contextlib
 import datetime
-import importlib.util
 import json
 import os
 import shutil
@@ -24,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import mail_merge_word_samples as samples  # noqa: E402
 from mail_merge_word_sample_lists import write_xlsx  # noqa: E402
+from mail_merge_word_uno import columns, connect  # noqa: E402
 
 LIST_FOLDER_IN_WORD = "C:\\Tron thu\\"  # where Word would have the list; the check only needs the name to match
 # Recipients of the sample list (samples.ROWS, in order): the date column of each recipient.
@@ -43,15 +43,7 @@ EXPECTED = [
 ]
 
 
-def load_check_module():
-    """The runtime check of the mail merge (connect and column helpers), reused rather than copied."""
-    spec = importlib.util.spec_from_file_location("check_mail_merge_word", os.path.join(HERE, "check-mail-merge-word.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def run_checks(cmmw, ctx, out, expect):
+def run_checks(ctx, out, expect):
     import uno
     from hst_office import mail_merge_output as output, mail_merge_session as sessions
     desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
@@ -66,10 +58,10 @@ def run_checks(cmmw, ctx, out, expect):
     # Not hidden: the office sends OnLoad (the reconnect job) only for a document loaded visibly.
     doc = desktop.loadComponentFromURL(uno.systemPathToFileUrl(letter), "_blank", 0, ())
     deadline = time.time() + 60
-    found = cmmw.columns(doc)
+    found = columns(doc)
     while "" in found.values() and time.time() < deadline:
         time.sleep(1)
-        found = cmmw.columns(doc)
+        found = columns(doc)
     session = sessions.get(doc)
     expect("open: connected to the list next to the letter", session.meta["source"], wanted_list)
     session.load(ctx)
@@ -125,10 +117,9 @@ def main():
         rows.append({"check": name, "actual": actual, "expected": wanted, "status": "PASS" if ok else "FAIL"})
         print(f"{'PASS' if ok else 'FAIL'}  {name}: {actual!r}", flush=True)
 
-    cmmw = load_check_module()
     try:
-        ctx = cmmw.connect(args.port)
-        run_checks(cmmw, ctx, out, expect)
+        ctx = connect(args.port)
+        run_checks(ctx, out, expect)
         with contextlib.suppress(Exception):  # the bridge goes away with the office
             ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx).terminate()
     except Exception as error:  # noqa: BLE001 - recorded as a failed check
