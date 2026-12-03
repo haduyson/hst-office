@@ -176,31 +176,72 @@ def run_switches(office, args, check, label, count, documents, ribbon_tab, patch
     return rows
 
 
-def plus_point(office):
-    """Screen point of the "+" of the shown window's tab strip: the right end of the last drawing on the strip's middle
-    row (the strip is found over UNO accessibility, its pixels read with GetPixel), or None."""
+def screen_rows(left, top, width, height):
+    """BGRA bytes of a screen rectangle (BitBlt from the screen into a top-down 32-bit DIB)."""
     import ctypes
-    window = office.desktop.getCurrentFrame().getContainerWindow()
-    strip = next((wg.find_named(window, name) for name in ("Thẻ tài liệu", "Document Tabs")
-                  if wg.find_named(window, name) is not None), None)
-    if strip is None:
-        return None
-    where, size = strip.getLocationOnScreen(), strip.getSize()
-    y = where.Y + size.Height // 2
-    gdi = ctypes.windll.gdi32
-    wg.user32.GetDC.restype = ctypes.c_void_p
-    wg.user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-    gdi.GetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-    gdi.GetPixel.restype = ctypes.c_uint32
-    screen = wg.user32.GetDC(None)
+    from ctypes import wintypes
+    gdi, user32 = ctypes.windll.gdi32, ctypes.windll.user32
+    user32.GetDC.restype = gdi.CreateCompatibleDC.restype = gdi.CreateCompatibleBitmap.restype = ctypes.c_void_p
+    gdi.SelectObject.restype = ctypes.c_void_p
+    gdi.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+    gdi.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+    gdi.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    gdi.BitBlt.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 4 + [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                                                     wintypes.DWORD]
+    gdi.GetDIBits.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
+                              ctypes.c_void_p, wintypes.UINT]
+    gdi.DeleteObject.argtypes = gdi.DeleteDC.argtypes = [ctypes.c_void_p]
+    user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+    class Header(ctypes.Structure):
+        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
+                    ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long),
+                    ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD),
+                    ("biClrImportant", wintypes.DWORD)]
+
+    screen = user32.GetDC(None)
+    memory = gdi.CreateCompatibleDC(screen)
+    bitmap = gdi.CreateCompatibleBitmap(screen, width, height)
+    old = gdi.SelectObject(memory, bitmap)
     try:
-        background = gdi.GetPixel(screen, where.X + size.Width - 3, y)
-        for x in range(where.X + size.Width - 4, where.X, -1):
-            if gdi.GetPixel(screen, x, y) != background:
-                return x - 5, y  # inside the horizontal stroke of the "+"
+        gdi.BitBlt(memory, 0, 0, width, height, screen, left, top, 0x00CC0020)  # SRCCOPY
+        header = Header(ctypes.sizeof(Header), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+        buffer = ctypes.create_string_buffer(width * height * 4)
+        gdi.GetDIBits(memory, bitmap, 0, height, buffer, ctypes.byref(header), 0)
+        return buffer.raw
     finally:
-        wg.user32.ReleaseDC(None, screen)
-    return None
+        gdi.SelectObject(memory, old)
+        gdi.DeleteObject(bitmap)
+        gdi.DeleteDC(memory)
+        user32.ReleaseDC(None, screen)
+
+
+def plus_point(office):
+    """Screen point of the "+" of the shown window's tab strip, or None. The strip lies right above the document
+    (the frame's component window); the "+" is the right-most drawing on it: on each row of the strip's middle,
+    the first pixel from the right that differs from that row's background."""
+    import ctypes
+    hwnd = shown_hwnd(office)
+    left, _top, right, _bottom = wg.window_rect(hwnd)
+    scale = ctypes.windll.user32.GetDpiForWindow(ctypes.c_void_p(hwnd)) / 96.0 or 1.0
+    document_top = wg.client_origin(hwnd)[1] + office.desktop.getCurrentFrame().getComponentWindow().getPosSize().Y
+    top, height = document_top - int(26 * scale), int(20 * scale)
+    width = right - left - int(12 * scale)
+    data = screen_rows(left, top, width, height)
+    best = None
+    for row in range(height):
+        line = data[row * width * 4:(row + 1) * width * 4]
+        background = line[-4 * 4:-3 * 4]
+        for x in range(width - 4, 0, -1):
+            pixel = line[x * 4:x * 4 + 3]
+            if any(abs(a - b) > 40 for a, b in zip(pixel, background[:3])):
+                if best is None or x > best[0]:
+                    best = (x, row)
+                break
+    if best is None:
+        return None
+    return left + best[0] - int(5 * scale), top + best[1]
 
 
 def new_tab_from_plus(office, check, out, appearance):
