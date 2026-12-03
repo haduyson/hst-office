@@ -9,8 +9,9 @@ that imports uno after hst_gui.setup_uno, with HST_VCLPLUGIN=gen|gtk3 and an X d
     text_vcenter_shots.py --instdir DIR --work DIR --out DIR [--theme light|dark] [--label NAME] [--port N] [case ...]
 For every case: <out>/<label>-<case>.png and <out>/<label>-<case>.json ({"origin": [x, y], "nodes": [...]}: screen
 position of the image's top-left pixel, and every showing accessible node with role, name, text, editable flag and
-screen box). Editable single-line fields are filled with PROBE first, so every field shows capitals, stacked
-Vietnamese marks and descenders; a second shot (<case>-natural) keeps the fields' own text.
+screen box). Editable single-line fields are filled with PROBE first (NARROW_PROBE when narrower than NARROW_WIDTH),
+so every field shows capitals, stacked Vietnamese marks and descenders; a second shot (<case>-natural) keeps the
+fields' own text. The sidebar-writer and sidebar-calc cases open the Properties deck of the sidebar.
 """
 import argparse
 import json
@@ -26,6 +27,21 @@ WINDOWS = os.name == "nt"
 # The first glyph (H, alone before a space) has neither marks nor descenders: its ink is the capital band. Then
 # stacked Vietnamese marks and descenders.
 PROBE = "H ẾỞỮ gyp"
+# A field narrower than NARROW_WIDTH px cannot show the whole PROBE: it scrolls, and its first glyph is cut. Such a
+# field gets the capital alone, which fits in any field that shows a capital at all.
+NARROW_PROBE = "H"
+NARROW_WIDTH = 100
+SIDEBAR_DECK = ".uno:SidebarDeck.PropertyDeck"
+
+
+EDITABLE_ROLES = ("TEXT", "SPIN_BOX")
+
+
+def probe_for(width):
+    """The text a field of `width` screen pixels is filled with."""
+    return PROBE if width >= NARROW_WIDTH else NARROW_PROBE
+
+
 # name: (document factory or None for the document window itself, command or None)
 CASES = {
     "writer": ("swriter", None),
@@ -47,6 +63,9 @@ CASES = {
     "backstage": ("swriter", ".uno:HSTBackstage"),
     "start-center": ("start", None),
     "pdf": ("pdf", None),
+    # the Properties deck of the sidebar, in a new document of its own (the sidebar stays open in it)
+    "sidebar-writer": ("swriter", SIDEBAR_DECK),
+    "sidebar-calc": ("scalc", SIDEBAR_DECK),
 }
 NO_PROMPTS = [("/org.openoffice.Office.HSTUpdate", "AutoCheck", "false"),
               ("/org.hasontech.hstoffice.UpdateCheck", "AutoCheck", "false")]
@@ -122,18 +141,20 @@ def nodes(window, roles):
 
 
 def fill_probe(window, roles):
-    """Put PROBE into every showing, enabled, editable single-line field below `window`. Returns how many."""
+    """Put probe_for(width) into every showing, enabled, editable single-line text or spin field below `window`.
+    Returns how many."""
     filled = 0
     for node_context in _contexts(window):
         try:
             states = node_context.getAccessibleStateSet()
-            if roles.get(node_context.getAccessibleRole()) != "TEXT":
+            # a spin field is its own editable text (no TEXT child): its number is probed like a text field's
+            if roles.get(node_context.getAccessibleRole()) not in EDITABLE_ROLES:
                 continue
             if not (states & state_flag("SHOWING") and states & state_flag("EDITABLE") and states & state_flag("ENABLED")):
                 continue
             if states & state_flag("MULTI_LINE"):
                 continue
-            node_context.setText(PROBE)
+            node_context.setText(probe_for(node_context.getSize().Width))
             filled += 1
         except Exception:  # noqa: BLE001 - not an XAccessibleEditableText, or a read-only field
             continue
@@ -252,6 +273,9 @@ def run(args):
         docs = {}
         for name in args.cases or list(CASES):
             factory, command = CASES[name]
+            if command == SIDEBAR_DECK:
+                failures += _sidebar(platform, ui, factory, args, roles, f"{args.label}-{name}")
+                continue
             if factory == "start":
                 frame_window = _start_center(platform)
                 time.sleep(4)
@@ -284,6 +308,22 @@ def run(args):
     finally:
         platform.office.stop()
     return failures
+
+
+def _sidebar(platform, ui, factory, args, roles, stem):
+    """A new document with the Properties deck open in its sidebar, probed like a dialog. The document is closed
+    after the shot, so no other case sees the sidebar."""
+    doc = platform.office.load(f"private:factory/{factory}", hidden=False)
+    try:
+        frame_window = _frame_of(platform, doc).getContainerWindow()
+        frame_window.setPosSize(0, 0, args.width, args.height, 15)
+        time.sleep(4)
+        frame_window.setFocus()
+        ui.executeCommand(SIDEBAR_DECK)
+        time.sleep(args.wait)
+        return shoot(platform, frame_window, roles, args.out, stem, probe=True)
+    finally:
+        doc.close(True)
 
 
 def _frame_of(platform, component):
