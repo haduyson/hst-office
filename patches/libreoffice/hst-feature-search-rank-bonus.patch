@@ -1,0 +1,47 @@
+HST Office: feature search, the HST and keyword bonus orders results within one rank only
+
+scoreMatch (hst-feature-search-ux.patch) added the bonus of HST commands (+8) and of commands with search
+keywords (+5) to the rank itself. The ranks are 5 to 10 apart (whole label 100, label up to a word end 95, whole
+word 90 ...), so the bonus lifted an entry past a better rank: typing "Dán" listed "Chèn trích dẫn" (an HST
+command with keywords, a whole word of the label: 90 + 13) before "Dán" (Paste, the whole label: 100). The
+comment of the function and the patch header say the bonus moves an entry up within its rank.
+
+- sfx2/source/commandpopup/CommandPopup.cxx: scoreMatch returns rank * 100 + bonus, so the bonus (at most 13)
+  only orders entries of the same rank. Equal scores keep the menu order as before.
+
+License: this upstream file remains under its original license (MPL-2.0).
+Test: tests/unit/test_feature_search_ux.py (the ranking mirror: "dan" lists Paste before "Chèn trích dẫn", the
+bonus never crosses a rank); runtime: Alt+Q, type "Dán": Paste ("Dán") is the first result.
+---
+--- a/sfx2/source/commandpopup/CommandPopup.cxx
++++ b/sfx2/source/commandpopup/CommandPopup.cxx
+@@ -157,8 +157,9 @@
+ /** HST Office: rank of a search result, 0 when it does not match. The own label (menu or ribbon)
+     counts most, from the whole label down to a word that starts with the text, then the search
+     keywords (FeatureSearch.xcu), then the menu or ribbon path, then every typed word anywhere.
+-    HST commands and the commands that have keywords (the often used ones) rank a little higher,
+-    so "tien" lists "Định dạng tiền VND" before "Ngôn ngữ giao diện ▸ Tiếng Việt".
++    HST commands and the commands that have keywords (the often used ones) rank a little higher
++    within the same rank only, so "tien" lists "Định dạng tiền VND" before "Cố định cột đầu
++    tiên", and "dan" lists "Dán" (the whole label) before "Chèn trích dẫn" (a word of the label).
+     tests/unit/test_feature_search_ux.py mirrors this function. */
+ sal_Int32 scoreMatch(MenuContent const& rContent, OUString const& rQuery)
+ {
+@@ -177,11 +178,14 @@
+         nScore = 20;
+     if (nScore == 0)
+         return 0;
++    // the bonus (at most 13) orders the entries of one rank and never lifts an entry past a
++    // better rank: the rank is the hundreds, the bonus the units
++    sal_Int32 nBonus = 0;
+     if (!rContent.m_aCommandURL.startsWith(".uno:"))
+-        nScore += 8;
++        nBonus += 8;
+     if (!rContent.m_aSearchableKeywords.isEmpty())
+-        nScore += 5;
+-    return nScore;
++        nBonus += 5;
++    return nScore * 100 + nBonus;
+ }
+ 
+ // HST Office: the first entry of the index that runs rCommand
