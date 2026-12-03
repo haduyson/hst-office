@@ -55,6 +55,14 @@ class Patch(unittest.TestCase):
         self.assertIn("carryRibbon(*pSource, pShown, nullptr);", text)  # ... with the tab its window shows now
         self.assertIn("carryRibbon(rTarget, nullptr, &aMoved);", text)
 
+    def test_new_tab_from_plus_takes_the_ribbon_tab(self):
+        text = "\n".join(added(CXX))
+        # "+" remembers what its window shows; the next tab shown there takes it once its ribbon exists
+        self.assertLess(text.index("carryRibbon(*pGroup, activeMember(*pGroup), nullptr);"),
+                        text.index("m_nNewTabGroup = pGroup->nId;"))
+        self.assertEqual(text.count("if (m_nNewTabGroup == pGroup->nId)"), 2)
+        self.assertIn("m_nNewTabGroup = 0; // a", text)  # a switch ends a "+" whose document never came
+
     def test_activation_after_the_picture_on_linux(self):
         text = "\n".join(added(CXX))
         # gtk: the frame is activated once the shown tab is painted; macOS keeps its synchronous focus(xFrame)

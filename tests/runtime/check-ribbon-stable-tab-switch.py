@@ -245,6 +245,7 @@ def writer_window(office, args, keys, folder):
             time.sleep(2)
             pictures = probe.film(args.display, rect, keys, chord, os.path.join(args.out, "film-writer-%d" % n))
             print("INFO  film of switch %d: %d distinct pictures of %s" % (n, pictures, rect), flush=True)
+    new_tab_from_plus(office, args, keys)
     return rows
 
 
@@ -310,6 +311,39 @@ def drag_out_and_back(office, args, ribbon_tab):
     selected = ribbon_state(current(office))[0]
     record("drag: after the drop the ribbon tab %s stays" % ribbon_tab, selected == [ribbon_tab],
            "%s: %s" % (current(office).Title, selected))
+
+
+def new_tab_from_plus(office, args, keys):
+    """The "+" of the tab strip, New HST Writer document: the new tab shows the ribbon tab its window showed."""
+    ensure_shown(office, keys, "B.docx")
+    focus_shown(office, args.display)
+    if not record("plus: ribbon tab %s selected in B" % common.INSERT,
+                  select_ribbon_tab(args.display, current(office), common.INSERT)):
+        return
+    before = writer_windows(office, args.display)
+    span = shown_tab_span(args.display, current(office), args.scale)
+    if not record("plus: tab strip of the window found", span is not None, span):
+        return
+    _left, right, y = span
+    xdo(args.display, "mousemove", str(right + 18 * args.scale // 100), str(y + 10 * args.scale // 100))
+    time.sleep(0.3)
+    xdo(args.display, "click", "1")
+    time.sleep(1.5)
+    xdo(args.display, "key", "Down", "Return")  # the first entry: a new document of this application
+    xdo(args.display, "mousemove", str(SCREEN[0] - 2), str(SCREEN[1] - 2))
+    deadline = time.time() + 30
+    while time.time() < deadline and "B.docx" in current(office).Title:
+        time.sleep(0.5)
+    time.sleep(4)
+    title = current(office).Title
+    record("plus: a new Writer document is the shown tab of the same window",
+           "B.docx" not in title and writer_windows(office, args.display) == [title] and len(before) == 1,
+           "%s; windows before %s" % (title, before))
+    selected = ribbon_state(current(office))[0]
+    record("plus: the new tab shows the ribbon tab %s" % common.INSERT, selected == [common.INSERT],
+           "%s: %s" % (title, selected))
+    if args.shots:
+        office.screenshot(os.path.join(args.out, "writer-plus-new-tab.png"))
 
 
 def office_window(office, args, keys, folder):
