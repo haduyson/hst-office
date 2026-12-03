@@ -33,8 +33,9 @@ LATER = os.path.join(ROOT, "data/ribbon/ribbon-v3-later.json")
 # tabs, groups, commands (check-ribbon-layout.py): 1,604 of 1.0.2, the owner's "Công thức hoá học" (18/11/2026) in the
 # Phông chữ group of Writer, Slides and Draw, the formula buttons, Writer's TeX toggle and the View tab's edit mode
 # switch of Writer, Sheets and Slides (82 / 334 / 1,637); then HST Sheets' Developer tab (4 groups, 12 commands) and
-# Xem > Macro, the Developer group of Phần mở rộng (11 commands) moved there (LATER)
-EXPECTED_TOTALS = [83, 338, 1639]
+# Xem > Macro, the Developer group of Phần mở rộng (11 commands) moved there (LATER); then Writer's Xem lại > Soát lỗi >
+# Tự sửa menu (LATER)
+EXPECTED_TOTALS = [83, 338, 1640]
 SPEC = re.compile(r"^kinds=(?P<kinds>[LMSWG]+)(?:;rows=(?P<rows>[0-9.|/]+))?(?P<nofill>;nofill)?$")
 OUTSIDE = {"pmhbFile"}  # merged boxes outside the v3 design (the File tab's backstage groups)
 
@@ -149,8 +150,8 @@ def _tab_label(grid):
 
 
 def later_design(data, later):
-    """The v3 data with the later changes applied (per app: groups_drop, groups_append, tabs_after, items_replace;
-    see LATER)."""
+    """The v3 data with the later changes applied (per app: groups_drop, groups_append, tabs_after, items_replace,
+    items_append; see LATER)."""
     for app in data["apps"]:
         change = later.get("apps", {}).get(app["id"])
         if not change:
@@ -162,6 +163,7 @@ def later_design(data, later):
             for group in tab["groups"]:
                 replace = change.get("items_replace", {}).get(tab["id"], {}).get(group["id"], {})
                 group["items"] = [replace.get(item["k"], item) for item in group["items"]]
+                group["items"] += change.get("items_append", {}).get(tab["id"], {}).get(group["id"], [])
         tabs = []
         for tab in app["tabs"]:
             tabs.append(tab)

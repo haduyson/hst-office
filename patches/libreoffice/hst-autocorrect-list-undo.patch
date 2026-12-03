@@ -1,0 +1,134 @@
+HST Office: Ctrl+Z after a list made while typing works as in the reference suite.
+
+With AutoCorrect's "Bulleted and numbered lists" on (Tools > AutoCorrect Options > Options; off by default),
+typing "1. abc" or "- abc" and Enter makes the paragraph a list item. One Ctrl+Z takes the list back and gives the
+typed text back ("1. abc"), the cursor stays on the new empty paragraph without a selection, so typing goes on there;
+a second Ctrl+Z removes the new paragraph.
+
+- sw qa core doc: the behaviour typed with real key presses for "1. abc" and "- abc".
+License: modified upstream files keep their license (MPL-2.0).
+Test: make CppunitTest_sw_core_doc.
+---
+--- a/sw/qa/core/doc/doc.cxx
++++ b/sw/qa/core/doc/doc.cxx
+@@ -1513,6 +1513,120 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testRegisteredDatabaseFormLoadsOnlyAfterLink
+     CPPUNIT_ASSERT(xLoadable->isLoaded());
+ }
+ 
++namespace
++{
++/// Types rText into the edit window as key presses ('\n' is Enter), as a user does.
++void lcl_typeIntoEditWin(SwEditWin& rEditWin, std::u16string_view rText)
++{
++    for (sal_Unicode c : rText)
++    {
++        if (c == '\n')
++            rEditWin.KeyInput(KeyEvent(0, KEY_RETURN));
++        else if (c == ' ')
++            rEditWin.KeyInput(KeyEvent(' ', KEY_SPACE));
++        else
++            rEditWin.KeyInput(KeyEvent(c, 0));
++        Scheduler::ProcessEventsToIdle();
++    }
++}
++
++/// AutoCorrect's "While Typing" with only its list option changed, restored when the test ends.
++struct AutoListWhileTypingGuard
++{
++    SvxSwAutoFormatFlags m_aOldFlags;
++    bool m_bOldByInput;
++    explicit AutoListWhileTypingGuard(bool bAutoList)
++        : m_aOldFlags(SvxAutoCorrCfg::Get().GetAutoCorrect()->GetSwFlags())
++        , m_bOldByInput(SvxAutoCorrCfg::Get().IsAutoFormatByInput())
++    {
++        SvxAutoCorrCfg::Get().SetAutoFormatByInput(true);
++        SvxSwAutoFormatFlags& rFlags = SvxAutoCorrCfg::Get().GetAutoCorrect()->GetSwFlags();
++        rFlags.bSetNumRule = bAutoList;
++        rFlags.bSetNumRuleAfterSpace = false;
++        // Writer formats with its own copy of the flags, as after the AutoCorrect dialog
++        SwEditShell::SetAutoFormatFlags(&rFlags);
++    }
++    ~AutoListWhileTypingGuard()
++    {
++        SvxAutoCorrCfg::Get().GetAutoCorrect()->GetSwFlags() = m_aOldFlags;
++        SwEditShell::SetAutoFormatFlags(&m_aOldFlags);
++        SvxAutoCorrCfg::Get().SetAutoFormatByInput(m_bOldByInput);
++    }
++};
++}
++
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoListUndoKeepsTypedText)
++{
++    // Given AutoCorrect making lists while typing:
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++    createSwDoc();
++    SwDocShell* pDocShell = getSwDocShell();
++    SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++    SwEditWin& rEditWin = pDocShell->GetView()->GetEditWin();
++
++    // When typing "1. abc" and Enter:
++    lcl_typeIntoEditWin(rEditWin, u"1. abc\n");
++
++    // Then the first paragraph became a numbered list item without the typed "1. ":
++    pWrtShell->Up(/*bSelect=*/false);
++    SwTextNode* pFirst = pWrtShell->GetCursor()->GetPointNode().GetTextNode();
++    CPPUNIT_ASSERT(pFirst);
++    CPPUNIT_ASSERT_MESSAGE("no list after 1. abc + Enter", pFirst->GetNumRule());
++    CPPUNIT_ASSERT_EQUAL(u"abc"_ustr, pFirst->GetText().toAsciiLowerCase());
++    pWrtShell->Down(/*bSelect=*/false);
++
++    // When undoing once (Ctrl+Z):
++    dispatchCommand(mxComponent, u".uno:Undo"_ustr, {});
++
++    // Then, as in Word, the list is gone and the typed text is back, and the cursor stays on the new
++    // empty paragraph without selecting anything (typing must not overwrite "1. "):
++    SwDoc* pDoc = getSwDoc();
++    SwNodeOffset nFirst = pFirst->GetIndex();
++    SwTextNode* pUndone = pDoc->GetNodes()[nFirst]->GetTextNode();
++    CPPUNIT_ASSERT(pUndone);
++    CPPUNIT_ASSERT_EQUAL(u"1. abc"_ustr, pUndone->GetText());
++    CPPUNIT_ASSERT_MESSAGE("list kept after undo", !pUndone->GetNumRule());
++    CPPUNIT_ASSERT_MESSAGE("undo left a selection", !pWrtShell->HasSelection());
++    CPPUNIT_ASSERT_EQUAL(nFirst + SwNodeOffset(1), pWrtShell->GetCursor()->GetPointNode().GetIndex());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(0), pWrtShell->GetCursor()->GetPoint()->GetContentIndex());
++    CPPUNIT_ASSERT_MESSAGE("the new paragraph got a list", !pWrtShell->GetCursor()->GetPointNode().GetTextNode()->GetNumRule());
++
++    // And typing goes on in the new paragraph:
++    lcl_typeIntoEditWin(rEditWin, u"x");
++    CPPUNIT_ASSERT_EQUAL(u"1. abc"_ustr, pDoc->GetNodes()[nFirst]->GetTextNode()->GetText());
++    CPPUNIT_ASSERT_EQUAL(u"x"_ustr, pWrtShell->GetCursor()->GetPointNode().GetTextNode()->GetText());
++    ErrorRegistry::Reset();
++}
++
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoBulletUndoKeepsTypedText)
++{
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++    createSwDoc();
++    SwDocShell* pDocShell = getSwDocShell();
++    SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++    SwEditWin& rEditWin = pDocShell->GetView()->GetEditWin();
++
++    lcl_typeIntoEditWin(rEditWin, u"- abc\n");
++    pWrtShell->Up(/*bSelect=*/false);
++    SwTextNode* pFirst = pWrtShell->GetCursor()->GetPointNode().GetTextNode();
++    CPPUNIT_ASSERT_MESSAGE("no bullet after - abc + Enter", pFirst->GetNumRule());
++    SwNodeOffset nFirst = pFirst->GetIndex();
++    pWrtShell->Down(/*bSelect=*/false);
++
++    dispatchCommand(mxComponent, u".uno:Undo"_ustr, {});
++    SwTextNode* pUndone = getSwDoc()->GetNodes()[nFirst]->GetTextNode();
++    CPPUNIT_ASSERT_EQUAL(u"- abc"_ustr, pUndone->GetText());
++    CPPUNIT_ASSERT(!pUndone->GetNumRule());
++    CPPUNIT_ASSERT(!pWrtShell->HasSelection());
++    CPPUNIT_ASSERT_EQUAL(nFirst + SwNodeOffset(1), pWrtShell->GetCursor()->GetPointNode().GetIndex());
++
++    // A second undo takes the new paragraph back too.
++    dispatchCommand(mxComponent, u".uno:Undo"_ustr, {});
++    CPPUNIT_ASSERT_EQUAL(nFirst, pWrtShell->GetCursor()->GetPointNode().GetIndex());
++    CPPUNIT_ASSERT_EQUAL(u"- abc"_ustr, pWrtShell->GetCursor()->GetPointNode().GetTextNode()->GetText());
++    ErrorRegistry::Reset();
++}
++
+ CPPUNIT_PLUGIN_IMPLEMENT();
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
