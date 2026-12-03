@@ -1,0 +1,130 @@
+HST Office: the File panel starts below the ribbon and its pages scroll when the window is too small (no control of the
+Print page hidden or cut off).
+
+User reports (Windows 1.0.4, HST Sheets, English UI): on File ▸ Print the first row of the Print page showed only the
+bottom edge of its buttons, under the "Good afternoon / File · <document>" title band, and the File panel's first
+items (Home, New) were gone. The panel drops from the ribbon's tab row and covers the ribbon's body when no document
+tab strip shows (tabs off, or a window of one document). It used to be a popup window of its own; since it became a
+child window of the frame's client window (hst-file-panel-in-window.patch) VCL clips it to that window, whose top is
+the ribbon's bottom: the ribbon and the menu bar are its siblings in the frame. Everything of the panel above that
+edge (the page title, the Print page's buttons: the ribbon body's 106 logical px and more) was cut away under the
+title band, on every page of the panel and every platform. With the document tab strip the panel already started below
+it and was whole.
+
+A window narrower than a page (a narrow window, a small screen, 125 % or 150 %) squeezed the page's boxes past their
+size: the Print page's preview lost its page navigation (first, previous, page number, next, last), "Cả trang" and
+"Thuộc tính" were cut at the panel's edge, below about 900 px nothing of the preview's row showed. The pages are now in
+a scrolled window: they fill the panel when it is large enough and scroll when it is not, so every control can be
+reached.
+
+- sfx2/source/backstage/hstbackstageplacement.hxx: panelTop, the drop edge but never above the parent window's top.
+- sfx2/source/backstage/hstbackstagewindow.cxx (BackstageWindow::GetPlacement): the panel's top is clamped to the
+  client window's top, so its height ends at the window's bottom and the banner, now above it, leaves the panel the
+  window's width as below the document tab strip.
+- sfx2/uiconfig/ui/hstbackstage.ui: "content" (the pages and the footer) is inside a GtkScrolledWindow and a
+  GtkViewport (automatic scroll bars, no frame); its margins move to a box inside it ("contentmargins"), so they keep
+  the panel's colour that the code gives "content" (GTK leaves the margins of a viewport's child unpainted, black);
+  the ids and the pages are unchanged.
+
+License: these upstream-derived files remain under their original license (MPL-2.0).
+Test: tests/unit/test_backstage_panel_placement.py; tests/runtime/check-backstage-panel-visible.py (document tabs off
+and on, window sizes from 640 px wide to maximized: the panel, the Print page's title and first row lie inside the
+visible part of the document window, its other controls too or in the scrolled pages).
+---
+--- a/sfx2/source/backstage/hstbackstageplacement.hxx
++++ b/sfx2/source/backstage/hstbackstageplacement.hxx
+@@ -26,6 +26,13 @@
+         return nRight;
+     return std::min(nRight, nBannerLeft - nInset);
+ }
++
++/** The top edge of the File panel, in absolute screen pixels: the edge it drops from (the ribbon's tab row, or the
++    bottom of the document tab strip) but never above nClientTop, the top of the window it is a child of. The ribbon
++    and the menu bar are that window's siblings above it, so anything of the panel above nClientTop is clipped away:
++    without a document tab strip the Print page lost its first row of buttons under the File title band.
++    Long: the pixel type (tools::Long). */
++template <typename Long> Long panelTop(Long nEdgeTop, Long nClientTop) { return std::max(nEdgeTop, nClientTop); }
+ }
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sfx2/source/backstage/hstbackstagewindow.cxx
++++ b/sfx2/source/backstage/hstbackstagewindow.cxx
+@@ -1251,6 +1251,14 @@
+         if (aBelow.Y() > aEdgeTop.Y())
+             aEdgeTop = AbsoluteScreenPixelPoint(aEdge.X(), aBelow.Y());
+     }
++    // The panel is a child window of the frame's client window, and VCL clips a child window to its parent: the
++    // ribbon and the menu bar are the client's siblings above it. Without a document tab strip the edge above is
++    // the ribbon's body, under the title band, and the panel's top (the page titles, the Print page's first row of
++    // buttons, the first items of the left column) was cut away there. It starts on the client's top edge at least.
++    if (const vcl::Window* pClient = GetClientWindow())
++        aEdgeTop = AbsoluteScreenPixelPoint(
++            aEdgeTop.X(), sfx2::backstage::panelTop<tools::Long>(
++                              aEdgeTop.Y(), pClient->OutputToAbsoluteScreenPixel(Point()).Y()));
+     // the anchor is in the coordinates of the window behind m_pFrameWeld: GTK takes them in the
+     // frame window (GtkInstancePopover), the other plugins in the frame window's client window
+     // (SalFrame::GetFrameWeld, SalInstancePopover)
+--- a/sfx2/uiconfig/ui/hstbackstage.ui
++++ b/sfx2/uiconfig/ui/hstbackstage.ui
+@@ -340,15 +340,41 @@
+       </packing>
+     </child>
+     <child>
++      <!-- the pages scroll when the window is too small for them (a narrow or small window, a large scale): without
++           the scrolled window the boxes were squeezed past their size and controls lay outside the panel, cut off.
++           The page boxes below keep the indentation they had outside it. -->
++      <object class="GtkScrolledWindow" id="contentscroll">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="hexpand">True</property>
++        <property name="vexpand">True</property>
++        <property name="hscrollbar-policy">automatic</property>
++        <property name="vscrollbar-policy">automatic</property>
++        <property name="shadow-type">none</property>
++        <child>
++          <object class="GtkViewport" id="contentview">
++            <property name="visible">True</property>
++            <property name="can-focus">False</property>
++            <property name="shadow-type">none</property>
++            <child>
+       <object class="GtkBox" id="content">
+         <property name="visible">True</property>
+         <property name="can-focus">False</property>
+         <property name="hexpand">True</property>
+         <property name="vexpand">True</property>
+         <property name="orientation">vertical</property>
+-        <property name="margin-start">24</property>
+-        <property name="margin-end">24</property>
+-        <property name="margin-top">16</property>
++        <child>
++          <!-- the margins of the pages: inside "content", which has the panel's colour (GTK leaves the margins of a
++               viewport's child unpainted) -->
++          <object class="GtkBox" id="contentmargins">
++            <property name="visible">True</property>
++            <property name="can-focus">False</property>
++            <property name="hexpand">True</property>
++            <property name="vexpand">True</property>
++            <property name="orientation">vertical</property>
++            <property name="margin-start">24</property>
++            <property name="margin-end">24</property>
++            <property name="margin-top">16</property>
+         <child>
+           <object class="GtkBox" id="pagehome">
+             <property name="visible">True</property>
+@@ -2101,6 +2127,16 @@
+             <property name="fill">True</property>
+           </packing>
+         </child>
++          </object>
++          <packing>
++            <property name="expand">True</property>
++            <property name="fill">True</property>
++          </packing>
++        </child>
++      </object>
++            </child>
++          </object>
++        </child>
+       </object>
+       <packing>
+         <property name="expand">True</property>
