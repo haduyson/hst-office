@@ -86,7 +86,95 @@ is centred on its capitals.
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- a/sfx2/qa/cppunit/hststartcenter.cxx
 +++ b/sfx2/qa/cppunit/hststartcenter.cxx
-@@ -962,6 +962,106 @@
+@@ -33,12 +33,17 @@
+ #include <com/sun/star/util/URLTransformer.hpp>
+ #include <com/sun/star/util/XCloseable.hpp>
+ #include <comphelper/OAccessible.hxx>
++#include <comphelper/scopeguard.hxx>
+ #include <cppuhelper/implbase.hxx>
+ #include <i18nlangtag/languagetag.hxx>
++#include <osl/file.hxx>
+ #include <rtl/ref.hxx>
+ #include <toolkit/helper/vclunohelper.hxx>
+ #include <tools/urlobj.hxx>
+ #include <unotools/historyoptions.hxx>
++#include <unotools/tempfile.hxx>
++#include <vcl/BitmapReadAccess.hxx>
++#include <vcl/commandevent.hxx>
+ #include <vcl/event.hxx>
+ #include <vcl/hst/designtokens.hxx>
+ #include <vcl/hst/drawhelpers.hxx>
+@@ -495,6 +500,69 @@
+     CPPUNIT_ASSERT_EQUAL(aBefore[1], focused().second);
+ }
+ 
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testWheelMovesRowsPixels)
++{
++    // A wheel notch over a long recent list moves the rows that stay in view (their pixels are
++    // moved, only the rows coming in are painted): the window then shows exactly what a full paint
++    // of the scrolled list shows
++    // thirty files in a folder of their own, the newest first in the history
++    utl::TempFileNamed aFolder(nullptr, true);
++    const OUString aFolderURL = aFolder.GetURL();
++    CPPUNIT_ASSERT(!aFolderURL.isEmpty());
++    std::vector<OUString> aFiles;
++    comphelper::ScopeGuard aRemove([&aFiles, &aFolderURL] {
++        for (const OUString& rURL : aFiles)
++            osl::File::remove(rURL);
++        osl::Directory::remove(aFolderURL);
++    });
++    for (int i = 0; i < 30; ++i)
++    {
++        const OUString aURL = aFolderURL + "/recent-" + OUString::number(i) + ".docx";
++        osl::File aFile(aURL);
++        CPPUNIT_ASSERT_EQUAL(osl::FileBase::E_None, aFile.open(osl_File_OpenFlag_Create | osl_File_OpenFlag_Write));
++        aFile.close();
++        aFiles.push_back(aURL);
++        SvtHistoryOptions::AppendItem(EHistoryType::PickList, aURL, OUString(), OUString(), std::nullopt,
++                                      std::nullopt);
++    }
++    openStartCenter();
++    vcl::Window* pCanvas = canvas();
++    const Size aSize = pCanvas->GetOutputSizePixel();
++    pCanvas->Invalidate();
++    Scheduler::ProcessEventsToIdle();
++    const Bitmap aBefore = pCanvas->GetOutDev()->GetBitmap(Point(), aSize);
++
++    const tools::Rectangle aRows = bounds(region(u"Recent documents"));
++    const sal_Int64 nRows = rows(u"Recent documents");
++    const auto showing = [this](sal_Int64 nIndex) {
++        return (item(u"Recent documents", nIndex)->getAccessibleStateSet() & AccessibleStateType::SHOWING) != 0;
++    };
++    const OString aList = "rows " + OString::number(nRows) + ", list at " + OString::number(aRows.Left()) + ","
++                          + OString::number(aRows.Top()) + " " + OString::number(aRows.GetWidth()) + "x"
++                          + OString::number(aRows.GetHeight());
++    CPPUNIT_ASSERT_MESSAGE(aList.getStr(), nRows > 1 && showing(0) && !showing(nRows - 1));
++    const CommandWheelData aWheel(-120, -1, 3, CommandWheelMode::SCROLL, 0, false);
++    const CommandEvent aEvent(aRows.Center(), CommandEventId::Wheel, true, &aWheel);
++    pCanvas->Command(aEvent);
++    Scheduler::ProcessEventsToIdle();
++    CPPUNIT_ASSERT_MESSAGE(aList.getStr(), !showing(0));
++    const Bitmap aScrolled = pCanvas->GetOutDev()->GetBitmap(Point(), aSize);
++    // without a screen behind the window (headless) its pixels cannot be read back
++    if (aBefore.GetChecksum() == aScrolled.GetChecksum())
++        return;
++
++    pCanvas->Invalidate();
++    Scheduler::ProcessEventsToIdle();
++    const Bitmap aRepainted = pCanvas->GetOutDev()->GetBitmap(Point(), aSize);
++    BitmapScopedReadAccess pScrolled(aScrolled), pRepainted(aRepainted);
++    for (tools::Long nY = 0; nY < aSize.Height(); ++nY)
++        for (tools::Long nX = 0; nX < aSize.Width(); ++nX)
++            if (pScrolled->GetColor(nY, nX) != pRepainted->GetColor(nY, nX))
++                CPPUNIT_FAIL(OString("pixel " + OString::number(nX) + "," + OString::number(nY)
++                                     + " differs from a full paint")
++                                 .getStr());
++}
++
+ CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testClearListWithFocusedFile)
+ {
+     // Clearing the recent documents while a lower row has the focus empties the table; the focused
+@@ -962,6 +1030,106 @@
      CPPUNIT_ASSERT_EQUAL(0, nStray);
  }
  
@@ -193,7 +281,7 @@ is centred on its capitals.
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCachesBounded)
  {
      // a window resized through many sizes shapes many texts and blurs many shadows: the caches keep
-@@ -973,24 +1073,123 @@
+@@ -973,24 +1141,123 @@
      CPPUNIT_ASSERT_GREATER(size_t(0), scene::GetCacheSizes().nRuns);
  
      const tools::Rectangle aAll(Point(0, 0), Size(120, 120));
@@ -456,7 +544,7 @@ is centred on its capitals.
  }
  
  void HstStartCenterCanvas::FocusItem(const Hit& rHit, bool bKeyboard)
-@@ -747,8 +763,53 @@
+@@ -747,8 +763,75 @@
          default:
              return;
      }
@@ -493,15 +581,37 @@ is centred on its capitals.
 +        rWanted = nFirst;
 +        if (nFirst == rFirst)
 +            return;
++        const int nMoved = nFirst - rFirst;
 +        rFirst = nFirst;
-+        aDamage = bRecent ? maLayout.aRecentBody : maLayout.aPinnedBody;
-+        aDamage.Union(bRecent ? maLayout.RecentScrollTrack() : maLayout.PinnedScrollTrack());
++        mbSceneValid = false;
++        const tools::Rectangle aBody = bRecent ? maLayout.aRecentBody : maLayout.aPinnedBody;
++        const tools::Rectangle aTrack = bRecent ? maLayout.RecentScrollTrack() : maLayout.PinnedScrollTrack();
++        const tools::Long nStep = bRecent ? maLayout.nRowHeight : maLayout.nPinnedHeight;
++        if (nStep > 0 && std::abs(nMoved) < nShown)
++        {
++            // the rows that stay in view keep their pixels, moved by whole rows: only the rows
++            // coming into view, the part of a row below the whole ones and the scroll bar are painted
++            const tools::Rectangle aRows(aBody.TopLeft(), Size(aBody.GetWidth(), nShown * nStep));
++            vcl::Window::Scroll(0, -nMoved * nStep, aRows);
++            if (aBody.Bottom() > aRows.Bottom())
++                Invalidate(tools::Rectangle(Point(aBody.Left(), aRows.Bottom() + 1), aBody.BottomRight()));
++            if (!aTrack.IsEmpty())
++                Invalidate(aTrack);
++        }
++        else
++        {
++            aDamage = aBody;
++            aDamage.Union(aTrack);
++        }
 +    }
 +    else
 +        return;
 +    mbSceneValid = false;
-+    aDamage.expand(maLayout.px(design::space::XS));
-+    Invalidate(aDamage);
++    if (!aDamage.IsEmpty())
++    {
++        aDamage.expand(maLayout.px(design::space::XS));
++        Invalidate(aDamage);
++    }
 +    // the item under the mouse is another one now
 +    const Point aPointer = GetPointerPosPixel();
 +    if (tools::Rectangle(Point(0, 0), GetOutputSizePixel()).Contains(aPointer))
@@ -635,17 +745,19 @@ is centred on its capitals.
              return;
 --- a/sfx2/source/startcenter/hststartcenterwindow.cxx
 +++ b/sfx2/source/startcenter/hststartcenterwindow.cxx
-@@ -39,6 +39,9 @@
+@@ -39,6 +39,11 @@
  #include <i18nlangtag/languagetag.hxx>
  #include <vcl/svapp.hxx>
  #include <vcl/uitest/uiobject.hxx>
 +#include <tools/mapunit.hxx>
 +#include <vcl/mapmod.hxx>
 +#include <vcl/virdev.hxx>
++#include <vcl/wall.hxx>
++#include <vcl/BitmapReadAccess.hxx>
  #include <vcl/weld/Builder.hxx>
  #include <vcl/weld/Container.hxx>
  #include <vcl/weld/Entry.hxx>
-@@ -434,8 +437,42 @@
+@@ -434,8 +439,69 @@
                                            1, static_cast<tools::Long>(aFont.GetFontSize().Height() * fFont + 0.5))));
          mxSearch->set_font(aFont);
          mfSearchFont = fFont;
@@ -660,35 +772,73 @@ is centred on its capitals.
 +        // centres the band from the baseline to the capitals' top, as the canvas centres its text.
 +        mbSearchInkMeasured = true;
 +        mnSearchLine = 0;
-+        // measured in pixels with the font at its pixel size, as the entry draws it (a point is a
-+        // third more than a pixel: measuring in points misplaces the ink by up to a pixel)
++        // The ink of an "H" drawn as the entry draws its text (its font at its pixel size, its
++        // colours, a line from the top): the rows that stand out from the field by a third of the
++        // text's contrast or more. The outline's bounds are not that on Windows: hinting puts the
++        // drawn capitals up to a pixel from them, by an amount that grows with the size.
 +        ScopedVclPtrInstance<VirtualDevice> xDev(*mxSearchHost->GetOutDev());
 +        xDev->SetMapMode(MapMode(MapUnit::MapPoint));
 +        vcl::Font aFont(mxSearch->get_font());
 +        aFont.SetFontSize(xDev->LogicToPixel(aFont.GetFontSize()));
 +        xDev->SetMapMode(MapMode(MapUnit::MapPixel));
 +        xDev->SetFont(aFont);
-+        tools::Rectangle aInk;
-+        if (xDev->GetTextBoundRect(aInk, u"H"_ustr) && !aInk.IsEmpty())
++        const tools::Long nLine = xDev->GetTextHeight();
++        const Size aSize(xDev->GetTextWidth(u"H"_ustr) + 4, nLine);
++        const Color aField = ::hst::design::GetPalette(GetSettings().GetStyleSettings()).aCard;
++        const Color aText = GetSettings().GetStyleSettings().GetFieldTextColor();
++        if (nLine > 0 && xDev->SetOutputSizePixel(aSize))
 +        {
-+            mnSearchLine = xDev->GetTextHeight();
-+            mfSearchInkCentre = (aInk.Top() + aInk.Bottom() + 1) / 2.0;
++            xDev->SetBackground(Wallpaper(aField));
++            xDev->Erase();
++            xDev->SetTextColor(aText);
++            xDev->DrawText(Point(2, 0), u"H"_ustr);
++            const Bitmap aDrawn = xDev->GetBitmap(Point(), aSize);
++            BitmapScopedReadAccess pDrawn(aDrawn);
++            const int nField = aField.GetLuminance();
++            const int nInk = std::max(1, std::abs(int(aText.GetLuminance()) - nField) / 3);
++            tools::Long nTop = -1, nBottom = -1;
++            for (tools::Long y = 0; pDrawn && y < aSize.Height(); ++y)
++                for (tools::Long x = 0; x < aSize.Width(); ++x)
++                    if (std::abs(int(pDrawn->GetColor(y, x).GetLuminance()) - nField) >= nInk)
++                    {
++                        if (nTop < 0)
++                            nTop = y;
++                        nBottom = y;
++                        break;
++                    }
++            if (nTop >= 0)
++            {
++                mnSearchLine = nLine;
++                mfSearchInkCentre = (nTop + nBottom + 1) / 2.0;
++            }
 +        }
 +    }
 +    // the entry fills its slot and puts its line at (height - line) / 2, whole pixels; the slot
-+    // moves by the one rounding that brings the capitals' middle to the field's own middle
++    // moves by the one rounding that brings the capitals' middle to the field's own middle, down
++    // when half a pixel either way: the marks above Vietnamese capitals make the text look high
 +    tools::Long nShift = 0;
 +    if (mnSearchLine > 0)
 +    {
 +        const tools::Long nH = L.aSearchText.GetHeight();
 +        const double fInk = L.aSearchText.Top() + (nH - mnSearchLine) / 2 + mfSearchInkCentre;
 +        const double fField = L.aSearch.Top() + L.aSearch.GetHeight() / 2.0;
-+        nShift = static_cast<tools::Long>(std::lround(fField - fInk));
++        nShift = static_cast<tools::Long>(std::floor(fField - fInk + 0.5));
 +    }
 +    mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft() + Point(0, nShift), L.aSearchText.GetSize());
      // the pinned files have their own card again once the window is wide enough
      if (L.bShowRight && mxCanvas->GetModel().bPinnedOnly)
      {
+--- a/vcl/Library_vcl.mk
++++ b/vcl/Library_vcl.mk
+@@ -766,6 +766,8 @@
+         vcl/skia/zone \
+         vcl/skia/gdiimpl \
+         vcl/source/hst/scene/scene-painter \
++        vcl/source/hst/scene/scene-present-skia \
++        $(if $(filter WNT,$(OS)),vcl/source/hst/scene/scene-present-win) \
+         vcl/source/hst/scene/scene-text \
+         vcl/source/hst/scene/scene-typeface \
+     ) \
 --- a/vcl/source/hst/scene/scene-internal.hxx
 +++ b/vcl/source/hst/scene/scene-internal.hxx
 @@ -59,6 +59,7 @@
@@ -699,6 +849,27 @@ is centred on its capitals.
  };
  Metrics GetMetrics(const TextStyle& rStyle);
  
+@@ -116,6 +117,20 @@
+ {
+     sk_sp<SkImage> xImage;
+ };
++
++/** Paints the nodes of rScene reaching into rArea onto a canvas whose origin is rArea's top left,
++    fScale canvas pixels per device pixel. */
++void PaintArea(SkCanvas& rCanvas, const tools::Rectangle& rArea, const Scene& rScene, double fScale);
++
++/** A device VCL draws with Skia, in device pixels: rArea of rScene painted straight onto the
++    device's surface, inside the clip VCL set for this paint, and marked for the surface's next
++    flush. False when rDev is not such a device; the caller then tries the next way. */
++bool PresentToSkiaSurface(OutputDevice& rDev, const tools::Rectangle& rArea, const Scene& rScene);
++
++/** Windows drawing through GDI (not Skia): rArea of rScene painted into a reused buffer and put on
++    the window's device context in one call, inside the clip the window set for this paint. False
++    when rDev is not such a window or cannot be drawn that way; the caller then draws a bitmap. */
++bool PresentToWindowDC(OutputDevice& rDev, const tools::Rectangle& rArea, const Scene& rScene);
+ }
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- a/vcl/source/hst/scene/scene-painter.cxx
 +++ b/vcl/source/hst/scene/scene-painter.cxx
 @@ -30,9 +30,11 @@
@@ -733,7 +904,7 @@ is centred on its capitals.
      return aShadow;
  }
  
-@@ -229,6 +235,30 @@
+@@ -229,6 +235,55 @@
      return IsEmpty() ? Size() : Size(mpImpl->xImage->width(), mpImpl->xImage->height());
  }
  
@@ -745,7 +916,32 @@ is centred on its capitals.
 +    sal_uInt64 nKey = 0;
 +    tools::Rectangle aBounds;
 +    double fScale = 0;
++    bool bOpaque = false;
 +};
++
++namespace
++{
++/** Copies the opaque image rImage, whose pixels map one to one onto rDevice of rCanvas's
++    device, row by row into the part of the device inside the canvas's clip. False when the
++    canvas cannot be written that way (not a raster device, a clip other than a rectangle,
++    other pixel layouts): the caller then draws the image. */
++bool copyOpaque(SkCanvas& rCanvas, const SkImage& rImage, const SkIRect& rDevice)
++{
++    SkPixmap aDst, aSrc;
++    if (!rCanvas.isClipRect() || !rCanvas.peekPixels(&aDst) || !rImage.peekPixels(&aSrc)
++        || aSrc.colorType() != aDst.colorType() || aSrc.colorSpace() != aDst.colorSpace()
++        || SkColorTypeBytesPerPixel(aDst.colorType()) != 4)
++        return false;
++    SkIRect aCopy = rDevice;
++    if (!aCopy.intersect(rCanvas.getDeviceClipBounds()) || !aCopy.intersect(aDst.bounds()))
++        return true; // nothing of the layer shows
++    const size_t nBytes = static_cast<size_t>(aCopy.width()) * 4;
++    for (int y = aCopy.top(); y < aCopy.bottom(); ++y)
++        std::memcpy(aDst.writable_addr(aCopy.left(), y),
++                    aSrc.addr(aCopy.left() - rDevice.left(), y - rDevice.top()), nBytes);
++    return true;
++}
++}
 +
 +CachedLayer::CachedLayer()
 +    : mpImpl(std::make_unique<Impl>())
@@ -764,7 +960,7 @@ is centred on its capitals.
  // -------------------------------------------------------------------------------------- Painter
  
  Painter::Painter(Impl& rImpl)
-@@ -321,11 +351,43 @@
+@@ -321,11 +376,49 @@
      aDest.outset(aShadow.nPad, aShadow.nPad);
      aDest.offset(0, rShadow.fOffsetY);
      const int nEdge = aShadow.nPad + aShadow.nCorner;
@@ -789,7 +985,13 @@ is centred on its capitals.
 +    const float aSrcX[4] = { 0, float(nEdge), float(nEdge + 2), float(nSize) };
 +    const float aDstX[4] = { aDest.left(), aDest.left() + nEdge, aDest.right() - (nSize - nEdge - 2), aDest.right() };
 +    const float aDstY[4] = { aDest.top(), aDest.top() + nEdge, aDest.bottom() - (nSize - nEdge - 2), aDest.bottom() };
-+    const SkSamplingOptions aSampling(SkFilterMode::kLinear);
++    // On whole device pixels each piece is either copied (a corner) or repeats one column or row
++    // of identical pixels (an edge): the nearest pixel is exact there and much cheaper than
++    // filtering; between pixels or scaled (a Retina backing store) the pieces are filtered.
++    const SkMatrix& rMatrix = mrImpl.pCanvas->getTotalMatrix();
++    const SkRect aDevice = rMatrix.mapRect(aDest);
++    const bool bWhole = rMatrix.isTranslate() && aDevice == SkRect::Make(aDevice.round());
++    const SkSamplingOptions aSampling(bWhole ? SkFilterMode::kNearest : SkFilterMode::kLinear);
 +    for (int nRow = 0; nRow < 3; ++nRow)
 +    {
 +        for (int nCol = 0; nCol < 3; ++nCol)
@@ -812,7 +1014,7 @@ is centred on its capitals.
  }
  
  void Painter::HLine(tools::Long nX1, tools::Long nX2, tools::Long nY, const Color& rColor)
-@@ -378,9 +440,12 @@
+@@ -378,9 +471,12 @@
      if (!pRun->xBlob)
          return 0;
      const Metrics aMetrics = GetMetrics(rStyle);
@@ -828,7 +1030,7 @@ is centred on its capitals.
      SkPaint aPaint;
      aPaint.setAntiAlias(true);
      aPaint.setColor(skColor(rColor));
-@@ -410,6 +475,40 @@
+@@ -410,6 +506,51 @@
      }
  }
  
@@ -840,7 +1042,8 @@ is centred on its capitals.
 +    // the device pixels per surface pixel where the layer is drawn (a Retina backing store)
 +    const double fScale = std::max<double>(1.0, mrImpl.pCanvas->getTotalMatrix().getScaleX());
 +    CachedLayer::Impl& rCache = rLayer.GetImpl();
-+    if (!rCache.xImage || rCache.nKey != nKey || rCache.aBounds != rBounds || rCache.fScale != fScale)
++    if (!rCache.xImage || rCache.nKey != nKey || rCache.aBounds != rBounds || rCache.fScale != fScale
++        || rCache.bOpaque != bOpaque)
 +    {
 +        const int nW = static_cast<int>(std::ceil(rBounds.GetWidth() * fScale));
 +        const int nH = static_cast<int>(std::ceil(rBounds.GetHeight() * fScale));
@@ -861,7 +1064,17 @@ is centred on its capitals.
 +        rCache.nKey = nKey;
 +        rCache.aBounds = rBounds;
 +        rCache.fScale = fScale;
++        rCache.bOpaque = bOpaque;
 +    }
++    // an opaque layer on whole device pixels is copied: Skia's own image drawing samples each
++    // pixel through its shader pipeline whenever the image reaches outside the clip
++    const SkMatrix& rMatrix = mrImpl.pCanvas->getTotalMatrix();
++    const SkRect aDevice = rMatrix.mapRect(pixelRect(rBounds));
++    const SkIRect aDeviceI = aDevice.round();
++    if (rCache.bOpaque && rMatrix.isScaleTranslate() && aDevice == SkRect::Make(aDeviceI)
++        && aDeviceI.width() == rCache.xImage->width() && aDeviceI.height() == rCache.xImage->height()
++        && copyOpaque(*mrImpl.pCanvas, *rCache.xImage, aDeviceI))
++        return;
 +    // drawn one image pixel per device pixel: no filtering, no blur
 +    mrImpl.pCanvas->drawImageRect(rCache.xImage, pixelRect(rBounds), SkSamplingOptions());
 +}
@@ -869,13 +1082,15 @@ is centred on its capitals.
  void Painter::SaveClip(const tools::Rectangle& rClip)
  {
      mrImpl.pCanvas->save();
-@@ -448,58 +547,66 @@
+@@ -446,60 +587,72 @@
  
- namespace
- {
--/** rArea of the scene as an opaque bitmap of fScale pixels per device pixel. */
-+/** Paints the nodes of rScene reaching into rArea onto a canvas whose origin is rArea's top left. */
-+void paintArea(SkCanvas& rCanvas, const tools::Rectangle& rArea, const Scene& rScene, double fScale)
+ // -------------------------------------------------------------------------------------- present
+ 
++#if !defined(_WIN32)
++bool PresentToWindowDC(OutputDevice&, const tools::Rectangle&, const Scene&) { return false; }
++#endif
++
++void PaintArea(SkCanvas& rCanvas, const tools::Rectangle& rArea, const Scene& rScene, double fScale)
 +{
 +    rCanvas.clear(SK_ColorWHITE);
 +    rCanvas.scale(fScale, fScale);
@@ -885,6 +1100,10 @@ is centred on its capitals.
 +    Painter aPainter(aImpl);
 +    rScene.Paint(aPainter, rArea);
 +}
++
+ namespace
+ {
+-/** rArea of the scene as an opaque bitmap of fScale pixels per device pixel. */
 +
 +/** rArea of the scene as an opaque 32-bit bitmap of fScale pixels per device pixel. Skia renders
 +    straight into the bitmap's pixels when they are laid out as Skia's own (BGRA rows, top down);
@@ -926,7 +1145,7 @@ is centred on its capitals.
 +        if (std::unique_ptr<SkCanvas> pCanvas
 +            = SkCanvas::MakeRasterDirect(aInfo, pWrite->GetScanline(0), pWrite->GetScanlineSize()))
 +        {
-+            paintArea(*pCanvas, rArea, rScene, fScale);
++            PaintArea(*pCanvas, rArea, rScene, fScale);
 +            pCanvas.reset();
 +            pWrite.reset();
 +            return aBitmap;
@@ -937,7 +1156,7 @@ is centred on its capitals.
 +    std::unique_ptr<SkCanvas> pCanvas = SkCanvas::MakeRasterDirect(aInfo, aPixels.data(), nRowBytes);
 +    if (!pCanvas)
 +        return Bitmap();
-+    paintArea(*pCanvas, rArea, rScene, fScale);
++    PaintArea(*pCanvas, rArea, rScene, fScale);
 +    pCanvas.reset();
      for (int y = 0; y < nH; ++y)
      {
@@ -971,6 +1190,212 @@ is centred on its capitals.
      }
      pWrite.reset();
      return aBitmap;
+@@ -523,6 +676,9 @@
+         tools::Rectangle aArea = rArea.GetIntersection(aDevice);
+         if (aArea.IsEmpty())
+             continue;
++        if (fScale == 1.0
++            && (PresentToSkiaSurface(rDev, aArea, rScene) || PresentToWindowDC(rDev, aArea, rScene)))
++            continue;
+         const Bitmap aBitmap = renderArea(aArea, rScene, fScale);
+         if (aBitmap.IsEmpty())
+             continue;
+--- /dev/null
++++ b/vcl/source/hst/scene/scene-present-skia.cxx
+@@ -0,0 +1,108 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++// The HST scene on a device that VCL draws with Skia (Windows by default). Going through a VCL
++// bitmap there paints the scene into the bitmap, converts the bitmap into a Skia image and draws
++// the image onto the device's surface: two full copies of every area. The scene is painted straight
++// onto the device's own surface instead, inside the clip VCL set for the paint, and the area is
++// marked for the surface's next flush to the screen, as VCL's own drawing does.
++
++#include <sal/config.h>
++
++#include "scene-internal.hxx"
++
++#include <salgdi.hxx>
++#include <skia/gdiimpl.hxx>
++#include <vcl/outdev.hxx>
++#include <vcl/region.hxx>
++#include <vcl/skia/SkiaHelper.hxx>
++
++#include <SkCanvas.h>
++#include <SkRect.h>
++
++namespace hst::scene
++{
++namespace
++{
++/** Reaches the protected drawing frame of SkiaSalGraphicsImpl (the call before drawing, the
++    surface's canvas, the clip VCL set, the region of the next flush, the call after drawing)
++    through pointers to members named in a derived class, as VCL's own Skia drawing uses them. */
++struct SkiaAccess : SkiaSalGraphicsImpl
++{
++    static void Begin(SkiaSalGraphicsImpl& rImpl) { (rImpl.*(&SkiaAccess::preDraw))(); }
++    static SkCanvas* Canvas(SkiaSalGraphicsImpl& rImpl)
++    {
++        return (rImpl.*(&SkiaAccess::getDrawCanvas))();
++    }
++    static const vcl::Region& Clip(const SkiaSalGraphicsImpl& rImpl)
++    {
++        return rImpl.*(&SkiaAccess::mClipRegion);
++    }
++    static void Flushes(SkiaSalGraphicsImpl& rImpl, const SkRect& rRect)
++    {
++        (rImpl.*(&SkiaAccess::addUpdateRegion))(rRect);
++    }
++    static void End(SkiaSalGraphicsImpl& rImpl) { (rImpl.*(&SkiaAccess::postDraw))(); }
++};
++
++/** Reaches OutputDevice::InitClipRegion, protected: the clip a window computes for the paint it is
++    in (its children cut out, the region being painted) reaches the graphics only by that call or by
++    VCL's own drawing. */
++struct ClipAccess : OutputDevice
++{
++    static void InitClip(OutputDevice& rDev) { (rDev.*(&ClipAccess::InitClipRegion))(); }
++};
++}
++
++bool PresentToSkiaSurface(OutputDevice& rDev, const tools::Rectangle& rArea, const Scene& rScene)
++{
++    if (!SkiaHelper::isVCLSkiaEnabled() || rArea.IsEmpty() || rDev.IsMapModeEnabled()
++        || rDev.HasMirroredGraphics() || rDev.GetConnectMetaFile()
++        || !rDev.IsDeviceOutputNecessary())
++        return false;
++    SalGraphics* pGraphics = rDev.GetGraphics();
++    auto* pImpl = pGraphics ? dynamic_cast<SkiaSalGraphicsImpl*>(pGraphics->GetImpl()) : nullptr;
++    if (!pImpl)
++        return false;
++
++    ClipAccess::InitClip(rDev);
++    const Point aOffset(rDev.GetOutOffXPixel(), rDev.GetOutOffYPixel());
++    const tools::Rectangle aDevice(rArea.TopLeft() + aOffset, rArea.GetSize());
++    // The clip's rectangles, each painted under a plain rectangular clip: an opaque cached layer
++    // is copied as whole rows only under such a clip (a window's, with a child cut out, is not)
++    vcl::Region aVisible(aDevice);
++    const vcl::Region& rClip = SkiaAccess::Clip(*pImpl);
++    if (!rClip.IsNull())
++        aVisible.Intersect(rClip);
++    RectangleVector aParts;
++    aVisible.GetRegionRectangles(aParts);
++
++    SkiaAccess::Begin(*pImpl);
++    SkCanvas* pCanvas = SkiaAccess::Canvas(*pImpl);
++    // the surface in device pixels only: a scaled surface (HiDPI) takes the bitmap at its scale
++    const bool bDrawn = pCanvas && pCanvas->getTotalMatrix().isIdentity();
++    if (bDrawn)
++    {
++        for (const tools::Rectangle& rPart : aParts)
++        {
++            if (rPart.IsEmpty())
++                continue;
++            SkAutoCanvasRestore aRestore(pCanvas, true);
++            pCanvas->translate(rPart.Left(), rPart.Top());
++            pCanvas->clipRect(SkRect::MakeWH(rPart.GetWidth(), rPart.GetHeight()));
++            const tools::Rectangle aScenePart(rPart.TopLeft() - aOffset, rPart.GetSize());
++            PaintArea(*pCanvas, aScenePart, rScene, 1.0);
++        }
++        SkiaAccess::Flushes(*pImpl, SkRect::MakeXYWH(aDevice.Left(), aDevice.Top(),
++                                                     aDevice.GetWidth(), aDevice.GetHeight()));
++    }
++    SkiaAccess::End(*pImpl);
++    return bDrawn;
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/vcl/source/hst/scene/scene-present-win.cxx
+@@ -0,0 +1,82 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++// The HST scene on a Windows window drawn through GDI. Going through a VCL bitmap there costs more
++// than painting the scene: a new 32-bit bitmap per area, its pixels copied into a device
++// independent bitmap, split into colour and alpha and blended. The scene is opaque, so its pixels
++// go from Skia's buffer to the window's device context in one SetDIBitsToDevice, which keeps to the
++// clip the window selected for the paint.
++
++#include <sal/config.h>
++
++#include "scene-internal.hxx"
++
++#include <vcl/outdev.hxx>
++#include <vcl/skia/SkiaHelper.hxx>
++
++#include <win/svsys.h>
++#include <win/salgdi.h>
++
++#include <SkCanvas.h>
++#include <SkImageInfo.h>
++
++#include <cstdint>
++#include <memory>
++#include <vector>
++
++namespace hst::scene
++{
++namespace
++{
++/** Reaches OutputDevice::InitClipRegion, protected, through a pointer to member named in a derived
++    class: the clip a window computes for the paint it is in (its children cut out, the region being
++    painted) is selected into the device context only by that call or by VCL's own drawing. */
++struct ClipAccess : OutputDevice
++{
++    static void InitClip(OutputDevice& rDev) { (rDev.*(&ClipAccess::InitClipRegion))(); }
++};
++}
++
++bool PresentToWindowDC(OutputDevice& rDev, const tools::Rectangle& rArea, const Scene& rScene)
++{
++    if (SkiaHelper::isVCLSkiaEnabled() || rDev.GetOutDevType() != OUTDEV_WINDOW || rDev.IsMapModeEnabled()
++        || rDev.HasMirroredGraphics() || rDev.GetConnectMetaFile() || !rDev.IsDeviceOutputNecessary())
++        return false;
++    auto* pGraphics = dynamic_cast<WinSalGraphics*>(rDev.GetGraphics());
++    HDC hDC = pGraphics ? pGraphics->getHDC() : nullptr;
++    const int nW = static_cast<int>(rArea.GetWidth());
++    const int nH = static_cast<int>(rArea.GetHeight());
++    if (!hDC || nW <= 0 || nH <= 0)
++        return false;
++    // one buffer for every area and paint: only the main thread paints
++    static std::vector<uint32_t> aPixels;
++    aPixels.resize(static_cast<size_t>(nW) * nH);
++    const SkImageInfo aInfo = SkImageInfo::Make(nW, nH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
++    std::unique_ptr<SkCanvas> pCanvas
++        = SkCanvas::MakeRasterDirect(aInfo, aPixels.data(), static_cast<size_t>(nW) * 4);
++    if (!pCanvas)
++        return false;
++    PaintArea(*pCanvas, rArea, rScene, 1.0);
++    pCanvas.reset();
++
++    ClipAccess::InitClip(rDev);
++    BITMAPINFO aBitmapInfo = {};
++    aBitmapInfo.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
++    aBitmapInfo.bmiHeader.biWidth = nW;
++    aBitmapInfo.bmiHeader.biHeight = -nH; // rows top down, as Skia wrote them
++    aBitmapInfo.bmiHeader.biPlanes = 1;
++    aBitmapInfo.bmiHeader.biBitCount = 32;
++    aBitmapInfo.bmiHeader.biCompression = BI_RGB;
++    const int nX = static_cast<int>(rArea.Left() + rDev.GetOutOffXPixel());
++    const int nY = static_cast<int>(rArea.Top() + rDev.GetOutOffYPixel());
++    // the scene is painted: a call the device context refuses (a lost display) changes nothing
++    SetDIBitsToDevice(hDC, nX, nY, nW, nH, 0, 0, 0, nH, aPixels.data(), &aBitmapInfo, DIB_RGB_COLORS);
++    return true;
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- a/vcl/source/hst/scene/scene-text.cxx
 +++ b/vcl/source/hst/scene/scene-text.cxx
 @@ -292,12 +292,15 @@
