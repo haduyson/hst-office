@@ -272,7 +272,12 @@ def new_tab_from_plus(office, check, out, appearance):
         shown = writer_windows()
     check("plus: a new Writer document is the shown tab of the same window",
           after != before and "Writer" in after and shown == [after], "%s -> %s, shown %s" % (before, after, shown))
-    # the picture is the evidence: MSAA has more than once reported a stale selection for a window just shown
+    placement = window_placement(shown_hwnd(office))
+    area = work_area()
+    rect = placement["rect"]
+    check("plus: the new tab window is maximized like the tab it comes from and covers the work area",
+          placement["zoomed"] and rect[0] <= area[0] and rect[1] <= area[1] and rect[2] >= area[2]
+          and rect[3] >= area[3], "%s, work area %s" % (placement, area))
     wg.screenshot(os.path.join(out, "%s-writer-plus-new-tab.png" % appearance), cursor=False)
     selected = ribbon_state(office)[0]
     if selected != [common.INSERT]:
@@ -280,6 +285,33 @@ def new_tab_from_plus(office, check, out, appearance):
         selected = ribbon_state(office)[0]
     check("plus: the new tab shows the ribbon tab %s" % common.INSERT, selected == [common.INSERT],
           "%s: %s" % (after, selected))
+
+
+def window_placement(hwnd):
+    """IsZoomed, the show command and the normal place (GetWindowPlacement) and the frame rectangle of `hwnd`."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Placement(ctypes.Structure):
+        _fields_ = [("length", wintypes.UINT), ("flags", wintypes.UINT), ("showCmd", wintypes.UINT),
+                    ("ptMinPosition", wintypes.POINT), ("ptMaxPosition", wintypes.POINT),
+                    ("rcNormalPosition", wintypes.RECT)]
+    user32 = ctypes.windll.user32
+    placement = Placement()
+    placement.length = ctypes.sizeof(Placement)
+    user32.GetWindowPlacement(ctypes.c_void_p(hwnd), ctypes.byref(placement))
+    normal = placement.rcNormalPosition
+    return {"zoomed": bool(user32.IsZoomed(ctypes.c_void_p(hwnd))), "showCmd": placement.showCmd,
+            "normal": (normal.left, normal.top, normal.right, normal.bottom), "rect": tuple(wg.window_rect(hwnd))}
+
+
+def work_area():
+    """The work area of the primary screen (the screen without the taskbar)."""
+    import ctypes
+    from ctypes import wintypes
+    rect = wintypes.RECT()
+    ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0)  # SPI_GETWORKAREA
+    return (rect.left, rect.top, rect.right, rect.bottom)
 
 
 def dpi_scale(hwnd):

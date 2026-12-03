@@ -7,9 +7,15 @@ TabControl::SetCurPageId (no select handlers), which sends none of the TabpageAc
 VCLXAccessibleTabControl turns into SELECTED state changes. AT-SPI asks the states when it needs them, so Linux read
 them right; the Windows bridge keeps the states it was told and kept the page selected before.
 
-- vcl/source/accessibility/vclxaccessibletabcontrol.cxx: a tab page shown or hidden (TabControl::ImplChangeTabPage
-  does both whenever the current page changes, SetCurPageId or SelectTabPage) brings the SELECTED state of every
-  page in line with the current page; SetSelected reports a change only, so a user's selection reports it once.
+The page events of a page shown in a hidden window do not help either: a frame hidden with Window::Show(false)
+suppresses the accessibility events of its windows, and Show(true) lifts that only after it made the children
+really visible, so the WindowShow of the current page reaches no accessible (seen in a trace of the switch).
+
+- vcl/source/control/tabctrl.cxx: TabControl::ImplChangeTabPage, which every change of the current page goes
+  through (SetCurPageId and SelectTabPage), asks the existing accessible of the control, if any, to bring the
+  SELECTED state of every page in line with the current page, whether the window is shown or not.
+- vcl/.../vclxaccessibletabcontrol: UpdateSelectedFromCurPage; VCLXAccessibleTabPage::SetSelected reports a change
+  only, so a user's selection (TabpageActivate/TabpageDeactivate) is still reported once.
 
 License: modified upstream files keep their license (MPL-2.0).
 Test (GUI; TabPage is not exported from the merged library, so no CppUnit test can build a tab control with pages):
@@ -18,16 +24,18 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (MSAA states), tests/run
 ---
 --- a/vcl/inc/accessibility/vclxaccessibletabcontrol.hxx
 +++ b/vcl/inc/accessibility/vclxaccessibletabcontrol.hxx
-@@ -47,6 +47,9 @@ private:
+@@ -63,6 +63,11 @@ private:
+ public:
+     VCLXAccessibleTabControl(vcl::Window* pWindow);
  
-     void                    UpdateFocused();
-     void                    UpdateSelected( sal_Int32 i, bool bSelected );
-+    /// HST Office: the SELECTED state of every page follows the control's current page (TabControl::SetCurPageId
-+    /// changes it without the TabpageActivate/TabpageDeactivate events of a user selection)
++    /// HST Office: the SELECTED state of every page follows the control's current page. TabControl calls it
++    /// whenever its current page changes: SetCurPageId sends no TabpageActivate/TabpageDeactivate, and the window
++    /// events of a hidden window (a document tab's ribbon set before its window is shown) reach no accessible
 +    void                    UpdateSelectedFromCurPage();
-     void                    UpdatePageText( sal_Int32 i );
-     void                    UpdateTabPage( sal_Int32 i, bool bNew );
- 
++
+     // XServiceInfo
+     virtual OUString SAL_CALL getImplementationName() override;
+     virtual css::uno::Sequence< OUString > SAL_CALL getSupportedServiceNames() override;
 --- a/vcl/source/accessibility/vclxaccessibletabcontrol.cxx
 +++ b/vcl/source/accessibility/vclxaccessibletabcontrol.cxx
 @@ -78,6 +78,19 @@ void VCLXAccessibleTabControl::UpdateSelected( sal_Int32 i, bool bSelected )
@@ -50,15 +58,29 @@ tests/runtime/check-windows-ribbon-stable-tab-switch.py (MSAA states), tests/run
  void VCLXAccessibleTabControl::UpdatePageText( sal_Int32 i )
  {
      if ( i >= 0 && o3tl::make_unsigned(i) < m_aAccessibleChildren.size() )
-@@ -250,6 +263,11 @@ void VCLXAccessibleTabControl::ProcessWindowChildEvent( const VclWindowEvent& rV
-                         if ( pTabPage == static_cast<TabPage*>(pChild) )
-                             UpdateTabPage( i, rVclWindowEvent.GetId() == VclEventId::WindowShow );
-                     }
-+                    // HST Office: a page shown or hidden means the current page changed, also through
-+                    // SetCurPageId (the ribbon of a document tab is set while its window is hidden): report
-+                    // the selection, or assistive technology that keeps states from events (MSAA) reads the
-+                    // page that was current before
-+                    UpdateSelectedFromCurPage();
-                 }
-             }
-         }
+--- a/vcl/source/control/tabctrl.cxx
++++ b/vcl/source/control/tabctrl.cxx
+@@ -47,6 +47,8 @@
+ #include <bitmaps.hlst>
+ #include <HstContextualKeepTab.hxx>
+ #include <HstRibbonTabsFit.hxx>
++#include <accessibility/vclxaccessibletabcontrol.hxx>
++#include <comphelper/OAccessible.hxx>
+ #include <svdata.hxx>
+ #include <window.h>
+ 
+@@ -706,6 +708,14 @@ void TabControl::ImplChangeTabPage( sal_uInt16 nId, sal_uInt16 nOldId )
+     if ( pOldPage )
+         pOldPage->Hide();
+ 
++    // HST Office: the accessible pages report the new current page now. SetCurPageId sends no
++    // TabpageActivate/TabpageDeactivate, and while the window is hidden (a document tab's ribbon is set before its
++    // window is shown) the window events of the pages reach no accessible (a hidden frame suppresses them): assistive
++    // technology that keeps states from events (MSAA) read the page that was current before.
++    if ( rtl::Reference<comphelper::OAccessible> xAccessible = GetAccessible( false ) )
++        if ( auto pTabControlAccessible = dynamic_cast<VCLXAccessibleTabControl*>( xAccessible.get() ) )
++            pTabControlAccessible->UpdateSelectedFromCurPage();
++
+     // Invalidate the same region that will be send to NWF
+     // to always allow for bitmap caching
+     // see Window::DrawNativeControl()

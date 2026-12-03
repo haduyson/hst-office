@@ -164,31 +164,34 @@ def switches(office, args, keys, label, count, judge, gdb=None, timing=False, ch
     return rows
 
 
-def announced_selection(keys, name):
-    """Switch to the other tab while listening to AT-SPI: the ribbon tab `name` of the window shown must announce
-    that it is selected (a screen reader learns the selection from this event; the state alone is read on demand)."""
+def announced_selection(action, name):
+    """Run `action` while listening to AT-SPI: the ribbon tab `name` must announce that it is selected (a screen
+    reader learns a selection it did not cause from this event; the state alone is read on demand)."""
     import threading
     import pyatspi
-    heard = []
+    heard, others = [], []  # others: focus changes, proof that the listener hears the office at all
 
     def listen(event):
         try:
-            if event.source.getRoleName() == "page tab" and event.detail1 == 1:
-                heard.append(event.source.name)
-        except Exception:  # noqa: BLE001 - a node gone meanwhile
-            pass
-    pyatspi.Registry.registerEventListener(listen, "object:state-changed:selected")
+            if event.type.endswith(":selected"):
+                heard.append((event.source.getRoleName(), event.source.name, event.detail1))
+            else:
+                others.append(event.type)
+        except Exception as error:  # noqa: BLE001 - a node gone meanwhile
+            heard.append(("?", repr(error)[:60], event.detail1))
+    pyatspi.Registry.registerEventListener(listen, "object:state-changed:selected", "object:state-changed:focused")
     loop = threading.Thread(target=pyatspi.Registry.start, daemon=True)
     loop.start()
     try:
         time.sleep(1)
-        keys.chord(*CHORDS[0])
+        action()
         time.sleep(3)
     finally:
         pyatspi.Registry.stop()
         loop.join(5)
-        pyatspi.Registry.deregisterEventListener(listen, "object:state-changed:selected")
-    return name in heard, heard
+        pyatspi.Registry.deregisterEventListener(listen, "object:state-changed:selected",
+                                                 "object:state-changed:focused")
+    return ("page tab", name, 1) in heard, (heard[:12], len(others))
 
 
 def same_module(args, documents, ribbon_tab, counted):
@@ -258,9 +261,14 @@ def writer_window(office, args, keys, folder):
             time.sleep(2)
             ensure_shown(office, keys, "A.docx")
         if ribbon_tab == common.HOME:  # B's ribbon has been read (AT-SPI nodes exist) and showed Chèn: set while hidden
-            ok, heard = announced_selection(keys, common.HOME)
+            ok, heard = announced_selection(lambda: keys.chord(*CHORDS[0]), common.HOME)
             record("AT-SPI announces the ribbon tab %s selected on the switch" % common.HOME, ok, heard)
             ensure_shown(office, keys, "A.docx")
+            ok, heard = announced_selection(
+                lambda: select_ribbon_tab(args.display, current(office), common.INSERT), common.INSERT)
+            record("AT-SPI announces the ribbon tab %s selected on a click (the listener hears selections)"
+                   % common.INSERT, ok, heard)
+            select_ribbon_tab(args.display, current(office), common.HOME)
         judge = same_module(args, documents, ribbon_tab, False)
         rows += switches(office, args, keys, "writer", args.switches, judge)
         rows += switches(office, args, keys, "writer", args.switches, judge, timing=True)
