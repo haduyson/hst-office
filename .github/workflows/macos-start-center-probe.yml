@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag whose arm64 dmg is probed (used when run_id is empty)'
+        description: 'Release tag whose dmg is probed (used when run_id is empty)'
         type: string
         default: v1.0.3
+      arch:
+        description: 'Which dmg to probe, on a runner of the same architecture (macos-15 or macos-15-intel)'
+        type: choice
+        options: [arm64, x86_64]
+        default: arm64
       run_id:
         description: 'Desktop macOS run id whose arm64 dmg artifact is probed (overrides tag)'
         type: string
@@ -21,11 +26,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: macos-start-center-probe
+  group: ${{ inputs.arch == 'x86_64' && 'macos-start-center-probe-x86_64' || 'macos-start-center-probe' }}
   cancel-in-progress: false
 jobs:
   probe:
-    runs-on: macos-15
+    runs-on: ${{ inputs.arch == 'x86_64' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -38,18 +43,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ inputs.arch }}
           TAG: ${{ inputs.tag }}
           RUN_ID: ${{ inputs.run_id }}
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/dmg"
-          if [ -n "$RUN_ID" ]; then
-            [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "bad run id" >&2; exit 1; }
-            gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern '*macos-arm64-dmg*' --dir "$RUNNER_TEMP/dmg"
-          else
-            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'HSTOffice_*_macOS_arm64.dmg' --dir "$RUNNER_TEMP/dmg"
-          fi
-          find "$RUNNER_TEMP/dmg" -name '*.dmg'
+        run: bash scripts/macos/fetch-probe-dmg.sh "$ARCH" "$RUNNER_TEMP/dmg" "$RUN_ID" "$TAG" signed-first
       - name: Screenshot the Start Center
         shell: bash
         env:
