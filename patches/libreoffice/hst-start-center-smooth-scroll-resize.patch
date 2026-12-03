@@ -27,11 +27,9 @@ is centred on its capitals.
   capitals, descenders and a Vietnamese line on the same baseline; the typed search text
   centred on the field.
 
-diff --git a/include/vcl/hst/scene.hxx b/include/vcl/hst/scene.hxx
-index 0e57cfa..d484211 100644
 --- a/include/vcl/hst/scene.hxx
 +++ b/include/vcl/hst/scene.hxx
-@@ -81,6 +81,27 @@ private:
+@@ -81,6 +81,27 @@
      std::shared_ptr<Impl> mpImpl;
  };
  
@@ -59,7 +57,7 @@ index 0e57cfa..d484211 100644
  /** A soft drop shadow below a card: blurred, offset down, in a colour of some opacity. */
  struct Shadow
  {
-@@ -128,6 +149,12 @@ public:
+@@ -128,6 +149,12 @@
      void TextBlock(const OUString& rText, const TextStyle& rStyle, const Color& rColor,
                     const tools::Rectangle& rBox, int nMaxLines = 0);
  
@@ -72,11 +70,9 @@ index 0e57cfa..d484211 100644
      /** Everything until the matching Restore() is clipped to rClip (intersected with the current clip). */
      void SaveClip(const tools::Rectangle& rClip);
      /** Everything until the matching Restore() is drawn at fOpacity (0..1), composited as one layer. */
-diff --git a/sfx2/inc/startcenter/hststartcenterwindow.hxx b/sfx2/inc/startcenter/hststartcenterwindow.hxx
-index cdfc174..8971e8e 100644
 --- a/sfx2/inc/startcenter/hststartcenterwindow.hxx
 +++ b/sfx2/inc/startcenter/hststartcenterwindow.hxx
-@@ -127,6 +127,11 @@ private:
+@@ -127,6 +127,11 @@
      /// the search entry's own font, and the share of it shown (below 1 when the Start Center shrinks)
      std::optional<vcl::Font> moSearchFont;
      double mfSearchFont = 1.0;
@@ -88,8 +84,6 @@ index cdfc174..8971e8e 100644
  };
  
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
-diff --git a/sfx2/qa/cppunit/hststartcenter.cxx b/sfx2/qa/cppunit/hststartcenter.cxx
-index 98c1d5b..08401c4 100644
 --- a/sfx2/qa/cppunit/hststartcenter.cxx
 +++ b/sfx2/qa/cppunit/hststartcenter.cxx
 @@ -39,6 +39,9 @@
@@ -102,7 +96,7 @@ index 98c1d5b..08401c4 100644
  #include <vcl/event.hxx>
  #include <vcl/hst/designtokens.hxx>
  #include <vcl/hst/drawhelpers.hxx>
-@@ -495,6 +498,52 @@ CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testReloadKeepsFocusedFile)
+@@ -495,6 +498,52 @@
      CPPUNIT_ASSERT_EQUAL(aBefore[1], focused().second);
  }
  
@@ -155,7 +149,7 @@ index 98c1d5b..08401c4 100644
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testClearListWithFocusedFile)
  {
      // Clearing the recent documents while a lower row has the focus empties the table; the focused
-@@ -962,6 +1011,106 @@ CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneText)
+@@ -962,6 +1011,106 @@
      CPPUNIT_ASSERT_EQUAL(0, nStray);
  }
  
@@ -262,7 +256,7 @@ index 98c1d5b..08401c4 100644
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCachesBounded)
  {
      // a window resized through many sizes shapes many texts and blurs many shadows: the caches keep
-@@ -973,24 +1122,123 @@ CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCachesBounded)
+@@ -973,24 +1122,123 @@
      CPPUNIT_ASSERT_GREATER(size_t(0), scene::GetCacheSizes().nRuns);
  
      const tools::Rectangle aAll(Point(0, 0), Size(120, 120));
@@ -394,11 +388,9 @@ index 98c1d5b..08401c4 100644
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testKeyboard)
  {
      // the whole Start Center works from the keyboard: arrows, Home/End within a region, Tab from
-diff --git a/sfx2/source/startcenter/hststartcentercanvas.cxx b/sfx2/source/startcenter/hststartcentercanvas.cxx
-index 71140c5..342cae1 100644
 --- a/sfx2/source/startcenter/hststartcentercanvas.cxx
 +++ b/sfx2/source/startcenter/hststartcentercanvas.cxx
-@@ -46,8 +46,9 @@ Hit itemOf(const Hit& rHit)
+@@ -46,8 +46,9 @@
  /** The smallest share of its size the Start Center shrinks to so that a small window still shows all
      of it; a window too small even then scrolls the left column. */
  constexpr double MIN_FIT = 0.6;
@@ -410,7 +402,7 @@ index 71140c5..342cae1 100644
  /** The unit of the type scale in logical pixels: the scene's text is the same size on every platform
      (the application font of the HST look at 100 %, 9 pt). The smallest step is still readable. */
  constexpr double TYPE_UNIT = 12;
-@@ -101,6 +102,7 @@ void HstStartCenterCanvas::dispose()
+@@ -101,6 +102,7 @@
      maAnimationTimer.Stop();
      maTransitions.clear();
      maScene.Clear();
@@ -418,20 +410,12 @@ index 71140c5..342cae1 100644
      maIcons.clear();
      maStockIcons.clear();
      mxSearchWindow.reset();
-@@ -392,33 +394,39 @@ void HstStartCenterCanvas::Relayout()
+@@ -392,33 +394,39 @@
      mfBaseScale = fBaseScale;
      mbSceneValid = false;
      const Size aSize = GetOutputSizePixel();
 -    Layout aLayout = LayoutAt(fBaseScale, 1.0);
 -    if (aSize.Width() > 0 && aSize.Height() > 0 && !Fits(aLayout))
--    {
--        // a window too small for the design's sizes: the largest share of them at which all of the
--        // Start Center shows, its measures, icons, spacing and type alike
--        double fLow = MIN_FIT, fHigh = 1.0;
--        Layout aSmall = LayoutAt(fBaseScale, MIN_FIT);
--        const double fSmallFont = mfFont;
--        double fFound = MIN_FIT, fFoundFont = fSmallFont;
--        for (int nStep = 0; nStep < FIT_STEPS; ++nStep)
 +    // a window too small for the design's sizes: the largest share of them, on the steps between 1
 +    // and MIN_FIT, at which all of the Start Center shows, its measures, icons, spacing and type
 +    // alike. The search starts at the share of the last layout: a resize step lays out two or three
@@ -442,7 +426,14 @@ index 71140c5..342cae1 100644
 +    Layout aLayout = LayoutAt(fBaseScale, shareAt(nStep));
 +    const bool bSized = aSize.Width() > 0 && aSize.Height() > 0;
 +    if (bSized && Fits(aLayout))
-+    {
+     {
+-        // a window too small for the design's sizes: the largest share of them at which all of the
+-        // Start Center shows, its measures, icons, spacing and type alike
+-        double fLow = MIN_FIT, fHigh = 1.0;
+-        Layout aSmall = LayoutAt(fBaseScale, MIN_FIT);
+-        const double fSmallFont = mfFont;
+-        double fFound = MIN_FIT, fFoundFont = fSmallFont;
+-        for (int nStep = 0; nStep < FIT_STEPS; ++nStep)
 +        while (nStep > 0)
          {
 -            const double fMid = (fLow + fHigh) / 2;
@@ -461,8 +452,11 @@ index 71140c5..342cae1 100644
 +                break;
 +            aLayout = std::move(aLarger);
 +            --nStep;
-+        }
-+    }
+         }
+-        aLayout = std::move(aSmall);
+-        mfFit = fFound;
+-        mfFont = fFoundFont;
+     }
 +    else if (bSized)
 +    {
 +        while (nStep < nSteps)
@@ -470,11 +464,8 @@ index 71140c5..342cae1 100644
 +            aLayout = LayoutAt(fBaseScale, shareAt(++nStep));
 +            if (Fits(aLayout))
 +                break;
-         }
--        aLayout = std::move(aSmall);
--        mfFit = fFound;
--        mfFont = fFoundFont;
-     }
++        }
++    }
 +    // LayoutAt leaves the share and the type of the layout it made last: those of aLayout unless a
 +    // larger share was tried in vain
 +    if (mfFit != shareAt(nStep))
@@ -482,7 +473,7 @@ index 71140c5..342cae1 100644
      maLayout = std::move(aLayout);
      UpdateLogoWidth();
      mnLeftScroll = maLayout.nLeftScroll;
-@@ -552,16 +560,27 @@ void HstStartCenterCanvas::InvalidateItem(const Hit& rHit)
+@@ -552,16 +560,27 @@
      tools::Rectangle aRect = maLayout.ItemRect(itemOf(rHit));
      if (aRect.IsEmpty())
          return;
@@ -512,7 +503,7 @@ index 71140c5..342cae1 100644
      // moving between the parts of one row (the name, its pin, its "⋯") keeps the row's hover
      if (itemOf(aOld) != itemOf(rHit))
      {
-@@ -614,12 +633,9 @@ void HstStartCenterCanvas::EnsureVisible(const Hit& rHit)
+@@ -614,12 +633,9 @@
          mnLeftScroll = nScroll;
      }
      if (bScrolled)
@@ -528,7 +519,7 @@ index 71140c5..342cae1 100644
  }
  
  void HstStartCenterCanvas::FocusItem(const Hit& rHit, bool bKeyboard)
-@@ -747,8 +763,75 @@ void HstStartCenterCanvas::Scroll(Part eArea, int nDelta)
+@@ -747,8 +763,75 @@
          default:
              return;
      }
@@ -606,11 +597,9 @@ index 71140c5..342cae1 100644
      if (mxAccessible.is())
          mxAccessible->VisibleDataChanged();
  }
-diff --git a/sfx2/source/startcenter/hststartcentercanvas.hxx b/sfx2/source/startcenter/hststartcentercanvas.hxx
-index 11528ec..09ede49 100644
 --- a/sfx2/source/startcenter/hststartcentercanvas.hxx
 +++ b/sfx2/source/startcenter/hststartcentercanvas.hxx
-@@ -31,6 +31,8 @@ class CanvasAccessible;
+@@ -31,6 +31,8 @@
  /** How far an item's painting reaches out of its rectangle (its shadow, lift and focus ring), in
      layout pixels: a node's bounds and what a change of the item's state invalidates. */
  constexpr double ITEM_REACH = 24;
@@ -619,7 +608,7 @@ index 11528ec..09ede49 100644
  /** The colours of the HST look (the shared design tokens). */
  using Palette = ::hst::design::Palette;
  
-@@ -167,6 +169,9 @@ public:
+@@ -167,6 +169,9 @@
  
  private:
      void Relayout();
@@ -629,7 +618,7 @@ index 11528ec..09ede49 100644
      /** The input of the layout at fScale, its type at mfFont of the design's size. */
      LayoutInput MeasureInput(double fScale);
      /** The layout at fFit of the design's size (fBaseScale: the window's own scale). */
-@@ -201,7 +206,11 @@ private:
+@@ -201,7 +206,11 @@
      void AnimateHover(const Hit& rHit, bool bOn);
      DECL_LINK(AnimationTick, Timer*, void);
  
@@ -642,7 +631,7 @@ index 11528ec..09ede49 100644
      void InvalidateItem(const Hit& rHit);
      void SetFocusItem(const Hit& rHit);
      void EnsureVisible(const Hit& rHit);
-@@ -229,6 +238,9 @@ private:
+@@ -229,6 +238,9 @@
  
      ::hst::scene::Scene maScene;
      bool mbSceneValid = false;
@@ -652,8 +641,6 @@ index 11528ec..09ede49 100644
      /** A running hover transition of an item: from fFrom to fTo, started at nStart (ms ticks). */
      struct Transition
      {
-diff --git a/sfx2/source/startcenter/hststartcentercanvaspaint.cxx b/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
-index 37ad5a1..59e7eeb 100644
 --- a/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
 +++ b/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
 @@ -19,6 +19,8 @@
@@ -665,7 +652,7 @@ index 37ad5a1..59e7eeb 100644
  #include <cmath>
  
  namespace sfx2::hst::startcenter
-@@ -33,6 +35,9 @@ constexpr Glyph NAV_GLYPHS[NAV_COUNT] = { Glyph::Home,   Glyph::NewDocument, Gly
+@@ -33,6 +35,9 @@
                                            Glyph::Recent, Glyph::Pinned,      Glyph::Update };
  constexpr AppIcon TILE_ICONS[TILE_COUNT] = { AppIcon::Writer, AppIcon::Sheets, AppIcon::Slides };
  
@@ -675,7 +662,7 @@ index 37ad5a1..59e7eeb 100644
  tools::Rectangle centred(const tools::Rectangle& rIn, tools::Long nSize, tools::Long nLeft = -1)
  {
      const tools::Long nX = nLeft >= 0 ? nLeft : rIn.Left() + (rIn.GetWidth() - nSize) / 2;
-@@ -126,8 +131,29 @@ void HstStartCenterCanvas::BuildScene()
+@@ -126,8 +131,29 @@
      mbSceneValid = true;
      const Layout& L = maLayout;
      const tools::Rectangle aAll(Point(0, 0), L.aSize);
@@ -707,7 +694,7 @@ index 37ad5a1..59e7eeb 100644
      });
      AddLeft();
      AddCentre();
-@@ -143,7 +169,7 @@ void HstStartCenterCanvas::AddLeft()
+@@ -143,7 +169,7 @@
      // the panel, the logo, the separator and the heading of the HASON TECH block
      maScene.Add(L.aLeft, [this](scene::Painter& rPainter) {
          const Layout& rL = maLayout;
@@ -716,11 +703,9 @@ index 37ad5a1..59e7eeb 100644
          rPainter.SaveClip(rL.aLeft);
          const scene::Image& rLogo = Logo(maPalette.bDark);
          if (!rL.bCompact && !rLogo.IsEmpty())
-diff --git a/sfx2/source/startcenter/hststartcenterrecent.cxx b/sfx2/source/startcenter/hststartcenterrecent.cxx
-index 3bc4cd9..8ae946f 100644
 --- a/sfx2/source/startcenter/hststartcenterrecent.cxx
 +++ b/sfx2/source/startcenter/hststartcenterrecent.cxx
-@@ -101,7 +101,11 @@ private:
+@@ -101,7 +101,11 @@
          }
          auto pResult = std::make_unique<TimesResult>(
              TimesResult{ mpGuard, std::move(maCallback), std::move(aTimes) });
@@ -733,8 +718,6 @@ index 3bc4cd9..8ae946f 100644
          std::scoped_lock aLock(mpGuard->aMutex);
          if (mpGuard->bCancelled)
              return;
-diff --git a/sfx2/source/startcenter/hststartcenterwindow.cxx b/sfx2/source/startcenter/hststartcenterwindow.cxx
-index 229f9b3..0c5d44b 100644
 --- a/sfx2/source/startcenter/hststartcenterwindow.cxx
 +++ b/sfx2/source/startcenter/hststartcenterwindow.cxx
 @@ -39,6 +39,9 @@
@@ -747,7 +730,7 @@ index 229f9b3..0c5d44b 100644
  #include <vcl/weld/Builder.hxx>
  #include <vcl/weld/Container.hxx>
  #include <vcl/weld/Entry.hxx>
-@@ -434,8 +437,42 @@ void HstStartCenterWindow::PlaceChildren()
+@@ -434,8 +437,42 @@
                                            1, static_cast<tools::Long>(aFont.GetFontSize().Height() * fFont + 0.5))));
          mxSearch->set_font(aFont);
          mfSearchFont = fFont;
@@ -791,11 +774,9 @@ index 229f9b3..0c5d44b 100644
      // the pinned files have their own card again once the window is wide enough
      if (L.bShowRight && mxCanvas->GetModel().bPinnedOnly)
      {
-diff --git a/vcl/Library_vcl.mk b/vcl/Library_vcl.mk
-index ea08290..776efdc 100644
 --- a/vcl/Library_vcl.mk
 +++ b/vcl/Library_vcl.mk
-@@ -766,6 +766,7 @@ $(eval $(call gb_Library_add_exception_objects,vcl,\
+@@ -766,6 +766,7 @@
          vcl/skia/zone \
          vcl/skia/gdiimpl \
          vcl/source/hst/scene/scene-painter \
@@ -803,11 +784,9 @@ index ea08290..776efdc 100644
          vcl/source/hst/scene/scene-text \
          vcl/source/hst/scene/scene-typeface \
      ) \
-diff --git a/vcl/source/hst/scene/scene-internal.hxx b/vcl/source/hst/scene/scene-internal.hxx
-index 3923286..2b73778 100644
 --- a/vcl/source/hst/scene/scene-internal.hxx
 +++ b/vcl/source/hst/scene/scene-internal.hxx
-@@ -59,6 +59,7 @@ struct Metrics
+@@ -59,6 +59,7 @@
  {
      double fAscent = 0;
      double fDescent = 0;
@@ -815,7 +794,7 @@ index 3923286..2b73778 100644
  };
  Metrics GetMetrics(const TextStyle& rStyle);
  
-@@ -116,6 +117,15 @@ struct Image::Impl
+@@ -116,6 +117,15 @@
  {
      sk_sp<SkImage> xImage;
  };
@@ -831,8 +810,6 @@ index 3923286..2b73778 100644
  }
  
  /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
-diff --git a/vcl/source/hst/scene/scene-painter.cxx b/vcl/source/hst/scene/scene-painter.cxx
-index 81f72c2..1f7160e 100644
 --- a/vcl/source/hst/scene/scene-painter.cxx
 +++ b/vcl/source/hst/scene/scene-painter.cxx
 @@ -30,9 +30,11 @@
@@ -847,7 +824,7 @@ index 81f72c2..1f7160e 100644
  #include <numbers>
  
  #ifdef MACOSX
-@@ -117,6 +119,7 @@ struct ShadowImage
+@@ -117,6 +119,7 @@
      sk_sp<SkImage> xImage;
      int nPad = 0; ///< how far the shadow reaches out of the shape on each side
      int nCorner = 0; ///< the size of a corner piece measured from the shape's edge
@@ -855,7 +832,7 @@ index 81f72c2..1f7160e 100644
  };
  
  std::mutex& shadowMutex()
-@@ -151,7 +154,10 @@ ShadowImage makeShadow(double fRadius, const Shadow& rShadow)
+@@ -151,7 +154,10 @@
      aPaint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, static_cast<SkScalar>(fSigma)));
      const SkRect aShape = SkRect::MakeXYWH(aShadow.nPad, aShadow.nPad, nShape, nShape);
      pCanvas->drawRRect(roundRect(aShape, fRadius), aPaint);
@@ -867,7 +844,7 @@ index 81f72c2..1f7160e 100644
      return aShadow;
  }
  
-@@ -229,6 +235,55 @@ Size Image::GetSizePixel() const
+@@ -229,6 +235,55 @@
      return IsEmpty() ? Size() : Size(mpImpl->xImage->width(), mpImpl->xImage->height());
  }
  
@@ -923,7 +900,7 @@ index 81f72c2..1f7160e 100644
  // -------------------------------------------------------------------------------------- Painter
  
  Painter::Painter(Impl& rImpl)
-@@ -321,11 +376,49 @@ void Painter::DropShadow(const tools::Rectangle& rRect, double fRadius, const Sh
+@@ -321,11 +376,49 @@
      aDest.outset(aShadow.nPad, aShadow.nPad);
      aDest.offset(0, rShadow.fOffsetY);
      const int nEdge = aShadow.nPad + aShadow.nCorner;
@@ -977,7 +954,7 @@ index 81f72c2..1f7160e 100644
  }
  
  void Painter::HLine(tools::Long nX1, tools::Long nX2, tools::Long nY, const Color& rColor)
-@@ -378,9 +471,12 @@ double Painter::Text(const OUString& rText, const TextStyle& rStyle, const Color
+@@ -378,9 +471,12 @@
      if (!pRun->xBlob)
          return 0;
      const Metrics aMetrics = GetMetrics(rStyle);
@@ -993,7 +970,7 @@ index 81f72c2..1f7160e 100644
      SkPaint aPaint;
      aPaint.setAntiAlias(true);
      aPaint.setColor(skColor(rColor));
-@@ -410,6 +506,51 @@ void Painter::TextBlock(const OUString& rText, const TextStyle& rStyle, const Co
+@@ -410,6 +506,51 @@
      }
  }
  
@@ -1045,7 +1022,7 @@ index 81f72c2..1f7160e 100644
  void Painter::SaveClip(const tools::Rectangle& rClip)
  {
      mrImpl.pCanvas->save();
-@@ -446,60 +587,72 @@ void Scene::Paint(Painter& rPainter, const tools::Rectangle& rArea) const
+@@ -446,60 +587,72 @@
  
  // -------------------------------------------------------------------------------------- present
  
@@ -1153,7 +1130,7 @@ index 81f72c2..1f7160e 100644
      }
      pWrite.reset();
      return aBitmap;
-@@ -523,6 +676,8 @@ void present::Present(OutputDevice& rDev, const std::vector<tools::Rectangle>& r
+@@ -523,6 +676,8 @@
          tools::Rectangle aArea = rArea.GetIntersection(aDevice);
          if (aArea.IsEmpty())
              continue;
@@ -1162,9 +1139,6 @@ index 81f72c2..1f7160e 100644
          const Bitmap aBitmap = renderArea(aArea, rScene, fScale);
          if (aBitmap.IsEmpty())
              continue;
-diff --git a/work/vcl/source/hst/scene/scene-present-win.cxx b/work/vcl/source/hst/scene/scene-present-win.cxx
-new file mode 100644
-index 0000000..ed9b20f
 --- /dev/null
 +++ b/vcl/source/hst/scene/scene-present-win.cxx
 @@ -0,0 +1,82 @@
@@ -1250,11 +1224,9 @@ index 0000000..ed9b20f
 +}
 +
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
-diff --git a/vcl/source/hst/scene/scene-text.cxx b/vcl/source/hst/scene/scene-text.cxx
-index 82ae81b..9b74427 100644
 --- a/vcl/source/hst/scene/scene-text.cxx
 +++ b/vcl/source/hst/scene/scene-text.cxx
-@@ -292,12 +292,15 @@ Metrics GetMetrics(const TextStyle& rStyle)
+@@ -292,12 +292,15 @@
      {
          aMetrics.fAscent = rStyle.fSize * 0.8;
          aMetrics.fDescent = rStyle.fSize * 0.25;
