@@ -1,0 +1,142 @@
+HST Office: a document announced while AutoSave stores another one is registered afterwards, not dropped
+
+Crash recovery check (two text documents in two windows, two spreadsheets as tabs of one window, SIGKILL): now and
+then the last documents created were not recovered (1.0.4 too). Their copies were missing from the backup folder at
+the time of the crash: AutoSave had never stored them, though they had been changed for more than 100 s while
+AutoSave stored the first document a second time. A timeline of the check (document events, backup folder, dirty
+state of every document) showed their OnNew arriving at the moment AutoSave was storing the first document.
+
+AutoRecovery registers a document on OnNew/OnLoad, which sfx2 posts to an idle. implts_saveDocs holds the document
+cache for its whole pass (CacheLockGuard, LOCK_FOR_CACHE_USE) and lets the office run while it stores a document, so
+the idle can deliver the event then. implts_registerDocument needs the cache for adding (LOCK_FOR_CACHE_ADD_REMOVE),
+and CacheLockGuard::lock throws a RuntimeException when the cache is in use: the registration, the only one the
+document gets, was lost. AutoSave never knew the document.
+
+- framework/source/services/autorecovery.cxx: when the cache is in use, the document is kept (weakly) in a list and
+  registered by a 200 ms timer once the pass is over (again later if a pass is running then). A document closed
+  meanwhile is skipped.
+
+License: modified upstream files keep their license (MPL-2.0).
+Test: tests/runtime/check-document-window-modes-recovery.py, which now waits until AutoSave has stored every document
+before the crash (it fails when it does not within 4 minutes) instead of a fixed 85 s and a "doAutoSave" dispatch
+that AutoRecovery does not know (implst_classifyJob: no job, nothing happens).
+---
+--- a/framework/source/services/autorecovery.cxx
++++ b/framework/source/services/autorecovery.cxx
+@@ -77,6 +77,7 @@
+ #include <cppuhelper/compbase.hxx>
+ #include <cppuhelper/propshlp.hxx>
+ #include <cppuhelper/supportsservice.hxx>
++#include <cppuhelper/weakref.hxx>
+ #include <o3tl/safeint.hxx>
+ #include <o3tl/typed_flags_set.hxx>
+ #include <o3tl/string_view.hxx>
+@@ -465,6 +466,13 @@ private:
+      */
+     Timer m_aTimer;
+ 
++    /** @short  HST Office: documents whose registration came while the cache was in use (a save pass iterates
++                it and lets the office run while it stores a document); registered by m_aHstRegisterTimer
++        @remark must lock SolarMutex to use the timer, the mutex for the list
++     */
++    std::vector< css::uno::WeakReference< css::frame::XModel3 > > m_lHstPendingRegistrations;
++    Timer m_aHstRegisterTimer;
++
+     /** @short  make our dispatch asynchronous ... if required to do so! */
+     std::unique_ptr<vcl::EventPoster> m_xAsyncDispatcher;
+ 
+@@ -695,6 +703,9 @@ private:
+      */
+     DECL_LINK(implts_timerExpired, Timer*, void);
+ 
++    /** @short  HST Office: registers the documents of m_lHstPendingRegistrations. */
++    DECL_LINK(implts_hstRegisterPending, Timer*, void);
++
+     /** @short  makes our dispatch() method asynchronous!
+      */
+     DECL_LINK(implts_asyncDispatch, LinkParamNone*, void);
+@@ -1307,6 +1318,7 @@ AutoRecovery::AutoRecovery(css::uno::Reference< css::uno::XComponentContext >  x
+     , m_bListenForConfigChanges (false                                          )
+     , m_eJob                    (Job::NoJob)
+     , m_aTimer( "framework::AutoRecovery m_aTimer" )
++    , m_aHstRegisterTimer( "framework::AutoRecovery m_aHstRegisterTimer" )
+     , m_xAsyncDispatcher        (new vcl::EventPoster( LINK( this, AutoRecovery, implts_asyncDispatch )  ))
+     , m_eTimerType              (E_DONT_START_TIMER                                 )
+     , m_nIdPool                 (0                                                  )
+@@ -1328,6 +1340,8 @@ void AutoRecovery::initListeners()
+     // Note: Its only active, if the timer will be started ...
+     SolarMutexGuard g;
+     m_aTimer.SetInvokeHandler(LINK(this, AutoRecovery, implts_timerExpired));
++    m_aHstRegisterTimer.SetTimeout(200);
++    m_aHstRegisterTimer.SetInvokeHandler(LINK(this, AutoRecovery, implts_hstRegisterPending));
+ }
+ 
+ AutoRecovery::~AutoRecovery()
+@@ -1339,6 +1353,11 @@ void AutoRecovery::disposing()
+ {
+     implts_stopTimer();
+     SolarMutexGuard g;
++    m_aHstRegisterTimer.Stop();
++    {
++        osl::MutexGuard aListGuard(cppu::WeakComponentImplHelperBase::rBHelper.rMutex);
++        m_lHstPendingRegistrations.clear();
++    }
+     m_xAsyncDispatcher.reset();
+ }
+ 
+@@ -2548,6 +2567,29 @@ IMPL_LINK_NOARG(AutoRecovery, implts_timerExpired, Timer *, void)
+     }
+ }
+ 
++IMPL_LINK_NOARG(AutoRecovery, implts_hstRegisterPending, Timer*, void)
++{
++    // a document still waiting when the cache is in use again goes back to the list (implts_registerDocument)
++    std::vector< css::uno::WeakReference< css::frame::XModel3 > > lPending;
++    {
++        osl::MutexGuard g(cppu::WeakComponentImplHelperBase::rBHelper.rMutex);
++        lPending.swap(m_lHstPendingRegistrations);
++    }
++    for (const css::uno::WeakReference< css::frame::XModel3 >& xWeakDocument : lPending)
++    {
++        try
++        {
++            const css::uno::Reference< css::frame::XModel3 > xDocument = xWeakDocument.get();
++            if (xDocument.is())
++                implts_registerDocument(xDocument);
++        }
++        catch (const css::uno::Exception&)
++        {
++            // a document closed meanwhile: nothing to protect any more
++        }
++    }
++}
++
+ IMPL_LINK_NOARG(AutoRecovery, implts_asyncDispatch, LinkParamNone*, void)
+ {
+     DispatchParams aParams;
+@@ -2669,7 +2711,24 @@ void AutoRecovery::implts_registerDocument(const css::uno::Reference< css::frame
+         aNew.DocumentState |= DocState::Modified;
+     }
+ 
+-    aCacheLock.lock(LOCK_FOR_CACHE_ADD_REMOVE);
++    // HST Office: a save pass iterates the cache and lets the office run while it stores a document; a document
++    // announced meanwhile (its OnNew/OnLoad is posted to an idle) cannot be added then, and the exception of the
++    // cache lock dropped its only registration: AutoSave never stored it, and a crash lost it. Register it once
++    // the pass is over.
++    try
++    {
++        aCacheLock.lock(LOCK_FOR_CACHE_ADD_REMOVE);
++    }
++    catch (const css::uno::RuntimeException&)
++    {
++        {
++            osl::MutexGuard g(cppu::WeakComponentImplHelperBase::rBHelper.rMutex);
++            m_lHstPendingRegistrations.push_back(xDocument);
++        }
++        SolarMutexGuard g;
++        m_aHstRegisterTimer.Start();
++        return;
++    }
+ 
+     AutoRecovery::TDocumentInfo aInfo;
+     /* SAFE */ {
