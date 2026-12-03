@@ -35,6 +35,7 @@
 <tr><td><code>DOCSO(số; [cách_đọc])</code></td><td><code>=DOCSO(105)</code></td><td>Một trăm lẻ năm</td></tr>
 <tr><td></td><td><code>=DOCSO(-2,5)</code></td><td>Âm hai phẩy năm</td></tr>
 <tr><td><code>DOCTIEN(số_tiền; [đơn_vị]; [đơn_vị_lẻ]; [cách_đọc])</code></td><td><code>=DOCTIEN(10000000)</code></td><td>Mười triệu đồng</td></tr>
+<tr><td></td><td><code>=DOCTIEN(A1)&amp;" chẵn"</code> (A1 = 1500000)</td><td>Một triệu năm trăm nghìn đồng chẵn</td></tr>
 <tr><td></td><td><code>=DOCTIEN(1500,75)</code></td><td>Một nghìn năm trăm lẻ một đồng</td></tr>
 <tr><td></td><td><code>=DOCTIEN(1500,75; "đồng"; "xu")</code></td><td>Một nghìn năm trăm đồng bảy mươi lăm xu</td></tr>
 <tr><td></td><td><code>=DOCTIEN(12,5; "dollar"; "cent"; "en")</code></td><td>Twelve dollars and fifty cents</td></tr>
@@ -49,6 +50,7 @@
   <li>Mặc định đọc “nghìn”, “lẻ” và “bốn”: 1.005 là “Một nghìn không trăm lẻ năm”, 24 là “Hai mươi bốn”. Đối số <code>cách_đọc</code> nhận một hoặc vài từ: <code>"ngàn"</code>, <code>"linh"</code>, <code>"tư"</code> (hai mươi tư) và <code>"en"</code> (đọc tiếng Anh), ví dụ <code>=DOCSO(1005; "ngàn linh")</code>.</li>
   <li>DOCTIEN mặc định chỉ đọc tới “đồng”, không đọc phần “xu”: số lẻ dưới một đồng được làm tròn tới đồng gần nhất, từ 0,5 trở lên làm tròn lên (1.000,4 đọc “Một nghìn đồng”, 1.000,5 đọc “Một nghìn không trăm lẻ một đồng”; số âm làm tròn tương tự, −0,5 đọc “Âm một đồng”). Kết quả kết thúc ở “đồng”, không thêm chữ “chẵn” (từ HST Office 1.0.5).</li>
   <li>Muốn đọc phần lẻ, ghi tên đơn vị lẻ ở đối số <code>đơn_vị_lẻ</code>, ví dụ <code>=DOCTIEN(A1; "đồng"; "xu")</code>: hai chữ số thập phân được đọc thành “xu”. Khi đọc tiếng Anh (<code>"en"</code>), mặc định vẫn đọc “dollar” và “cent”.</li>
+  <li>Hàm không còn thêm chữ “chẵn”. Muốn có chữ “chẵn” ở cuối, nối vào kết quả: <code>=DOCTIEN(A1)&amp;" chẵn"</code>, hoặc chỉ thêm khi số tiền không có phần lẻ: <code>=DOCTIEN(A1)&amp;IF(A1=INT(A1); " chẵn"; "")</code>. <code>=VND(A1)&amp;" chẵn"</code> làm tương tự. Dùng dấu <code>,</code> thay cho <code>;</code> nếu bảng tính của bạn đặt dấu phân cách đối số là dấu phẩy.</li>
   <li>Các bảng tính đã ghi <code>=DOCTIEN(A1; "đồng"; "xu")</code> vẫn đọc phần “xu” như trước. Ô chỉ ghi <code>=DOCTIEN(A1)</code> nay đọc tròn tới đồng, không còn phần “xu”.</li>
   <li>Bảng tính có <em>mặc định của tệp</em> (đặt bằng hộp thoại Đọc số thành chữ, xem bên dưới): đối số nào bỏ trống thì DOCSO, DOCTIEN dùng mặc định của tệp, ví dụ tệp đặt “đồng”, “xu” thì <code>=DOCTIEN(A1)</code> đọc cả phần “xu”. Đối số ghi trong hàm luôn được dùng. Mặc định riêng của bạn (trong Tùy chọn) không ảnh hưởng tới hàm, nên một tệp đọc giống nhau trên mọi máy. Đổi mặc định của tệp ngoài hộp thoại (Tệp tin → Thuộc tính) thì bấm <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd> để tính lại.</li>
   <li>Số có hơn 15 chữ số phần nguyên báo lỗi thay vì đọc sai: bảng tính không lưu chính xác số lớn như vậy.</li>
