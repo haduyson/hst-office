@@ -337,9 +337,13 @@ def new_tab_from_plus(office, args, keys):
         time.sleep(0.5)
     time.sleep(4)
     title = current(office).Title
+    after, deadline = writer_windows(office, args.display), time.time() + 10
+    while after != [title] and time.time() < deadline:  # the window of the tab left is hidden when idle
+        time.sleep(0.5)
+        after = writer_windows(office, args.display)
     record("plus: a new Writer document is the shown tab of the same window",
-           "B.docx" not in title and writer_windows(office, args.display) == [title] and len(before) == 1,
-           "%s; windows before %s" % (title, before))
+           "B.docx" not in title and after == [title] and len(before) == 1,
+           "%s; windows before %s, after %s" % (title, before, after))
     selected = ribbon_state(current(office))[0]
     record("plus: the new tab shows the ribbon tab %s" % common.INSERT, selected == [common.INSERT],
            "%s: %s" % (title, selected))
@@ -351,6 +355,8 @@ def office_window(office, args, keys, folder):
     """The office started with its Start Center (an HST Office window): Writer A2, Writer B2 and Sheets C opened from
     it are its tabs."""
     import uno
+    # Xvfb has no window manager: the keyboard follows the pointer, which the Writer scenario left off its windows
+    xdo(args.display, "mousemove", str(SCREEN[0] // 2), str(SCREEN[1] // 2))
     desktop = office.desktop()
     for name, bold, size in (("A", True, 14.0), ("B", False, 11.0)):
         source = os.path.join(folder, "tai-lieu-%s.docx" % name)
