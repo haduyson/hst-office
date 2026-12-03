@@ -80,8 +80,9 @@ def run(args):
             elif hasattr(doc, "getSheets"):
                 doc.getSheets().getByIndex(0).getCellByPosition(0, 0).setString(f"Bảng chưa lưu {number}")
         before = documents(office)
+        # the list of mapped windows can still change for a moment after the fifth frame exists: wait for it
         c.check("before the crash: two HST Writer windows and one HST Sheets window with two tabs",
-                len(c.windows()) == 4 and len(before) == 4, repr(c.windows()))
+                c.wait(lambda: len(c.windows()) == 4, 10) and len(before) == 4, repr(c.windows()))
         office.set_config(MISC, "DocumentTabsCalc", False)  # not applied to the open windows
         office.set_config("/org.openoffice.Office.Recovery/AutoSave", "TimeIntervall", 1)
         time.sleep(75)  # adaptive autorecovery skips documents changed less than one interval ago
