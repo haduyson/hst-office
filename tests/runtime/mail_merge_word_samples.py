@@ -190,6 +190,6 @@ def write_all(folder, source_path=None, keep_blank_lines=False):
     os.makedirs(folder, exist_ok=True)
     write_xlsx(os.path.join(folder, XLSX))
     write_csv(os.path.join(folder, CSV))
-    write_docx(os.path.join(folder, DOCX), source_path or "C:\\Users\\vanthu\\Documents\\Tron thu\\" + XLSX,
+    write_docx(os.path.join(folder, DOCX), source_path or "C:\\Tron thu\\" + XLSX,
                keep_blank_lines=keep_blank_lines)
     return os.path.join(folder, DOCX)
