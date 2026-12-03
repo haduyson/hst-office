@@ -9,6 +9,7 @@ maximized HST Writer window; A shows the ribbon tab "Chèn", then "Trang đầu"
 (SendInput, only into a verified office window) must keep the selected ribbon tab, show the Bold state of the new
 document, show the new document within --budget-ms of the key press and show no picture in between that is neither
 the old nor the new one, in the title bar, the ribbon or the document (Desktop Duplication: every presented frame).
+Then the "+" of that window, on "Chèn": the new Writer document is a tab there, on "Chèn".
 Then the HST Office window with Writer A, Writer B and Sheets C as tabs: Sheets shows its own ribbon.
 Ribbon state is read through MSAA (windows-msaa-ribbon.ps1).
 
@@ -175,6 +176,58 @@ def run_switches(office, args, check, label, count, documents, ribbon_tab, patch
     return rows
 
 
+def plus_point(office):
+    """Screen point of the "+" of the shown window's tab strip: the right end of the last drawing on the strip's middle
+    row (the strip is found over UNO accessibility, its pixels read with GetPixel), or None."""
+    import ctypes
+    window = office.desktop.getCurrentFrame().getContainerWindow()
+    strip = next((wg.find_named(window, name) for name in ("Thẻ tài liệu", "Document Tabs")
+                  if wg.find_named(window, name) is not None), None)
+    if strip is None:
+        return None
+    where, size = strip.getLocationOnScreen(), strip.getSize()
+    y = where.Y + size.Height // 2
+    gdi = ctypes.windll.gdi32
+    wg.user32.GetDC.restype = ctypes.c_void_p
+    wg.user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    gdi.GetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+    gdi.GetPixel.restype = ctypes.c_uint32
+    screen = wg.user32.GetDC(None)
+    try:
+        background = gdi.GetPixel(screen, where.X + size.Width - 3, y)
+        for x in range(where.X + size.Width - 4, where.X, -1):
+            if gdi.GetPixel(screen, x, y) != background:
+                return x - 5, y  # inside the horizontal stroke of the "+"
+    finally:
+        wg.user32.ReleaseDC(None, screen)
+    return None
+
+
+def new_tab_from_plus(office, check, out, appearance):
+    """The "+" of a window showing the ribbon tab Chèn: its new Writer document is a tab of that window, on Chèn."""
+    before = office.desktop.getCurrentFrame().Title
+    hwnd = shown_hwnd(office)
+    check("plus: ribbon tab %s selected" % common.INSERT,
+          msaa(office, "-Action", "select-tab", "-Name", common.INSERT).startswith("OK"))
+    office.desktop.getCurrentFrame().getComponentWindow().setFocus()
+    time.sleep(1.5)
+    point = plus_point(office)
+    check("plus: the + of the tab strip found", point is not None, repr(point))
+    if point is None:
+        return
+    wg.click(*point)
+    time.sleep(1)
+    wg.keys("down", "enter", target=hwnd, front=False)  # the first entry: a new Writer document
+    time.sleep(8)
+    after = office.desktop.getCurrentFrame().Title
+    check("plus: a new Writer document is the shown tab of the same window",
+          after != before and "Writer" in after and shown_hwnd(office) == hwnd, "%s -> %s" % (before, after))
+    wg.screenshot(os.path.join(out, "%s-writer-plus-new-tab.png" % appearance), cursor=False)
+    selected = ribbon_state(office)[0]
+    check("plus: the new tab shows the ribbon tab %s" % common.INSERT, selected == [common.INSERT],
+          "%s: %s" % (after, selected))
+
+
 def window_views(office, patches):
     """Views for the shown, maximized office window: ribbon band from the window top to the tab row + commands."""
     hwnd = shown_hwnd(office)
@@ -246,6 +299,7 @@ def main():
                 run_switches(office, args, check, "writer", args.switches, documents, ribbon_tab,
                              (patches, ribbon, document), log, timing)
         wg.screenshot(os.path.join(out, "%s-writer-after.png" % args.appearance))
+        new_tab_from_plus(office, check, out, args.appearance)
         # from the HST Office window (the Start Center of the start): copies of A and B, and Sheets C
         frames = office.desktop.getFrames()
         start = next((frames.getByIndex(i) for i in range(frames.getCount())
