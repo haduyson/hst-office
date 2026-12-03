@@ -3,15 +3,15 @@
 """The Windows Save As dialog asks to replace a file and refuses a read-only file in the office's UI language
 (hst-file-dialog-save-prompts-vi.patch).
 
-Offline checks of the patch text: Windows no longer asks (FOS_OVERWRITEPROMPT, FOS_NOREADONLYRETURN are cleared on the
-save dialog only), OnFileOk asks instead with the same outcome (No and the read-only refusal keep the dialog open),
-and every new string has its Vietnamese text. The dialog itself is checked by hand on Windows."""
+Offline checks of the patch text: OnOverwrite, which Windows calls before its own replace question and before its
+read-only check, asks instead with the same outcome (No and the read-only refusal keep the dialog open), the dialog's
+options are unchanged, and every new string has its Vietnamese text. The dialog itself is checked on Windows."""
 import os
 import re
 import unittest
 
 from _paths import ROOT
-from patch_sections import added, after, removed
+from patch_sections import added, after, sections
 
 PATCH = "hst-file-dialog-save-prompts-vi.patch"
 HANDLER = "fpicker/source/win32/VistaFilePickerEventHandler.cxx"
@@ -36,27 +36,25 @@ class FileDialogSavePrompts(unittest.TestCase):
         self.assertIn(PATCH, names)
         self.assertGreater(names.index(PATCH), names.index("hst-read-only-toggle.patch"))
 
-    def test_windows_no_longer_asks_in_its_language(self):
-        code = added(PATCH, IMPL)
-        self.assertIn("impl_sta_InitDialog(rRequest, FOS_FILEMUSTEXIST);", code)
-        self.assertIn("nFlags & ~(FOS_OVERWRITEPROMPT | FOS_NOREADONLYRETURN)", code)
-        self.assertIn("FOS_FILEMUSTEXIST | FOS_OVERWRITEPROMPT", removed(PATCH, IMPL))
-        # only the save dialog: the line that goes is the save dialog's, the open dialog keeps its flags
-        self.assertEqual(removed(PATCH, IMPL).count("impl_sta_InitDialog"), 1)
-        self.assertIn("TDialogImpl<IFileSaveDialog, CLSID_FileSaveDialog>", after(PATCH, IMPL))
+    def test_dialog_options_are_unchanged(self):
+        # Windows keeps calling OnOverwrite only with FOS_OVERWRITEPROMPT, so the dialog's options stay as they were
+        self.assertNotIn(IMPL, sections(PATCH))
+        self.assertNotIn("SetOptions", added(PATCH, HANDLER))
 
-    def test_on_file_ok_asks_with_the_same_outcome(self):
+    def test_on_overwrite_asks_with_the_same_outcome(self):
         code = added(PATCH, HANDLER)
-        body = code.split("VistaFilePickerEventHandler::OnFileOk(IFileDialog* pDialog)")[1]
-        # open and folder dialogs, and a new file, are accepted as before
-        self.assertIn("IFileSaveDialog* pSave", body)
-        self.assertIn("return E_NOTIMPL; // the open and folder dialogs", body)
-        self.assertIn("nAttributes == INVALID_FILE_ATTRIBUTES", body)
+        self.assertIn("return E_NOTIMPL;", after(PATCH, HANDLER).split("::OnFileOk(")[1][:80])
+        body = code.split("VistaFilePickerEventHandler::OnOverwrite(")[1]
+        # an item that is not a file is left to Windows
+        self.assertIn("*pResponse = FDEOR_DEFAULT;", body)
+        self.assertLess(body.index("FDEOR_DEFAULT"), body.index("lcl_hstAskYesNo"))
         # replace question first, then the read-only refusal, as Windows; both keep the dialog open
         ask = body.index("STR_HST_FILEDLG_CONFIRM_SAVE_AS")
         refuse = body.index("FILE_ATTRIBUTE_READONLY")
         self.assertLess(ask, refuse)
-        self.assertEqual(body.count("return S_FALSE;"), 2)
+        self.assertEqual(body.count("*pResponse = FDEOR_REFUSE;"), 2)
+        self.assertEqual(body.count("*pResponse = FDEOR_ACCEPT;"), 1)
+        self.assertGreater(body.index("FDEOR_ACCEPT"), refuse)
         self.assertIn('STR_SVT_ALREADYEXISTOVERWRITE).replaceAll("$filename$", aName)', body)
         # No is the default button, and the buttons are renamed in the UI language
         self.assertIn("MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2", code)
