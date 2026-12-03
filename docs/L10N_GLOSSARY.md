@@ -85,7 +85,8 @@ không trùng nút "Thu phóng" (co bản in, `.uno:PrintScaleMenu`) cạnh nó 
 "Thu phóng".
 
 Bookmark: "Đánh dấu trang" ở mọi nơi (quyết định của chủ dự án 13/11/2026 15:12; thay "Liên kết lưu", "Dấu trang", "Thẻ
-đánh dấu"; "Chèn đánh dấu trang", "Đi tới đánh dấu trang"). Dấu trang của cơ sở dữ liệu (vị trí dòng) giữ nguyên. Tên quen bằng tiếng Anh ("pivot", "freeze", "vlookup", "word count", "margin") là từ khóa ẩn của Tìm
+đánh dấu"; "Chèn đánh dấu trang", "Đi tới đánh dấu trang"). Dấu trang của cơ sở dữ liệu (vị trí dòng) giữ nguyên. Tên quen bằng tiếng Anh ("pivot", "freeze", "vlookup", "word count", "margin", tên nút ribbon thông dụng như "bold",
+"align left", "page break") và cách gọi thường ngày ("in đậm", "canh giữa", "chèn ngày") là từ khóa ẩn của Tìm
 tính năng ([`FeatureSearch.xcu`](../extensions/hst-vietnamese-tools/FeatureSearch.xcu)), không hiện trên nhãn. Nhãn và trang
 hướng dẫn không ghi tên sản phẩm của hãng khác.
 
