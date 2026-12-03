@@ -720,17 +720,19 @@ is centred on its capitals.
              return;
 --- a/sfx2/source/startcenter/hststartcenterwindow.cxx
 +++ b/sfx2/source/startcenter/hststartcenterwindow.cxx
-@@ -39,6 +39,9 @@
+@@ -39,6 +39,11 @@
  #include <i18nlangtag/languagetag.hxx>
  #include <vcl/svapp.hxx>
  #include <vcl/uitest/uiobject.hxx>
 +#include <tools/mapunit.hxx>
 +#include <vcl/mapmod.hxx>
 +#include <vcl/virdev.hxx>
++#include <vcl/wall.hxx>
++#include <vcl/BitmapReadAccess.hxx>
  #include <vcl/weld/Builder.hxx>
  #include <vcl/weld/Container.hxx>
  #include <vcl/weld/Entry.hxx>
-@@ -434,8 +437,42 @@
+@@ -434,8 +439,68 @@
                                            1, static_cast<tools::Long>(aFont.GetFontSize().Height() * fFont + 0.5))));
          mxSearch->set_font(aFont);
          mfSearchFont = fFont;
@@ -745,19 +747,45 @@ is centred on its capitals.
 +        // centres the band from the baseline to the capitals' top, as the canvas centres its text.
 +        mbSearchInkMeasured = true;
 +        mnSearchLine = 0;
-+        // measured in pixels with the font at its pixel size, as the entry draws it (a point is a
-+        // third more than a pixel: measuring in points misplaces the ink by up to a pixel)
++        // The ink of an "H" drawn as the entry draws its text (its font at its pixel size, its
++        // colours, a line from the top): the rows that stand out from the field by a third of the
++        // text's contrast or more. The outline's bounds are not that on Windows: hinting puts the
++        // drawn capitals up to a pixel from them, by an amount that grows with the size.
 +        ScopedVclPtrInstance<VirtualDevice> xDev(*mxSearchHost->GetOutDev());
 +        xDev->SetMapMode(MapMode(MapUnit::MapPoint));
 +        vcl::Font aFont(mxSearch->get_font());
 +        aFont.SetFontSize(xDev->LogicToPixel(aFont.GetFontSize()));
 +        xDev->SetMapMode(MapMode(MapUnit::MapPixel));
 +        xDev->SetFont(aFont);
-+        tools::Rectangle aInk;
-+        if (xDev->GetTextBoundRect(aInk, u"H"_ustr) && !aInk.IsEmpty())
++        const tools::Long nLine = xDev->GetTextHeight();
++        const Size aSize(xDev->GetTextWidth(u"H"_ustr) + 4, nLine);
++        const Color aField = ::hst::design::GetPalette(GetSettings().GetStyleSettings()).aCard;
++        const Color aText = GetSettings().GetStyleSettings().GetFieldTextColor();
++        if (nLine > 0 && xDev->SetOutputSizePixel(aSize))
 +        {
-+            mnSearchLine = xDev->GetTextHeight();
-+            mfSearchInkCentre = (aInk.Top() + aInk.Bottom() + 1) / 2.0;
++            xDev->SetBackground(Wallpaper(aField));
++            xDev->Erase();
++            xDev->SetTextColor(aText);
++            xDev->DrawText(Point(2, 0), u"H"_ustr);
++            const Bitmap aDrawn = xDev->GetBitmap(Point(), aSize);
++            BitmapScopedReadAccess pDrawn(aDrawn);
++            const int nField = aField.GetLuminance();
++            const int nInk = std::max(1, std::abs(int(aText.GetLuminance()) - nField) / 3);
++            tools::Long nTop = -1, nBottom = -1;
++            for (tools::Long y = 0; pDrawn && y < aSize.Height(); ++y)
++                for (tools::Long x = 0; x < aSize.Width(); ++x)
++                    if (std::abs(int(pDrawn->GetColor(y, x).GetLuminance()) - nField) >= nInk)
++                    {
++                        if (nTop < 0)
++                            nTop = y;
++                        nBottom = y;
++                        break;
++                    }
++            if (nTop >= 0)
++            {
++                mnSearchLine = nLine;
++                mfSearchInkCentre = (nTop + nBottom + 1) / 2.0;
++            }
 +        }
 +    }
 +    // the entry fills its slot and puts its line at (height - line) / 2, whole pixels; the slot
