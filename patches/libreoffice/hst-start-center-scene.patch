@@ -2139,7 +2139,7 @@ HST Office: the Start Center drawn as a retained scene, the same way on Windows,
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- /dev/null
 +++ b/vcl/source/hst/scene/scene-painter.cxx
-@@ -0,0 +1,537 @@
+@@ -0,0 +1,538 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -2178,11 +2178,7 @@ HST Office: the Start Center drawn as a retained scene, the same way on Windows,
 +#include <numbers>
 +
 +#ifdef MACOSX
-+namespace sal::aqua
-+{
-+// the backing scale of the windows (vcl/inc/quartz/salgdi.h, whose other declarations need Objective-C)
-+float getWindowScaling();
-+}
++#include <salgdi.hxx>
 +#endif
 +
 +namespace hst::scene
@@ -2653,10 +2649,15 @@ HST Office: the Start Center drawn as a retained scene, the same way on Windows,
 +{
 +    if (fScale <= 0)
 +    {
-+#ifdef MACOSX
-+        fScale = rDev.GetOutDevType() == OUTDEV_WINDOW ? std::max(1.0f, sal::aqua::getWindowScaling()) : 1.0;
-+#else
 +        fScale = 1.0;
++#ifdef MACOSX
++        // the windows' backing scale, through the graphics' virtual interface: the function behind it
++        // lives in the macOS backend, not in this library
++        double fSurface = 1.0;
++        if (rDev.GetOutDevType() == OUTDEV_WINDOW)
++            if (const SalGraphics* pGraphics = rDev.GetGraphics();
++                pGraphics && pGraphics->ShouldDownscaleIconsAtSurface(fSurface))
++                fScale = std::max(1.0, fSurface);
 +#endif
 +    }
 +    const tools::Rectangle aDevice(Point(0, 0), rDev.GetOutputSizePixel());
