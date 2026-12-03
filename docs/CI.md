@@ -281,6 +281,40 @@ make + MSI 666 s) và thêm khoảng 1 phút kéo MSI về. HST5 build đủ l�
 fetch 10,5 phút, configure 2 phút, make 80,5 phút (chậm hơn HST4 vì CPU 2,4 GHz). Ổ D: của HST5 cần ~45 GB cho một
 slot mới.
 
+#### Máy thử giao diện HST3, HST5: khoá console
+
+Kiểm thử giao diện trên Windows thật (`tests/realwin/remote.py <máy> ui ...`) chỉ chạy trên HST3 và HST5; HST1 và
+HST4 không dùng cho việc này. Mỗi máy chỉ có một phiên console, nên tác tử nào điều khiển giao diện cũng phải giữ khoá
+console trong suốt lượt chạy, qua [console_lock.py](../tests/realwin/console_lock.py):
+
+```bash
+python3 tests/realwin/console_lock.py status hst5                 # ai đang giữ khoá, từ lúc nào
+python3 tests/realwin/console_lock.py run hst3 <tên-tác-tử> 30m -- \
+    python3 tests/realwin/remote.py hst3 ui 'C:\hst-test\run.cmd' --timeout 900
+python3 tests/realwin/console_lock.py acquire hst5 <tên-tác-tử> 1h  # giữ khoá qua nhiều lệnh...
+python3 tests/realwin/console_lock.py release hst5 <tên-tác-tử>     # ...và tự nhả khi xong
+```
+
+Quy ước (chủ dự án duyệt 03/12/2026, sau hai sự cố ngày 02/12: một lượt chạy giao diện trên HST5 không giữ khoá, và
+một tác tử ghi đè khoá console của HST3 vì lệnh kiểm tra khoá viết sai):
+
+- Không lấy được khoá trong thời gian chờ thì **dừng**, không chạy gì (mã thoát 4); không bao giờ chạy tiếp khi
+  không có khoá.
+- Khoá là `C:\hst-test\console-lock.txt` (nội dung `<tên> <thời điểm>`), tạo nguyên tử bằng
+  [hst-console-lock.ps1](../tests/realwin/hst-console-lock.ps1) (`CreateNew`, không bao giờ ghi đè). Trên HST5,
+  console dùng chung với dự án hst-office-ba nên script lấy thêm khoá desktop của dự án đó (`desktop-lock.ps1`,
+  đường dẫn trong `HST_DESKTOP_LOCK_PS1`, mặc định `/root/tester-hst4/desktop-lock.ps1`) sau khoá console; khoá
+  desktop bận thì trả khoá console rồi thử lại. `desktop-lock.ps1` tự xoá khoá desktop cũ hơn 45 phút ngay trong
+  `acquire`, nên khi khoá desktop của người khác đã quá 40 phút, script không gọi `acquire` mà chỉ chờ.
+- `run` luôn nhả khoá khi lệnh xong, lỗi, không khởi động được hay khi script nhận SIGINT/SIGTERM/SIGHUP (lệnh con
+  nhận cùng tín hiệu); mã thoát là mã của lệnh, hoặc 128 + số tín hiệu.
+- Chỉ nhả khoá của chính mình: `release` với tên khác bị từ chối (mã 5) và không đụng tới khoá. Khoá giữ quá 2 giờ
+  chỉ bị cảnh báo, không bao giờ bị tự xoá; hỏi tác tử đang giữ hoặc chủ dự án.
+- Tên tác tử gồm `[A-Za-z0-9._-]`, tối đa 64 ký tự. Hai tiến trình cùng tên cũng không giữ chung được khoá.
+
+Kiểm thử tự động không cần máy thật: `HST_CONSOLE_LOCK_SIMULATE=<thư mục>` thay máy thử bằng tệp khoá cục bộ trả lời
+giống hệt script PowerShell ([test_console_lock.py](../tests/unit/test_console_lock.py), chạy trong `ci-quality.sh`).
+
 [build-macos.sh](../scripts/build-macos.sh) (chỉ kiểm kê, không dùng trong CI; CI dùng `scripts/macos/`, xem mục [macOS](#macos)) nhận `--arch arm64|x86_64`, in lệnh từ
 [arm64](../build-config/macos-arm64.conf) hoặc [x86_64](../build-config/macos-x86_64.conf).
 Script kiểm tra host đúng kiến trúc, Xcode từ 14.3, SDK từ 13.3 và công cụ đóng
