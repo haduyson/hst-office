@@ -7,7 +7,9 @@ Usage: scripts/patches/check-ribbon-v3-parity.py --tree DIR      (a tree with th
 
 The four notebookbar.ui files of DIR are compared with themselves before hst-ribbon-v3-ui.patch (the patch reversed in
 a temporary copy): every command item (action-name) and every menu item must still be there, and the only added
-commands are ADDED, the owner's additions to the locked design. Exit 1 on any difference.
+commands are ADDED, the owner's additions to the locked design. Later patches that change the design
+(LATER_PATCHES, data/ribbon/ribbon-v3-later.json) are reversed first, so the comparison is that of
+hst-ribbon-v3-ui.patch alone; they may move commands too, never drop one. Exit 1 on any difference.
 """
 import argparse
 import collections
@@ -41,6 +43,37 @@ ADDED = {"writer": {"org.hst.office.vi:ChemFormula": 1, **FORMULAS, **AI, **WRIT
          "slides": {"org.hst.office.vi:ChemFormula": 1, **FORMULAS, **AI, **VIEW_READ_ONLY},
          "draw": {"org.hst.office.vi:ChemFormula": 1, **FORMULAS, **AI}}
 MENU_ITEMS = ("GtkMenuItem", "GtkCheckMenuItem", "GtkRadioMenuItem")
+# later patches of the series that change the design of the ribbons' .ui files, newest last
+LATER_PATCHES = ("hst-sheets-developer-views.patch",)
+
+
+def ui_sections(patch, names):
+    """The file sections of a patch that change one of names (paths without a/ b/), as one patch text."""
+    with open(patch, encoding="utf-8") as handle:
+        text = handle.read()
+    sections, keep, current = [], False, []
+    for line in text.splitlines(keepends=True):
+        if line.startswith("--- "):
+            if keep:
+                sections.append("".join(current))
+            current, keep = [line], False
+        elif line.startswith("+++ ") and current:
+            current.append(line)
+            keep = line[4:].split("\t")[0].strip().removeprefix("b/") in names
+        elif current:
+            current.append(line)
+    if keep:
+        sections.append("".join(current))
+    return "".join(sections)
+
+
+def reverse(text, directory):
+    """Reverses a patch text in directory: the patch tool's output, empty when it reversed cleanly."""
+    done = subprocess.run(["patch", "-R", "-p1", "-s", "--fuzz=0", "-d", directory], input=text,
+                          capture_output=True, text=True)
+    if not done.returncode:
+        return ""
+    return done.stdout.strip() or done.stderr.strip() or f"patch exited {done.returncode}"
 
 
 def inventory(path):
@@ -55,21 +88,44 @@ def inventory(path):
     return commands, menus
 
 
-def check(tree, patch=PATCH):
+def replaced(app):
+    """The commands that data/ribbon/ribbon-v3-later.json's items_replace takes off app's ribbon on purpose."""
+    import collections
+    import json
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "ribbon",
+                           "ribbon-v3-later.json"), encoding="utf-8") as handle:
+        change = json.load(handle).get("apps", {}).get(app, {})
+    return collections.Counter(".uno:" + old for groups in change.get("items_replace", {}).values()
+                               for items in groups.values() for old in items)
+
+
+def check(tree, patch=PATCH, later=LATER_PATCHES):
     """[(app, message)] differences, and {app: (commands before, after)}."""
     problems, counts = [], {}
-    with tempfile.TemporaryDirectory() as before:
-        for rel in v3.UI_FILES.values():
-            os.makedirs(os.path.dirname(os.path.join(before, rel)), exist_ok=True)
-            shutil.copy(os.path.join(tree, rel), os.path.join(before, rel))
+    names = set(v3.UI_FILES.values())
+    with tempfile.TemporaryDirectory() as after, tempfile.TemporaryDirectory() as before:
+        for rel in names:
+            for root in (after, before):
+                os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                shutil.copy(os.path.join(tree, rel), os.path.join(root, rel))
+        # the tree as hst-ribbon-v3-ui.patch left it: the later design changes reversed, newest first
+        for name in reversed(later):
+            text = ui_sections(os.path.join(os.path.dirname(patch), name), names)
+            for root in (after, before):
+                failed = reverse(text, root) if text else ""
+                if failed:
+                    return [("-", f"{name} does not reverse on the tree: {failed}")], {}
         with open(patch, encoding="utf-8") as handle:
-            reverse = subprocess.run(["patch", "-R", "-p1", "-s", "--fuzz=0", "-d", before], stdin=handle,
-                                     capture_output=True, text=True)
-        if reverse.returncode:
-            return [("-", f"{os.path.basename(patch)} does not reverse on the tree: {reverse.stdout.strip()}")], {}
+            failed = reverse(handle.read(), before)
+        if failed:
+            return [("-", f"{os.path.basename(patch)} does not reverse on the tree: {failed}")], {}
         for app, rel in v3.UI_FILES.items():
             old, old_menus = inventory(os.path.join(before, rel))
-            new, new_menus = inventory(os.path.join(tree, rel))
+            new, new_menus = inventory(os.path.join(after, rel))
+            final, _ = inventory(os.path.join(tree, rel))
+            lost = new - final - replaced(app)
+            if lost:
+                problems.append((app, f"commands lost by the later design changes: {dict(lost)}"))
             lost, gained = old - new, new - old
             if lost:
                 problems.append((app, f"commands lost: {dict(lost)}"))
