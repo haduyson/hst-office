@@ -131,7 +131,7 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
  #include <vcl/svapp.hxx>
  #include <vcl/uitest/uiobject.hxx>
  #include <vcl/vclevent.hxx>
-@@ -347,6 +349,36 @@
+@@ -347,6 +349,37 @@
      std::unique_ptr<UIObject> mxRoot;
  };
  
@@ -145,6 +145,7 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
 +    CPPUNIT_ASSERT(pSystem);
 +    MenuBar* pMenuBar = pSystem->GetMenuBar();
 +    CPPUNIT_ASSERT_MESSAGE("the frame has its menu bar", pMenuBar);
++    CPPUNIT_ASSERT_GREATER(sal_uInt16(0), pMenuBar->GetItemCount());
 +    CPPUNIT_ASSERT(!pMenuBar->IsDisplayable());
 +
 +    canvas()->GrabFocus();
@@ -533,7 +534,7 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
      if (mxDropTarget.is() && mxDropListener.is())
      {
          try
-@@ -419,6 +440,90 @@
+@@ -419,6 +440,91 @@
      vcl::Window::Resize();
      if (mxCanvas)
          mxCanvas->SetPosSizePixel(Point(0, 0), GetOutputSizePixel());
@@ -557,7 +558,8 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
 +{
 +    SystemWindow* pSystem = GetSystemWindow();
 +    MenuBar* pMenuBar = pSystem ? pSystem->GetMenuBar() : nullptr;
-+    if (!pMenuBar || pMenuBar->IsDisplayable())
++    // an empty menu bar has nothing to show (and nothing for the key to highlight)
++    if (!pMenuBar || pMenuBar->IsDisplayable() || !pMenuBar->GetItemCount())
 +        return;
 +    mbMenuShown = true;
 +    pMenuBar->SetDisplayable(true);
@@ -624,7 +626,7 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
  }
  
  void HstStartCenterWindow::PlaceChildren()
-@@ -530,6 +635,9 @@
+@@ -530,6 +636,9 @@
      uno::Reference<frame::XFramesSupplier> xFrames(mxDesktop, uno::UNO_QUERY);
      if (xFrames.is())
          xFrames->setActiveFrame(mxFrame);
@@ -634,7 +636,7 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
  }
  
  void HstStartCenterWindow::Dispatch(const OUString& rURL, const OUString& rTarget, bool bViaFrame,
-@@ -762,9 +870,20 @@
+@@ -762,9 +871,20 @@
  
  bool HstStartCenterWindow::PreNotify(NotifyEvent& rNEvt)
  {
