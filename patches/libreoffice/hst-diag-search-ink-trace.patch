@@ -1,0 +1,47 @@
+Diagnostic only, never merged: HST_SCENE_TRACE=<file> logs how the Start Center measures and places its search text.
+
+--- a/sfx2/source/startcenter/hststartcenterwindow.cxx
++++ b/sfx2/source/startcenter/hststartcenterwindow.cxx
+@@ -42,6 +42,8 @@
+ #include <tools/mapunit.hxx>
+ #include <vcl/mapmod.hxx>
+ #include <vcl/virdev.hxx>
++#include <cstdio>
++#include <cstdlib>
+ #include <vcl/wall.hxx>
+ #include <vcl/BitmapReadAccess.hxx>
+ #include <vcl/weld/Builder.hxx>
+@@ -483,6 +485,18 @@
+                         nBottom = y;
+                         break;
+                     }
++            if (const char* pPath = std::getenv("HST_SCENE_TRACE"))
++                if (FILE* pFile = std::fopen(pPath, "a"))
++                {
++                    tools::Rectangle aOutline;
++                    xDev->GetTextBoundRect(aOutline, u"H"_ustr);
++                    std::fprintf(pFile,
++                                 "searchink font_px=%ld line=%ld outline=%ld..%ld drawn=%ld..%ld dpi=%d/%d host_dpi=%d\n",
++                                 long(aFont.GetFontSize().Height()), long(nLine), long(aOutline.Top()),
++                                 long(aOutline.Bottom()), long(nTop), long(nBottom), int(xDev->GetDPIY()),
++                                 int(xDev->GetDPIScalePercentage()), int(mxSearchHost->GetOutDev()->GetDPIY()));
++                    std::fclose(pFile);
++                }
+             if (nTop >= 0)
+             {
+                 mnSearchLine = nLine;
+@@ -500,6 +514,14 @@
+         const double fField = L.aSearch.Top() + L.aSearch.GetHeight() / 2.0;
+         nShift = static_cast<tools::Long>(std::lround(fField - fInk));
+     }
++    if (const char* pPath = std::getenv("HST_SCENE_TRACE"))
++        if (FILE* pFile = std::fopen(pPath, "a"))
++        {
++            std::fprintf(pFile, "searchplace field=%ld+%ld slot=%ld+%ld line=%ld inkcentre=%.2f shift=%ld\n",
++                         long(L.aSearch.Top()), long(L.aSearch.GetHeight()), long(L.aSearchText.Top()),
++                         long(L.aSearchText.GetHeight()), long(mnSearchLine), mfSearchInkCentre, long(nShift));
++            std::fclose(pFile);
++        }
+     mxSearchHost->SetPosSizePixel(L.aSearchText.TopLeft() + Point(0, nShift), L.aSearchText.GetSize());
+     // the pinned files have their own card again once the window is wide enough
+     if (L.bShowRight && mxCanvas->GetModel().bPinnedOnly)
