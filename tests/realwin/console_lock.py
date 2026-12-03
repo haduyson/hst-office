@@ -6,23 +6,24 @@ machines holds this lock for the whole run; when it cannot get it, it stops and 
 
   console_lock.py acquire HOST OWNER [WAIT]   take the lock, waiting up to WAIT (default 30m; 90s, 10m, 1h, 0 = once)
   console_lock.py run HOST OWNER [WAIT] -- COMMAND...
-                                              take the lock, run COMMAND locally (for example
-                                              `tests/realwin/remote.py HOST ui ...`), release it afterwards even when
-                                              COMMAND fails or this process gets SIGINT/SIGTERM/SIGHUP
+                                              take the lock, run COMMAND locally (for example `remote.py HOST ui ...`),
+                                              release it afterwards even when COMMAND fails or this process gets
+                                              SIGINT/SIGTERM/SIGHUP
+  console_lock.py refresh HOST OWNER          after `acquire`: touch the HST5 desktop lock, at least every 10 minutes
   console_lock.py release HOST OWNER          release locks held by OWNER (never anybody else's)
   console_lock.py status HOST                 who holds the locks and since when
 
 HOST is hst3 or hst5 (HST1 and HST4 are not GUI test machines for this project). OWNER is the agent name,
 [A-Za-z0-9._-], up to 64 characters. The lock is C:\\hst-test\\console-lock.txt, created atomically by
 hst-console-lock.ps1. On HST5, whose console is shared with the hst-office-ba project, the desktop lock of that project
-(`desktop-lock.ps1`, path in HST_DESKTOP_LOCK_PS1) is taken as well, after the console lock; when it is busy the
-console lock is given back and both are retried; another owner's desktop lock older than 40 minutes is left alone
-(desktop-lock.ps1 itself would delete it past 45). A lock older than 2 hours is reported as stale but never removed.
+(desktop-lock.ps1 next to this file, or HST_DESKTOP_LOCK_PS1) is taken as well, after the console lock; when it is busy
+the console lock is given back and both are retried. `run` refreshes the desktop lock every 10 minutes while COMMAND
+runs. A lock older than 2 hours (desktop: not refreshed for 2 hours) is reported as stale but never removed.
 
-Exit codes: 0 done; 2 usage; 4 lock not acquired within WAIT (nothing ran); 5 release refused or failed;
+Exit codes: 0 done; 2 usage; 4 lock not acquired within WAIT (nothing ran); 5 release or refresh refused or failed;
 `run` otherwise returns the exit code of COMMAND (128 + signal number when interrupted).
 HST_CONSOLE_LOCK_SIMULATE=DIR replaces the test PCs by lock files under DIR (dry runs and unit tests);
-HST_CONSOLE_LOCK_POLL_SECONDS sets the retry interval (default 60).
+HST_CONSOLE_LOCK_POLL_SECONDS sets the retry interval (default 60), HST_CONSOLE_LOCK_REFRESH_SECONDS the refresh one.
 """
 import os
 import re
@@ -135,7 +136,7 @@ def run_locked(session, wait_seconds, poll_seconds, command):
         except OSError as error:
             log(f"ERROR cannot start {command[0]}: {error}")
             return 127
-        return child.wait()
+        return session.wait_refreshing(child)
     except Interrupted as stop:
         log(f"{signal.Signals(stop.signum).name} received: stopping and releasing the lock")
         if child is None:
@@ -177,6 +178,9 @@ def main(argv):
         return status(lock_backend, check_host(rest[0]))
     if verb == "release" and len(rest) == 2:
         return release_owner(lock_backend, check_host(rest[0]), check_owner(rest[1]))
+    if verb == "refresh" and len(rest) == 2:  # the desktop lock is the only one that gets refreshed
+        session = LockSession(lock_backend, check_host(rest[0]), check_owner(rest[1]), held_desktop=True)
+        return 0 if session.refresh() else EXIT_RELEASE
     if verb in ("acquire", "run") and len(rest) in (2, 3):
         session = LockSession(lock_backend, check_host(rest[0]), check_owner(rest[1]))
         wait = parse_wait(rest[2] if len(rest) == 3 else DEFAULT_WAIT)

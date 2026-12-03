@@ -2,8 +2,8 @@
 # Copyright (C) 2026 HASON TECH
 """Console lock of the GUI test PCs (tests/realwin/console_lock.py), end to end through the CLI against the simulated
 backend (HST_CONSOLE_LOCK_SIMULATE): duplicate locks are refused, the lock is released when the command fails or is
-interrupted, a wait that runs out exits non-zero without running anything, HST5 also needs the shared desktop lock,
-and stale or foreign locks are reported but never removed."""
+interrupted, a wait that runs out exits non-zero without running anything, HST5 also needs the shared desktop lock
+(test_console_lock_desktop.py), and stale or foreign locks are reported but never removed."""
 import os
 from pathlib import Path
 import signal
@@ -17,7 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "tests/realwin/console_lock.py"
 
 
-class ConsoleLockCliTest(unittest.TestCase):
+class ConsoleLockHarness(unittest.TestCase):
+    """CLI runner against a fresh simulated pair of test PCs; holds no tests itself."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -40,6 +42,8 @@ class ConsoleLockCliTest(unittest.TestCase):
         path = self.lock_file(host, name)
         return path.read_text().split()[0] if path.exists() else None
 
+
+class ConsoleLockCliTest(ConsoleLockHarness):
     def test_acquire_then_duplicate_is_refused_and_lock_kept(self):
         self.assertEqual(self.cli("acquire", "hst3", "agent-a", "0").returncode, 0)
         second = self.cli("acquire", "hst3", "agent-b", "0")
@@ -106,35 +110,6 @@ class ConsoleLockCliTest(unittest.TestCase):
         self.assertEqual(waiter.wait(timeout=20), 128 + signal.SIGTERM)
         waiter.communicate()
         self.assertEqual(self.holder(), "agent-a")
-
-    def test_hst5_needs_the_desktop_lock_too_and_gives_the_console_back_while_waiting(self):
-        desktop = self.lock_file("hst5", "desktop.lock")
-        desktop.parent.mkdir(parents=True)
-        desktop.write_text(f"codex-ba {time.strftime('%Y-%m-%dT%H:%M:%S')}")
-        busy = self.cli("acquire", "hst5", "agent-a", "1s")
-        self.assertEqual(busy.returncode, 4)
-        self.assertIn("desktop lock (hst-office-ba) not taken", busy.stderr)
-        self.assertIsNone(self.holder("hst5"))
-        self.assertEqual(self.holder("hst5", "desktop.lock"), "codex-ba")
-        desktop.unlink()
-        done = self.cli("run", "hst5", "agent-a", "0", "--", sys.executable, "-c",
-                        f"import sys; sys.exit(0 if open({str(desktop)!r}).read().startswith('agent-a ') else 9)")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIsNone(self.holder("hst5"))
-        self.assertIsNone(self.holder("hst5", "desktop.lock"))
-
-    def test_old_desktop_lock_of_someone_else_is_never_replaced(self):
-        # desktop-lock.ps1 would delete a lock older than 45 minutes inside its acquire, so acquire is not even called.
-        desktop = self.lock_file("hst5", "desktop.lock")
-        desktop.parent.mkdir(parents=True)
-        desktop.write_text("codex-ba 2026-12-02T19:30:00")
-        an_hour_ago = time.time() - 3600
-        os.utime(desktop, (an_hour_ago, an_hour_ago))
-        done = self.cli("run", "hst5", "agent-a", "1s", "--", "true")
-        self.assertEqual(done.returncode, 4)
-        self.assertIn("held by codex-ba since 2026-12-02T19:30:00 (older than 40 min): left untouched", done.stderr)
-        self.assertEqual(desktop.read_text(), "codex-ba 2026-12-02T19:30:00")
-        self.assertIsNone(self.holder("hst5"))
 
     def test_release_never_touches_someone_elses_lock(self):
         self.cli("acquire", "hst5", "agent-a", "0")

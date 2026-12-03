@@ -2,15 +2,16 @@
 # Copyright (C) 2026 HASON TECH
 """Taking and giving back the locks of one test PC for one owner (console lock, plus the shared desktop lock of the
 hst-office-ba project on HST5), on top of a backend from console_lock_backends.py. Used by console_lock.py."""
-from datetime import datetime
+import os
+import subprocess
 import sys
 import time
 
 DESKTOP_LOCK_HOSTS = ("hst5",)
 STALE_MINUTES = 120
-# desktop-lock.ps1 (hst-office-ba) deletes a desktop lock older than 45 minutes inside its own acquire. Calling acquire
-# then would remove someone else's lock, so past this age (5 minutes of margin for clock skew) it is not called at all.
-DESKTOP_HANDS_OFF_MINUTES = 40
+# desktop-lock.ps1 calls a desktop lock that was not refreshed for 2 hours stale (it never removes it): while a command
+# runs under the lock, the desktop lock is refreshed this often (seconds).
+REFRESH_SECONDS = float(os.environ.get("HST_CONSOLE_LOCK_REFRESH_SECONDS", "600"))
 
 
 def log(message):
@@ -37,9 +38,9 @@ def warn_if_stale(host, line):
 class LockSession:
     """Acquire/release of every lock of one host for one owner; remembers what it holds so release is exact."""
 
-    def __init__(self, lock_backend, host, owner):
+    def __init__(self, lock_backend, host, owner, held_desktop=False):
         self.backend, self.host, self.owner = lock_backend, host, owner
-        self.held_console = self.held_desktop = False
+        self.held_console, self.held_desktop = False, held_desktop and host in DESKTOP_LOCK_HOSTS
         self.refused_by = None
 
     def _try_once(self):
@@ -55,33 +56,25 @@ class LockSession:
             return f"console lock call failed: {line}"
         if self.host not in DESKTOP_LOCK_HOSTS:
             return None
-        old_holder = self._old_desktop_holder()
-        if old_holder:
-            self.release()
-            return f"desktop lock (hst-office-ba) {old_holder}: left untouched, waiting for its holder to release it"
         rc, text = self.backend.desktop(self.host, "acquire", self.owner)
-        if rc == 0 and text.splitlines()[-1].startswith(f"ACQUIRED {self.owner}"):
+        lines = text.splitlines() if text else [str(rc)]
+        for line in lines:
+            if line.startswith("STALE "):
+                log(f"WARNING {self.host}: {line}")
+        if rc == 0 and lines[-1].startswith(f"ACQUIRED {self.owner}"):
             self.held_desktop = True
             return None
-        # Never hold the console lock while waiting for the shared desktop lock. The desktop release also covers an
-        # unknown answer that may have created the lock; that script only ever removes the owner's own lock.
-        self.held_desktop = True
+        # Never hold the console lock while waiting for the shared desktop lock. A plain BUSY leaves the waiting marker
+        # of desktop-lock.ps1 in place (our turn comes next); an unknown answer may have created the lock, so the
+        # desktop release covers it too (that script only ever removes the owner's own lock).
+        self.held_desktop = not (rc == 3 and lines[-1].startswith("BUSY "))
         self.release()
-        return f"desktop lock (hst-office-ba) not taken: {text.splitlines()[-1] if text else rc}"
+        return f"desktop lock (hst-office-ba) not taken: {lines[-1]}"
 
-    def _old_desktop_holder(self):
-        """'held by X since T' when another owner's desktop lock is too old (or of unknown age) to call acquire."""
-        rc, text = self.backend.desktop(self.host, "status")
-        parts = text.splitlines()[0].split() if rc == 0 and text else []
-        if len(parts) < 2 or parts[0] != "LOCKED" or parts[1] == self.owner:
-            return None
-        try:
-            age = (datetime.now() - datetime.fromisoformat(parts[2])).total_seconds() / 60
-        except (IndexError, ValueError):
-            age = None
-        if age is not None and age < DESKTOP_HANDS_OFF_MINUTES:
-            return None
-        return f"held by {parts[1]} since {parts[2] if len(parts) > 2 else '?'} (older than {DESKTOP_HANDS_OFF_MINUTES} min)"
+    def _withdraw_desktop_wait(self):
+        """Giving up: release removes the waiting marker, so the other project does not keep yielding to nobody."""
+        if self.host in DESKTOP_LOCK_HOSTS:
+            self.backend.desktop(self.host, "release", self.owner)
 
     def acquire(self, wait_seconds, poll_seconds):
         deadline = time.monotonic() + wait_seconds
@@ -94,8 +87,32 @@ class LockSession:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 log(f"STOP {self.host}: lock not acquired within {wait_seconds} s; nothing was run")
+                self._withdraw_desktop_wait()
                 return False
             time.sleep(min(poll_seconds, remaining))
+
+    def refresh(self):
+        """Touch the desktop lock (the console lock has no refresh). False when it is no longer ours."""
+        if not self.held_desktop:
+            return True
+        rc, text = self.backend.desktop(self.host, "refresh", self.owner)
+        last = text.splitlines()[-1] if text else ""
+        if rc == 0 and last.startswith("REFRESHED "):
+            return True
+        if rc == 4:
+            self.held_desktop = False
+            log(f"ERROR {self.host}: desktop lock (hst-office-ba) is no longer held by {self.owner}: {last}")
+        else:
+            log(f"WARNING {self.host}: desktop lock refresh failed, retrying later: {last or rc}")
+        return False
+
+    def wait_refreshing(self, child, refresh_seconds=REFRESH_SECONDS):
+        """Wait for a child process, refreshing the desktop lock every refresh_seconds while it runs."""
+        while True:
+            try:
+                return child.wait(timeout=refresh_seconds if self.held_desktop else None)
+            except subprocess.TimeoutExpired:
+                self.refresh()
 
     def assume_partially_held(self):
         """After an interruption in the middle of a lock call: either lock may exist. Releasing is safe because the

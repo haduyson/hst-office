@@ -12,7 +12,7 @@ import remote
 
 HERE = Path(__file__).resolve().parent
 CONSOLE_PS1 = HERE / "hst-console-lock.ps1"
-DESKTOP_PS1 = Path(os.environ.get("HST_DESKTOP_LOCK_PS1", "/root/tester-hst4/desktop-lock.ps1"))
+DESKTOP_PS1 = Path(os.environ.get("HST_DESKTOP_LOCK_PS1", HERE / "desktop-lock.ps1"))
 CALL_TIMEOUT = 180
 
 
@@ -41,8 +41,8 @@ class RemoteBackend:
 
 
 class SimulatedBackend:
-    """Same answers as hst-console-lock.ps1 / desktop-lock.ps1, on local files DIR/<host>/. A file DIR/<host>/down
-    makes every call fail like an unreachable machine."""
+    """Same answers as hst-console-lock.ps1 / desktop-lock.ps1 (without the YIELD turn rule), on local files
+    DIR/<host>/. A file DIR/<host>/down makes every call fail like an unreachable machine."""
 
     def __init__(self, root):
         self.root = Path(root)
@@ -91,19 +91,29 @@ class SimulatedBackend:
         path = self._lock(host, "desktop.lock")
         if path is None:
             return None, "call failed: simulated machine down"
-        held = self._holder(path)
+        held, marker = self._holder(path), path.with_name(f"waiting-{owner}")
+        stale = ([f"STALE desktop lock of {held[0]} ({held[0]} {held[2]}) not refreshed for {held[1]} min; not removed."]
+                 if held and held[1] >= 120 else [])
         if verb == "status":
-            return 0, f"LOCKED {held[0]} {held[2]}" if held else "FREE"
-        if verb == "acquire":
-            if held and held[1] > 45:  # desktop-lock.ps1 replaces a lock older than 45 minutes
-                path.unlink()
+            return 0, "\n".join([f"LOCKED {held[0]} {held[2]}", *stale] if held else ["FREE"])
+        if verb == "acquire":  # never removes a lock, however old
             try:
                 fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except FileExistsError:
-                return 3, f"BUSY {path.read_text()}"
+                marker.touch()
+                return 3, "\n".join([*stale, f"BUSY {path.read_text()}"])
             with os.fdopen(fd, "w") as handle:
                 handle.write(f"{owner} {time.strftime('%Y-%m-%dT%H:%M:%S')}")
+            marker.unlink(missing_ok=True)
             return 0, f"ACQUIRED {owner}"
+        if verb == "refresh":
+            if not held:
+                return 4, "FREE"
+            if held[0] != owner:
+                return 4, f"NOT-OWNER {held[0]} {held[2]}"
+            os.utime(path)
+            return 0, f"REFRESHED {owner}"
+        marker.unlink(missing_ok=True)
         if held and held[0] == owner:
             path.unlink()
             return 0, "RELEASED"
