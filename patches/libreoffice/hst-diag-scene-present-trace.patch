@@ -1,0 +1,203 @@
+Diagnostic only, never merged: HST_SCENE_TRACE=<file> logs the time of the Start Center's relayout,
+paint and of each scene present (render and draw separately); HST_SCENE_BPP24 presents an opaque
+24-bit bitmap instead of the 32-bit one.
+
+--- a/vcl/source/hst/scene/scene-painter.cxx
++++ b/vcl/source/hst/scene/scene-painter.cxx
+@@ -34,6 +34,9 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <numbers>
+ 
+@@ -613,9 +616,53 @@
+ }
+ }
+ 
++/** Diagnostic: the area rendered as an opaque 24-bit bitmap (rows converted from Skia's BGRA). */
++Bitmap renderArea24(const tools::Rectangle& rArea, const Scene& rScene, double fScale)
++{
++    const int nW = static_cast<int>(std::ceil(rArea.GetWidth() * fScale));
++    const int nH = static_cast<int>(std::ceil(rArea.GetHeight() * fScale));
++    if (nW <= 0 || nH <= 0)
++        return Bitmap();
++    std::vector<uint32_t> aPixels(static_cast<size_t>(nW) * nH);
++    const SkImageInfo aInfo = SkImageInfo::Make(nW, nH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
++    std::unique_ptr<SkCanvas> pCanvas = SkCanvas::MakeRasterDirect(aInfo, aPixels.data(), size_t(nW) * 4);
++    if (!pCanvas)
++        return Bitmap();
++    paintArea(*pCanvas, rArea, rScene, fScale);
++    pCanvas.reset();
++    Bitmap aBitmap(Size(nW, nH), vcl::PixelFormat::N24_BPP);
++    BitmapScopedWriteAccess pWrite(aBitmap);
++    if (!pWrite)
++        return Bitmap();
++    const bool bBgr = pWrite->GetScanlineFormat() == ScanlineFormat::N24BitTcBgr;
++    for (int y = 0; y < nH; ++y)
++    {
++        const sal_uInt8* pSrc = reinterpret_cast<const sal_uInt8*>(aPixels.data() + static_cast<size_t>(y) * nW);
++        sal_uInt8* pDst = pWrite->GetScanline(y);
++        for (int x = 0; x < nW; ++x, pSrc += 4, pDst += 3)
++        {
++            pDst[0] = bBgr ? pSrc[0] : pSrc[2];
++            pDst[1] = pSrc[1];
++            pDst[2] = bBgr ? pSrc[2] : pSrc[0];
++        }
++    }
++    pWrite.reset();
++    return aBitmap;
++}
++
++FILE* traceFile()
++{
++    static FILE* pFile = [] {
++        const char* pPath = std::getenv("HST_SCENE_TRACE");
++        return pPath ? std::fopen(pPath, "a") : nullptr;
++    }();
++    return pFile;
++}
++
+ void present::Present(OutputDevice& rDev, const std::vector<tools::Rectangle>& rAreas, const Scene& rScene,
+                       double fScale)
+ {
++    static const bool b24 = std::getenv("HST_SCENE_BPP24") != nullptr;
+     if (fScale <= 0)
+     {
+ #ifdef MACOSX
+@@ -630,13 +677,27 @@
+         tools::Rectangle aArea = rArea.GetIntersection(aDevice);
+         if (aArea.IsEmpty())
+             continue;
+-        const Bitmap aBitmap = renderArea(aArea, rScene, fScale);
++        const auto t0 = std::chrono::steady_clock::now();
++        const Bitmap aBitmap = b24 ? renderArea24(aArea, rScene, fScale) : renderArea(aArea, rScene, fScale);
+         if (aBitmap.IsEmpty())
+             continue;
++        const auto t1 = std::chrono::steady_clock::now();
+         if (fScale == 1.0)
+             rDev.DrawBitmap(aArea.TopLeft(), aBitmap);
+         else
+             rDev.DrawBitmap(aArea.TopLeft(), aArea.GetSize(), aBitmap);
++        const auto t2 = std::chrono::steady_clock::now();
++        if (FILE* pFile = traceFile())
++        {
++            using us = std::chrono::microseconds;
++            std::fprintf(pFile, "present %s bpp=%d area=%ldx%ld render_us=%lld draw_us=%lld
++",
++                         rDev.GetOutDevType() == OUTDEV_WINDOW ? "window" : "other", b24 ? 24 : 32,
++                         static_cast<long>(aArea.GetWidth()), static_cast<long>(aArea.GetHeight()),
++                         static_cast<long long>(std::chrono::duration_cast<us>(t1 - t0).count()),
++                         static_cast<long long>(std::chrono::duration_cast<us>(t2 - t1).count()));
++            std::fflush(pFile);
++        }
+     }
+ }
+ }
+--- a/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
+@@ -15,6 +15,10 @@
+ #include "../backstage/hstbackstagedata.hxx"
+ #include <startcenter/hststartcentericons.hxx>
+ 
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++
+ #include <vcl/image.hxx>
+ #include <vcl/settings.hxx>
+ #include <vcl/window.hxx>
+@@ -100,6 +104,26 @@
+ }
+ }
+ 
++namespace
++{
++/** Diagnostic: HST_SCENE_TRACE names a file that gets the time of each relayout and paint. */
++void sceneTrace(const char* pWhat, std::chrono::steady_clock::time_point aStart)
++{
++    static FILE* pFile = [] {
++        const char* pPath = std::getenv("HST_SCENE_TRACE");
++        return pPath ? std::fopen(pPath, "a") : nullptr;
++    }();
++    if (!pFile)
++        return;
++    std::fprintf(pFile, "%s_us=%lld
++", pWhat,
++                 static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
++                                            std::chrono::steady_clock::now() - aStart)
++                                            .count()));
++    std::fflush(pFile);
++}
++}
++
+ bool HstStartCenterCanvas::ShowFocus(const Hit& rHit) const
+ {
+     return mbKeyboardFocus && HasFocus() && maFocus == rHit;
+@@ -107,6 +131,7 @@
+ 
+ void HstStartCenterCanvas::Paint(vcl::RenderContext& rDev, const tools::Rectangle& rRect)
+ {
++    const auto aStart = std::chrono::steady_clock::now();
+     if (!mbSceneValid)
+         BuildScene();
+     // the rectangles of the area invalidated (two items far apart are two small areas, not the
+@@ -123,6 +148,7 @@
+     if (aAreas.empty())
+         aAreas.push_back(rRect);
+     scene::present::Present(rDev, aAreas, maScene);
++    sceneTrace("paint", aStart);
+ }
+ 
+ void HstStartCenterCanvas::BuildScene()
+--- a/sfx2/source/startcenter/hststartcentercanvas.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvas.cxx
+@@ -14,6 +14,10 @@
+ 
+ #include "../backstage/hstbackstagedata.hxx"
+ #include <startcenter/hststartcentericons.hxx>
++
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
+ #include <startcenter/hststartcenterlogos.hxx>
+ 
+ #include <sal/log.hxx>
+@@ -435,12 +439,34 @@
+     mrListener.LayoutChanged();
+ }
+ 
++namespace
++{
++/** Diagnostic: HST_SCENE_TRACE names a file that gets the time of each relayout and paint. */
++void sceneTrace(const char* pWhat, std::chrono::steady_clock::time_point aStart)
++{
++    static FILE* pFile = [] {
++        const char* pPath = std::getenv("HST_SCENE_TRACE");
++        return pPath ? std::fopen(pPath, "a") : nullptr;
++    }();
++    if (!pFile)
++        return;
++    std::fprintf(pFile, "%s_us=%lld
++", pWhat,
++                 static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
++                                            std::chrono::steady_clock::now() - aStart)
++                                            .count()));
++    std::fflush(pFile);
++}
++}
++
+ void HstStartCenterCanvas::Resize()
+ {
+     Control::Resize();
+     const bool bShowRight = maLayout.bShowRight;
+     const bool bCompact = maLayout.bCompact;
++    const auto aStart = std::chrono::steady_clock::now();
+     Relayout();
++    sceneTrace("relayout", aStart);
+     Invalidate();
+     if (!mxAccessible.is())
+         return;
