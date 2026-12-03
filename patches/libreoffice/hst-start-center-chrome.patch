@@ -787,7 +787,7 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
 +/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- /dev/null
 +++ b/vcl/win/window/hst-own-titlebar.cxx
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,287 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -809,7 +809,6 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
 +#include <win/svsys.h>
 +#include <dwmapi.h>
 +#include <shellapi.h>
-+#include <windowsx.h>
 +
 +#include <vcl/hst/titlebar.hxx>
 +#include <win/saldata.hxx>
@@ -820,6 +819,13 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
 +namespace
 +{
 +using namespace hst::titlebar;
++
++/// The signed screen coordinates of a mouse message (as GET_X_LPARAM and GET_Y_LPARAM give them;
++/// their header clashes with vcl's win/wincomp.hxx)
++POINT PointOf(LPARAM lParam)
++{
++    return POINT{ static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
++}
 +
 +/// Thickness of the sizing frame: also how far a maximized window reaches beyond the monitor.
 +int FrameHeight() { return GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER); }
@@ -892,7 +898,7 @@ HST Office: the Start Center has no menu bar, and on Windows its top row is the 
 +{
 +    // the side and bottom sizing borders are still non-client
 +    LRESULT nDefault = DefWindowProcW(hWnd, WM_NCHITTEST, wParam, lParam);
-+    POINT aPoint{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
++    POINT aPoint = PointOf(lParam);
 +    ScreenToClient(hWnd, &aPoint);
 +    const bool bTopEdge = !IsZoomed(hWnd) && OnTopEdge(aPoint.y);
 +    if (nDefault == HTLEFT && bTopEdge)
