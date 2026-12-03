@@ -1,0 +1,368 @@
+HST Office: Review > Proofing > "Tự sửa" switches lists made while typing and AutoFormat As You Type.
+
+- .uno:HstAutoListWhileTyping (FN_HST_AUTO_LIST_WHILE_TYPING): AutoCorrect's "Bulleted and numbered lists" option
+  (Writer/AutoFunction/Format/ByInput/ApplyNumbering/Enable) on or off, kept in the user profile through
+  SvxAutoCorrCfg like the AutoCorrect dialog keeps it; its state is the option, so the dialog and the switch agree.
+  The default is not changed (off, as LibreOffice).
+- Writer ribbon, Review > Proofing: an "AutoCorrect" menu button (cmd/sc_autocorrectdlg) with AutoCorrect Options
+  (.uno:AutoCorrectDlg), AutoFormat As You Type (.uno:OnlineAutoFormat) and Automatic Bulleted and Numbered Lists
+  (.uno:HstAutoListWhileTyping), both with a check mark.
+- Tools > AutoCorrect of the menu bar: the new command under While Typing.
+- vi: labels of the button, the menu and the command (Tự sửa, Tùy chọn tự sửa, Tự định dạng khi nhập, Danh sách dấu
+  đầu dòng và đánh số tự động).
+License: modified upstream files keep their license (MPL-2.0).
+Test: make CppunitTest_sw_core_doc; scripts/patches/ribbon_v3_tree_check.py (data/ribbon/ribbon-v3-later.json).
+---
+--- a/officecfg/registry/data/org/openoffice/Office/UI/WriterCommands.xcu
++++ b/officecfg/registry/data/org/openoffice/Office/UI/WriterCommands.xcu
+@@ -1315,6 +1315,14 @@
+           <value>8</value>
+         </prop>
+       </node>
++      <node oor:name=".uno:HstAutoListWhileTyping" oor:op="replace">
++        <prop oor:name="Label" oor:type="xs:string">
++          <value xml:lang="en-US">Automatic ~Lists</value>
++        </prop>
++        <prop oor:name="TooltipLabel" oor:type="xs:string">
++          <value xml:lang="en-US">Make bulleted and numbered lists while typing</value>
++        </prop>
++      </node>
+       <node oor:name=".uno:StatePageNumber" oor:op="replace">
+         <prop oor:name="Label" oor:type="xs:string">
+           <value xml:lang="en-US">Page Number</value>
+--- a/sw/inc/cmdid.h
++++ b/sw/inc/cmdid.h
+@@ -971,6 +971,8 @@ class SwUINumRuleItem;
+ #define FN_HST_DIFFERENT_ODD_EVEN   (FN_FORMAT + 18)
+ // HST: Ctrl+Shift+A toggles All Caps (the case map attribute; the text itself is unchanged)
+ #define FN_HST_SET_ALL_CAPS         (FN_FORMAT + 19)
++// HST: Xem lại > Soát lỗi > Tự sửa: bulleted and numbered lists made while typing (AutoCorrect's ApplyNumbering)
++#define FN_HST_AUTO_LIST_WHILE_TYPING (FN_FORMAT + 20)
+ 
+ #endif // INCLUDED_SW_INC_CMDID_H
+ 
+--- a/sw/qa/core/doc/doc.cxx
++++ b/sw/qa/core/doc/doc.cxx
+@@ -72,6 +72,10 @@
+ #include <redline.hxx>
+ #include <UndoRedline.hxx>
+ #include <editeng/memberids.h>
++#include <officecfg/Office/Writer.hxx>
++#include <cmdid.h>
++#include <sfx2/bindings.hxx>
++#include <svl/eitem.hxx>
+ 
+ /// Covers sw/source/core/doc/ fixes.
+ class SwCoreDocTest : public SwModelTestBase
+@@ -1624,6 +1628,46 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoBulletUndoKeepsTypedText)
+     ErrorRegistry::Reset();
+ }
+ 
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoListWhileTypingSwitch)
++{
++    // Given lists made while typing:
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++    createSwDoc();
++    SwDocShell* pDocShell = getSwDocShell();
++    SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++    SwEditWin& rEditWin = pDocShell->GetView()->GetEditWin();
++    SfxBindings& rBindings = pDocShell->GetView()->GetViewFrame().GetBindings();
++    std::unique_ptr<SfxPoolItem> pState;
++    rBindings.QueryState(FN_HST_AUTO_LIST_WHILE_TYPING, pState);
++    auto pBool = dynamic_cast<const SfxBoolItem*>(pState.get());
++    CPPUNIT_ASSERT(pBool);
++    CPPUNIT_ASSERT(pBool->GetValue());
++
++    // When the ribbon's "Automatic Bulleted and Numbered Lists" is turned off:
++    dispatchCommand(mxComponent, u".uno:HstAutoListWhileTyping"_ustr, {});
++
++    // Then the AutoCorrect option is off, kept in the user profile, and shown as off:
++    CPPUNIT_ASSERT(!SvxAutoCorrCfg::Get().GetAutoCorrect()->GetSwFlags().bSetNumRule);
++    CPPUNIT_ASSERT(!officecfg::Office::Writer::AutoFunction::Format::ByInput::ApplyNumbering::Enable::get());
++    rBindings.QueryState(FN_HST_AUTO_LIST_WHILE_TYPING, pState);
++    pBool = dynamic_cast<const SfxBoolItem*>(pState.get());
++    CPPUNIT_ASSERT(pBool);
++    CPPUNIT_ASSERT(!pBool->GetValue());
++
++    // And typing "1. abc" and Enter keeps the text as typed, without a list:
++    lcl_typeIntoEditWin(rEditWin, u"1. abc\n");
++    pWrtShell->Up(/*bSelect=*/false);
++    SwTextNode* pFirst = pWrtShell->GetCursor()->GetPointNode().GetTextNode();
++    CPPUNIT_ASSERT(!pFirst->GetNumRule());
++    CPPUNIT_ASSERT_EQUAL(u"1. abc"_ustr, pFirst->GetText());
++
++    // When it is turned on again, the profile follows:
++    dispatchCommand(mxComponent, u".uno:HstAutoListWhileTyping"_ustr, {});
++    CPPUNIT_ASSERT(SvxAutoCorrCfg::Get().GetAutoCorrect()->GetSwFlags().bSetNumRule);
++    CPPUNIT_ASSERT(officecfg::Office::Writer::AutoFunction::Format::ByInput::ApplyNumbering::Enable::get());
++    ErrorRegistry::Reset();
++}
++
+ CPPUNIT_PLUGIN_IMPLEMENT();
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sw/sdi/_textsh.sdi
++++ b/sw/sdi/_textsh.sdi
+@@ -744,6 +744,12 @@ FN_INSERT_LANDSCAPE_PAGE // status(final|play)
+         StateMethod = GetState ;
+         DisableFlags="SfxDisableFlags::SwOnProtectedCursor";
+     ]
++    FN_HST_AUTO_LIST_WHILE_TYPING // status()
++    [
++        ExecMethod = Execute ;
++        StateMethod = GetState ;
++        DisableFlags="SfxDisableFlags::SwOnProtectedCursor";
++    ]
+     FN_AUTOFORMAT_APPLY // status(final|play)
+     [
+         ExecMethod = Execute ;
+--- a/sw/sdi/swriter.sdi
++++ b/sw/sdi/swriter.sdi
+@@ -6510,6 +6510,24 @@ SfxBoolItem HstAllCaps FN_HST_SET_ALL_CAPS
+     GroupId = SfxGroupId::Format;
+ ]
+ 
++SfxBoolItem HstAutoListWhileTyping FN_HST_AUTO_LIST_WHILE_TYPING
++
++[
++    AutoUpdate = TRUE,
++    FastCall = FALSE,
++    ReadOnlyDoc = FALSE,
++    Toggle = TRUE,
++    Container = FALSE,
++    RecordAbsolute = FALSE,
++    RecordPerSet;
++
++
++    AccelConfig = TRUE,
++    MenuConfig = TRUE,
++    ToolBoxConfig = TRUE,
++    GroupId = SfxGroupId::Format;
++]
++
+ SfxVoidItem SwBrwInsert FN_SBA_BRW_INSERT
+ ()
+ [
+--- a/sw/source/uibase/shells/textsh1.cxx
++++ b/sw/source/uibase/shells/textsh1.cxx
+@@ -1574,6 +1574,28 @@ void SwTextShell::Execute(SfxRequest &rReq)
+             }
+         }
+         break;
++        case FN_HST_AUTO_LIST_WHILE_TYPING:
++        {
++            // The "Bulleted and numbered lists" option of AutoCorrect > While Typing, kept in the user profile
++            // (Writer/AutoFunction/Format/ByInput/ApplyNumbering/Enable) like the AutoCorrect dialog keeps it.
++            SvxAutoCorrCfg& rACfg = SvxAutoCorrCfg::Get();
++            SvxAutoCorrect* pACorr = rACfg.GetAutoCorrect();
++            if (!pACorr)
++                break;
++            SvxSwAutoFormatFlags& rFlags = pACorr->GetSwFlags();
++            const bool bSet = pItem ? static_cast<const SfxBoolItem*>(pItem)->GetValue() : !rFlags.bSetNumRule;
++            if (bSet != rFlags.bSetNumRule)
++            {
++                rFlags.bSetNumRule = bSet;
++                rACfg.SetModified();
++                rACfg.Commit();
++                GetView().GetViewFrame().GetBindings().Invalidate(nSlot);
++            }
++            if (!pItem)
++                rReq.AppendItem(SfxBoolItem(GetPool().GetWhichIDFromSlotID(nSlot), bSet));
++            rReq.Done();
++        }
++        break;
+         case FN_AUTO_CORRECT:
+         {
+             // At first set to blank as default.
+@@ -3858,6 +3880,15 @@ void SwTextShell::GetState( SfxItemSet &rSet )
+                 rSet.Put( SfxBoolItem( nWhich, SvxAutoCorrCfg::Get().IsAutoFormatByInput() ));
+             }
+             break;
++        case FN_HST_AUTO_LIST_WHILE_TYPING:
++            {
++                const SvxAutoCorrect* pACorr = SvxAutoCorrCfg::Get().GetAutoCorrect();
++                if (pACorr)
++                    rSet.Put(SfxBoolItem(nWhich, pACorr->GetSwFlags().bSetNumRule));
++                else
++                    rSet.DisableItem(nWhich);
++            }
++            break;
+ 
+         case SID_DEC_INDENT:
+         case SID_INC_INDENT:
+--- a/sw/uiconfig/swriter/menubar/menubar.xml
++++ b/sw/uiconfig/swriter/menubar/menubar.xml
+@@ -778,6 +778,7 @@
+       <menu:menu menu:id=".uno:AutoFormatMenu">
+         <menu:menupopup>
+           <menu:menuitem menu:id=".uno:OnlineAutoFormat"/>
++          <menu:menuitem menu:id=".uno:HstAutoListWhileTyping"/>
+           <menu:menuitem menu:id=".uno:AutoFormatApply"/>
+           <menu:menuitem menu:id=".uno:AutoFormatRedlineApply"/>
+           <menu:menuseparator/>
+--- a/sw/uiconfig/swriter/ui/notebookbar.ui
++++ b/sw/uiconfig/swriter/ui/notebookbar.ui
+@@ -1091,6 +1091,45 @@
+     <property name="can-focus">False</property>
+     <property name="icon-name">cmd/lc_basicshapes.png</property>
+   </object>
++  <object class="GtkMenu" id="Menu HstReviewAutoCorrect">
++    <property name="visible">True</property>
++    <property name="can-focus">False</property>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstReviewAutoCorrect-0">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:AutoCorrectDlg</property>
++        <property name="label" translatable="yes" context="TabbedWriter|hstUxMenu">AutoCorrect Options</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkSeparatorMenuItem" id="MenuHstReviewAutoCorrect-1">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkCheckMenuItem" id="MenuHstReviewAutoCorrect-2">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:OnlineAutoFormat</property>
++        <property name="label" translatable="yes" context="TabbedWriter|hstUxMenu">AutoFormat As You Type</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkCheckMenuItem" id="MenuHstReviewAutoCorrect-3">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:HstAutoListWhileTyping</property>
++        <property name="label" translatable="yes" context="TabbedWriter|hstUxMenu">Automatic Bulleted and Numbered Lists</property>
++      </object>
++    </child>
++  </object>
++  <object class="GtkImage" id="imgReviewHstAutoCorrect">
++    <property name="visible">True</property>
++    <property name="can-focus">False</property>
++    <property name="icon-name">cmd/sc_autocorrectdlg.png</property>
++  </object>
+   <object class="GtkMenu" id="Menu HstLayoutBreaks">
+     <property name="visible">True</property>
+     <property name="can-focus">False</property>
+@@ -8366,7 +8405,7 @@ Citation</property>
+                         <property name="can-focus">False</property>
+                         <property name="row-spacing">3</property>
+                         <property name="column-spacing">3</property>
+-                        <property name="hst-ribbon-layout">kinds=MMMM</property>
++                        <property name="hst-ribbon-layout">kinds=MMMMM</property>
+                         <accessibility>
+                           <relation type="labelled-by" target="lbReviewSpelling"/>
+                         </accessibility>
+@@ -8482,6 +8521,28 @@ Citation</property>
+                             <property name="height">3</property>
+                           </packing>
+                         </child>
++                        <child>
++                          <object class="svtlo-ManagedMenuButton" id="btnReviewHstAutoCorrect:Menu HstReviewAutoCorrect">
++                            <property name="label" translatable="yes" context="TabbedWriter|hstUxLabel">AutoCorrect</property>
++                            <property name="visible">True</property>
++                            <property name="can-focus">True</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="focus-on-click">False</property>
++                            <property name="receives-default">False</property>
++                            <property name="relief">none</property>
++                            <property name="use-underline">True</property>
++                            <property name="image-position">left</property>
++                            <property name="image">imgReviewHstAutoCorrect</property>
++                            <property name="hst-ribbon-description" translatable="yes" context="TabbedWriter|hstUxTip">Turn AutoFormat As You Type and automatic bulleted and numbered lists on or off, or open the AutoCorrect options.</property>
++                          </object>
++                          <packing>
++                            <property name="left-attach">4</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
+                         <child>
+                           <object class="GtkLabel" id="lbReviewSpelling">
+                             <property name="visible">True</property>
+@@ -8500,7 +8561,7 @@ Citation</property>
+                           <packing>
+                             <property name="left-attach">0</property>
+                             <property name="top-attach">3</property>
+-                            <property name="width">4</property>
++                            <property name="width">5</property>
+                             <property name="height">1</property>
+                           </packing>
+                         </child>
+@@ -8514,7 +8575,7 @@ Citation</property>
+                             <property name="orientation">vertical</property>
+                           </object>
+                           <packing>
+-                            <property name="left-attach">4</property>
++                            <property name="left-attach">5</property>
+                             <property name="top-attach">0</property>
+                             <property name="width">1</property>
+                             <property name="height">4</property>
+--- a/translations/source/vi/officecfg/registry/data/org/openoffice/Office/UI.po
++++ b/translations/source/vi/officecfg/registry/data/org/openoffice/Office/UI.po
+@@ -44563,3 +44563,23 @@ msgctxt ""
+ "value.text"
+ msgid "Fontwork Shape"
+ msgstr "Dạng chữ nghệ thuật"
++
++#. hstAC
++#: WriterCommands.xcu
++msgctxt ""
++"WriterCommands.xcu\n"
++"..WriterCommands.UserInterface.Commands..uno:HstAutoListWhileTyping\n"
++"Label\n"
++"value.text"
++msgid "Automatic ~Lists"
++msgstr "Danh sách tự ~động"
++
++#. hstAC
++#: WriterCommands.xcu
++msgctxt ""
++"WriterCommands.xcu\n"
++"..WriterCommands.UserInterface.Commands..uno:HstAutoListWhileTyping\n"
++"TooltipLabel\n"
++"value.text"
++msgid "Make bulleted and numbered lists while typing"
++msgstr "Tự tạo danh sách dấu đầu dòng và danh sách đánh số khi nhập"
+--- a/translations/source/vi/sw/messages.po
++++ b/translations/source/vi/sw/messages.po
+@@ -35030,3 +35030,33 @@ msgstr ""
+ msgctxt "TabbedWriter|btnViewHstReadOnlyDoc"
+ msgid "Read-Only"
+ msgstr "Chỉ đọc"
++
++#. hstAC
++#: sw/uiconfig/swriter/ui/notebookbar.ui
++msgctxt "TabbedWriter|hstUxLabel"
++msgid "AutoCorrect"
++msgstr "Tự sửa"
++
++#. hstAC
++#: sw/uiconfig/swriter/ui/notebookbar.ui
++msgctxt "TabbedWriter|hstUxTip"
++msgid "Turn AutoFormat As You Type and automatic bulleted and numbered lists on or off, or open the AutoCorrect options."
++msgstr "Bật hoặc tắt tự định dạng khi nhập và danh sách tự động, hoặc mở tùy chọn tự sửa."
++
++#. hstAC
++#: sw/uiconfig/swriter/ui/notebookbar.ui
++msgctxt "TabbedWriter|hstUxMenu"
++msgid "AutoCorrect Options"
++msgstr "Tùy chọn tự sửa"
++
++#. hstAC
++#: sw/uiconfig/swriter/ui/notebookbar.ui
++msgctxt "TabbedWriter|hstUxMenu"
++msgid "AutoFormat As You Type"
++msgstr "Tự định dạng khi nhập"
++
++#. hstAC
++#: sw/uiconfig/swriter/ui/notebookbar.ui
++msgctxt "TabbedWriter|hstUxMenu"
++msgid "Automatic Bulleted and Numbered Lists"
++msgstr "Danh sách dấu đầu dòng và đánh số tự động"
