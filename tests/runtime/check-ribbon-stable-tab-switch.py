@@ -13,7 +13,8 @@ Tab B dragged out of the window and back keeps the ribbon tab. Then the HST Offi
 Writer to Writer keeps the ribbon tab, Sheets shows the Sheets ribbon and Writer its own again.
 Ribbon state is read through AT-SPI (the shown window only).
 Usage: python3 tests/runtime/check-ribbon-stable-tab-switch.py --instdir DIR [--display :93] [--out DIR]
-[--switches 8] [--budget-ms 50] [--no-gdb] [--shots] [--appearance light|dark] [--scale 125]. Started as root it runs itself as the build user under
+[--switches 8] [--budget-ms 50] [--no-gdb] [--shots] [--appearance light|dark] [--scale 125]
+[--scenario writer_window|office_window]. Started as root it runs itself as the build user under
 dbus-run-session (AT-SPI) and attaches gdb for it (Yama allows that only to root).
 Writes results.json and switches.jsonl to --out; exit 1 on any FAIL.
 """
@@ -375,6 +376,8 @@ def run(args, folder):
     rows = []
     try:
         for scenario, nodefault in ((writer_window, True), (office_window, False)):
+            if args.scenario and scenario.__name__ != args.scenario:
+                continue
             appearance = ("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance",
                           "2" if args.appearance == "dark" else "1")
             office = hst_gui.Office(args.instdir, args.out, PORT, display=args.display, nodefault=nodefault,
@@ -414,6 +417,7 @@ def main():
     parser.add_argument("--shots", action="store_true")
     parser.add_argument("--appearance", default="light", choices=("light", "dark"))
     parser.add_argument("--scale", type=int, default=100, help="UI scale in percent (SAL_FORCEDPI = 96 * scale / 100)")
+    parser.add_argument("--scenario", choices=("writer_window", "office_window"), help="only this scenario")
     args = parser.parse_args()
     if os.geteuid() == 0:
         return as_build_user(args)
