@@ -96,7 +96,7 @@ is centred on its capitals.
  #include <vcl/event.hxx>
  #include <vcl/hst/designtokens.hxx>
  #include <vcl/hst/drawhelpers.hxx>
-@@ -495,6 +498,52 @@
+@@ -495,6 +498,59 @@
      CPPUNIT_ASSERT_EQUAL(aBefore[1], focused().second);
  }
  
@@ -123,12 +123,19 @@ is centred on its capitals.
 +    const Bitmap aBefore = pCanvas->GetOutDev()->GetBitmap(Point(), aSize);
 +
 +    const tools::Rectangle aRows = bounds(region(u"Recent documents"));
-+    const tools::Long nFirstTop = bounds(item(u"Recent documents", 0)).Top();
++    const sal_Int64 nRows = rows(u"Recent documents");
++    const auto showing = [this](sal_Int64 nIndex) {
++        return (item(u"Recent documents", nIndex)->getAccessibleStateSet() & AccessibleStateType::SHOWING) != 0;
++    };
++    const OString aList = "rows " + OString::number(nRows) + ", list at " + OString::number(aRows.Left()) + ","
++                          + OString::number(aRows.Top()) + " " + OString::number(aRows.GetWidth()) + "x"
++                          + OString::number(aRows.GetHeight());
++    CPPUNIT_ASSERT_MESSAGE(aList.getStr(), nRows > 1 && showing(0) && !showing(nRows - 1));
 +    const CommandWheelData aWheel(-120, -1, 3, CommandWheelMode::SCROLL, 0, false);
 +    const CommandEvent aEvent(aRows.Center(), CommandEventId::Wheel, true, &aWheel);
 +    pCanvas->Command(aEvent);
 +    Scheduler::ProcessEventsToIdle();
-+    CPPUNIT_ASSERT_LESS(nFirstTop, bounds(item(u"Recent documents", 0)).Top());
++    CPPUNIT_ASSERT_MESSAGE(aList.getStr(), !showing(0));
 +    const Bitmap aScrolled = pCanvas->GetOutDev()->GetBitmap(Point(), aSize);
 +    // without a screen behind the window (headless) its pixels cannot be read back
 +    if (aBefore.GetChecksum() == aScrolled.GetChecksum())
@@ -149,7 +156,7 @@ is centred on its capitals.
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testClearListWithFocusedFile)
  {
      // Clearing the recent documents while a lower row has the focus empties the table; the focused
-@@ -962,6 +1011,106 @@
+@@ -962,6 +1018,106 @@
      CPPUNIT_ASSERT_EQUAL(0, nStray);
  }
  
@@ -256,7 +263,7 @@ is centred on its capitals.
  CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCachesBounded)
  {
      // a window resized through many sizes shapes many texts and blurs many shadows: the caches keep
-@@ -973,24 +1122,123 @@
+@@ -973,24 +1129,123 @@
      CPPUNIT_ASSERT_GREATER(size_t(0), scene::GetCacheSizes().nRuns);
  
      const tools::Rectangle aAll(Point(0, 0), Size(120, 120));
