@@ -1,0 +1,18 @@
+HST Office: the search of the Template Manager also matches the name of a template's group. The forms of
+Vietnam Social Security (Quyết định 366/QĐ-BHXH) are titled "<form code> – <official name>", which often
+spells out "bảo hiểm xã hội" or names only a code; their groups are all "Biểu mẫu BHXH — …", so typing
+"BHXH" lists every one of them, and a group's name finds its templates in general.
+
+--- a/sfx2/source/doc/templatedlg.cxx
++++ b/sfx2/source/doc/templatedlg.cxx
+@@ -125,7 +125,9 @@
+             bRet = aExt == "otg" || aExt == "std";
+         }
+ 
+-        return bRet && MatchSubstring(rItem.aName);
++        // HST: the group's name counts too, so "BHXH" finds every form of the "Biểu mẫu BHXH — …" groups
++        // whose own titles name only the form code and its official name
++        return bRet && (MatchSubstring(rItem.aName) || MatchSubstring(rItem.aRegionName));
+     }
+ 
+     bool MatchSubstring( OUString const & sItemName )

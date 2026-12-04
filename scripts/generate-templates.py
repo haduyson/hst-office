@@ -6,7 +6,7 @@ import argparse
 import hashlib
 from pathlib import Path
 from xml.sax.saxutils import escape
-from templates import catalog, sheets, sheets_register, slides, writer
+from templates import catalog, official, sheets, sheets_register, slides, writer
 from templates.writer_layout import rules_for
 from templates.odf import BASE, MIME, epoch, json_bytes, metadata, package, read_json
 
@@ -61,6 +61,17 @@ def generate(out, catalog_path):
         card.write_bytes(preview(entry, source))
         manifest["templates"].append({**entry, "sourceSha256": sha(Path(catalog_path).parent / entry["source"]),
                                       "outputSha256": sha(target), "previewSha256": sha(card)})
+    manifest["official"] = []
+    for entry in catalog.official(data, catalog_path):
+        # converted once by scripts/templates/import-bhxh-forms.py; copied unchanged so the issued layout stays
+        source = Path(catalog_path).parent / entry["source"]
+        target = out / entry["output"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(source.read_bytes())
+        card = out / entry["preview"]
+        card.write_bytes(official.preview(entry))
+        manifest["official"].append({**entry, "sourceSha256": sha(source), "outputSha256": sha(target),
+                                     "previewSha256": sha(card)})
     (out / "manifest.json").write_bytes(json_bytes(manifest))
     return manifest
 
@@ -71,7 +82,7 @@ def main():
     parser.add_argument("--catalog", type=Path, default=BASE / "templates/catalog.json")
     args = parser.parse_args()
     manifest = generate(args.out, args.catalog)
-    print(f'Generated {len(manifest["templates"])} templates in {args.out}')
+    print(f'Generated {len(manifest["templates"])} templates and {len(manifest["official"])} official forms in {args.out}')
 
 
 if __name__ == "__main__":

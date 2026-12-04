@@ -6,6 +6,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 from .odf import BASE, EXT, read_json
+from .official import OFFICIAL_COUNTS
 
 
 def validate(value, schema, document, path="$"):
@@ -96,4 +97,30 @@ def load(path=BASE / "templates/catalog.json"):
         if module == "slides" and {s["layout"] for s in source["slides"]} != {"title", "content", "section", "table", "chart"}:
             raise ValueError("Slides must provide every reusable layout")
         sources[ident] = source
+    official(catalog, path)
     return catalog, sources
+
+
+def official(catalog, path=BASE / "templates/catalog.json"):
+    """The forms converted from documents a state agency issued (scripts/templates/official.py): canonical paths,
+    one known group of the same application per entry, the committed file present."""
+    groups = {g["folder"]: g["module"] for g in catalog.get("officialGroups", [])}
+    entries = catalog.get("official", [])
+    if len(groups) != len(catalog.get("officialGroups", [])) or set(groups) & FOLDERS:
+        raise ValueError("Official group folders must be unique and differ from the HST folders")
+    if Counter(e["module"] for e in entries) != OFFICIAL_COUNTS:
+        raise ValueError("Official list must contain %s templates" % OFFICIAL_COUNTS)
+    idents = [e["id"] for e in catalog["templates"]] + [e["id"] for e in entries]
+    if len(set(idents)) != len(idents):
+        raise ValueError("Template IDs must be unique")
+    for entry in entries:
+        ident, module, group = entry["id"], entry["module"], entry["group"]
+        expected = {"source": f"bhxh/{ident}.{EXT[module]}", "output": f"{group}/{ident}.{EXT[module]}",
+                    "preview": f"previews/{ident}.svg"}
+        if groups.get(group) != module or any(entry[k] != v for k, v in expected.items()):
+            raise ValueError("Noncanonical official entry: " + ident)
+        if not (Path(path).parent / entry["source"]).is_file():
+            raise ValueError("Missing official template file: " + entry["source"])
+    if set(groups) != {e["group"] for e in entries}:
+        raise ValueError("Every official group needs templates")
+    return entries

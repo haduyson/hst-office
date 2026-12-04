@@ -9,12 +9,13 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 import xml.etree.ElementTree as ET
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "scripts"))
-from templates.catalog import load, safe_formula, validate
+from templates.catalog import load, official, safe_formula, validate
+from templates.official import check_official_archive, normalize, slug
 from templates.odf import NS, package, q, read_json, xml
 from templates.runtime_checks import fixture_copy
 from templates.validation import check_archive
@@ -51,7 +52,7 @@ class TemplatesTest(unittest.TestCase):
         with patch.dict(os.environ, SOURCE_DATE_EPOCH="1767225600"):
             self.generator.generate(self.directory / "second", self.catalog_path)
         files = [p for p in (self.directory / "first").rglob("*") if p.is_file()]
-        self.assertEqual(len(files), 2 * len(self.catalog["templates"]) + 1)
+        self.assertEqual(len(files), 2 * (len(self.catalog["templates"]) + len(self.catalog["official"])) + 1)
         for path in files:
             self.assertEqual(path.read_bytes(), (self.directory / "second" / path.relative_to(self.directory / "first")).read_bytes())
         with patch.dict(os.environ, SOURCE_DATE_EPOCH="1767312000"):
@@ -149,6 +150,122 @@ class TemplatesTest(unittest.TestCase):
         self.assertEqual(money.find("number:number", NS).get(q("number:decimal-places")), "0")
         percent = styles.find(".//number:percentage-style/number:number", NS)
         self.assertEqual(percent.get(q("number:decimal-places")), "2")
+
+
+
+class OfficialFormsTest(unittest.TestCase):
+    """The BHXH forms (Quyết định 366/QĐ-BHXH), converted from the issued files by import-bhxh-forms.py."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = read_json(BASE / "templates/catalog.json")
+        cls.forms = official(cls.catalog)
+        cls.records = read_json(BASE / "templates/bhxh/phan-loai-bhxh.json")["tep"]
+        cls.temp = tempfile.TemporaryDirectory(prefix="hst-official-unit-")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_every_issued_file_is_one_template_of_its_application(self):
+        self.assertEqual(len(self.forms), len(self.records), "57 files: 32 Văn bản, 25 Bảng tính")
+        by_title = {e["title"]["vi"]: e for e in self.forms}
+        for record in self.records:
+            title = record["ky_hieu"].strip() + " – " + record["ten"].strip()
+            with self.subTest(file=record["tep"]):
+                entry = by_title[title]
+                self.assertEqual(entry["module"], {"Văn bản": "writer", "Bảng tính": "sheets"}[record["ung_dung"]])
+                self.assertEqual(entry["output"].rsplit(".", 1)[1], "ott" if record["dinh_dang"] == "docx" else "ots")
+                self.assertIn(record["ky_hieu"].strip(), entry["keywords"])
+                self.assertIn("BHXH", entry["keywords"])
+        groups = {g["folder"]: g for g in self.catalog["officialGroups"]}
+        counts = {g["title"]: sum(e["group"] == f for e in self.forms) for f, g in groups.items()}
+        self.assertEqual(sorted(counts.values()), sorted([5, 6, 3, 18, 5, 19, 1]))
+        for entry in self.forms:  # a spreadsheet never sits in a group of Văn bản, nor the reverse
+            self.assertEqual(groups[entry["group"]]["module"], entry["module"])
+
+    def test_committed_files_pass_the_checks_and_keep_the_issued_content(self):
+        for entry in self.forms:
+            with self.subTest(form=entry["id"]):
+                check_official_archive(BASE / "templates" / entry["source"], entry)
+        with ZipFile(BASE / "templates/bhxh/bhxh-c21-ts.ots") as archive:
+            sheets = ET.fromstring(archive.read("content.xml")).findall(".//table:table", NS)
+        self.assertEqual([s.get(q("table:name")) for s in sheets], ["C21a-TS", "C21b-TS", "C21c-TS", "C21d-TS"])
+        with ZipFile(BASE / "templates/bhxh/bhxh-b16-ts.ots") as archive:
+            content = archive.read("content.xml").decode()
+        self.assertNotIn("A Hùng", content, "hidden scratch sheets of the issuer are removed")
+        with ZipFile(BASE / "templates/bhxh/bhxh-tk1-ts.ott") as archive:
+            self.assertIn("TỜ KHAI", "".join(ET.fromstring(archive.read("content.xml")).itertext()).upper())
+            self.assertIn("Thumbnails/thumbnail.png", archive.namelist())
+
+    def test_tampered_or_personal_archives_rejected(self):
+        entry = next(e for e in self.forms if e["id"] == "bhxh-d02-lt")
+        source = BASE / "templates" / entry["source"]
+
+        def repack(name, changes):
+            """The committed file with some members replaced or added; everything else, the manifest included, kept."""
+            target = Path(self.temp.name) / (slug(name) + ".ots")
+            changes = {k: v.encode() if isinstance(v, str) else v for k, v in changes.items()}
+            with ZipFile(source) as original, ZipFile(target, "w") as out:
+                for info in original.infolist():
+                    out.writestr(info, changes.pop(info.filename, original.read(info.filename)))
+                for member, data in changes.items():
+                    out.writestr(ZipInfo(member, info.date_time), data)
+            return target
+
+        check_official_archive(repack("unchanged", {}), entry)
+        with ZipFile(source) as archive:
+            meta, content = archive.read("meta.xml").decode(), archive.read("content.xml").decode()
+        cell = '<table:table-cell table:formula="of:=#REF!" office:value-type="float" office:value="0"/>'
+        for name, changed in [
+                ("author", {"meta.xml": meta.replace("</office:meta>", "<dc:creator>Nguyễn Văn A</dc:creator></office:meta>")}),
+                ("link to another workbook", {"content.xml": content.replace(
+                    "<table:table-row", '<table:table-source xlink:href="file:///C:/Users/x/a.xls"/><table:table-row', 1)}),
+                ("broken formula", {"content.xml": content.replace("<table:table-cell", cell + "<table:table-cell", 1)}),
+                ("older manifest", {"META-INF/manifest.xml": ""}),
+                ("macro", {"Basic/Standard/Module1.xml": b"<macro/>"})]:
+            if name == "older manifest":
+                with ZipFile(source) as archive:
+                    changed = {"META-INF/manifest.xml": archive.read("META-INF/manifest.xml").decode().replace('"1.4"', '"1.3"')}
+            with self.subTest(name), self.assertRaises(ValueError):
+                check_official_archive(repack(name, changed), entry)
+
+    def test_normalize_drops_unused_names_printer_and_people(self):
+        entry = next(e for e in self.forms if e["module"] == "sheets")
+        content = ('<?xml version="1.0" encoding="UTF-8"?><office:document-content office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+                   'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2">'
+                   '<office:body><office:spreadsheet><table:table table:name="A"><table:table-row>'
+                   '<table:table-cell table:formula="of:=SUM(Tong)"/></table:table-row></table:table>'
+                   '<table:named-expressions><table:named-range table:name="Tong" table:base-cell-address="$A.$A$1" table:cell-range-address="$A.$A$1"/>'
+                   '<table:named-expression table:name="Rac" table:base-cell-address="$A.$A$1" table:expression="[\'file://Pc22/d/Tam.xls\'#\'x\'.#REF!]"/>'
+                   '</table:named-expressions></office:spreadsheet></office:body></office:document-content>')
+        settings = ('<?xml version="1.0" encoding="UTF-8"?><office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+                    'xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><office:settings><config:config-item-set config:name="ooo:configuration-settings">'
+                    '<config:config-item config:name="PrinterName" config:type="string">Phong Thu HP</config:config-item>'
+                    '<config:config-item config:name="LoadReadonly" config:type="boolean">false</config:config-item>'
+                    '</config:config-item-set></office:settings></office:document-settings>')
+        raw, target = Path(self.temp.name) / "raw.ots", Path(self.temp.name) / "clean.ots"
+        package(raw, "application/vnd.oasis.opendocument.spreadsheet-template",
+                {"content.xml": content.encode(), "styles.xml": b"<office:document-styles office:version='1.3' xmlns:office='urn:oasis:names:tc:opendocument:xmlns:office:1.0'/>",
+                 "settings.xml": settings.encode(), "meta.xml": b"<x/>", "Configurations2/accelerator/current.xml": b""})
+        normalize(raw, target, entry, "X")
+        check_official_archive(target, entry)
+        with ZipFile(target) as archive:
+            cleaned = archive.read("content.xml").decode()
+            self.assertIn('table:name="Tong"', cleaned)
+            self.assertNotIn("Rac", cleaned)
+            self.assertNotIn("Phong Thu HP", archive.read("settings.xml").decode())
+            self.assertIn("LoadReadonly", archive.read("settings.xml").decode())
+            self.assertFalse(any(n.startswith("Configurations2/") for n in archive.namelist()))
+            with patch.dict(os.environ, SOURCE_DATE_EPOCH="1767225600"):
+                normalize(raw, Path(self.temp.name) / "again.ots", entry, "X")
+            self.assertEqual(target.read_bytes(), (Path(self.temp.name) / "again.ots").read_bytes())
+
+    def test_extension_ships_each_group_under_its_name(self):
+        package_files = script("extension_package_files")
+        shipped = {folder: title for _m, folder, title in package_files.official_template_groups()}
+        self.assertEqual(shipped, {"hst-" + g["folder"]: g["title"] for g in self.catalog["officialGroups"]})
+        self.assertTrue(all(title.startswith("Biểu mẫu BHXH — ") for title in shipped.values()))
 
 
 if __name__ == "__main__":
