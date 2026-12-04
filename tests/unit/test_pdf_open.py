@@ -9,9 +9,22 @@ import sys
 
 import _paths  # noqa: F401
 import uno_stubs  # pdf_open imports unohelper and the frame/task interfaces
-_frame = sys.modules.setdefault("com.sun.star.frame", uno_stubs._StubModule("com.sun.star.frame"))
-if isinstance(_frame, uno_stubs._StubModule):  # the veto must be raisable without an office
-    _frame.TerminationVetoException = type("TerminationVetoException", (Exception,), {})
+
+
+def veto_type():
+    """com.sun.star.frame.TerminationVetoException as pdf_open will import it, raisable without an office.
+
+    Other suites may have stubbed com.sun.star.frame first with their own stub module, whose attributes are
+    plain classes; the real exception of an office python is kept."""
+    frame = sys.modules.setdefault("com.sun.star.frame", uno_stubs._StubModule("com.sun.star.frame"))
+    veto = getattr(frame, "TerminationVetoException", None)
+    if not (isinstance(veto, type) and issubclass(veto, BaseException)):
+        veto = type("TerminationVetoException", (Exception,), {})
+        setattr(frame, "TerminationVetoException", veto)
+    return veto
+
+
+veto_type()
 from hst_office import pdf_open  # noqa: E402
 
 
@@ -131,8 +144,7 @@ class Run(unittest.TestCase):
         self.assertEqual((outcome, asked, desktop.terminated), ("cancelled", ["vi"], False))
 
     def test_the_hold_refuses_termination(self):
-        from com.sun.star.frame import TerminationVetoException
-        with self.assertRaises(TerminationVetoException):
+        with self.assertRaises(veto_type()):
             pdf_open._HoldStart().queryTermination(None)
 
 
