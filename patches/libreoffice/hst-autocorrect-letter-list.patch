@@ -1,0 +1,282 @@
+HST Office: typing "a) abc" and Enter makes a lettered list (a), b), c) ...), as in the reference suite.
+
+With AutoCorrect's "Bulleted and numbered lists" on (the ribbon's Tự sửa switch; off by default), a paragraph typed
+with one Latin letter as its label ("a) ", "a. ", "A) ", "A. ", "(a) ", or any letter to start there) becomes a
+lettered list item when Enter is pressed; the next paragraph goes on with the next letter. LibreOffice made lists
+only from numbers ("1.", "1)", "(1)"), roman numbers ("i.", "I)") and bullets.
+One c, d, l, m, v or x (or C, D, L, M, V, X) is a letter too: "c) abc" goes on with d), e) and not with the roman
+ci), cii). Only "i"/"I" alone and labels of more letters ("ii.", "iv)", "xii.", "ci)") stay roman numbers.
+Ctrl+Z gives the typed "a) abc" back, and the AutoCorrect Options button shows for it as for a numbered list.
+Other letters stay text: two letters ("ab) "), abbreviations ("e.g. ", "P.S. "), a letter after a number ("1.a) ")
+and letters outside a-z; nothing changes while lists are not made.
+
+- SwAutoFormat::GetDigitLevel: one letter as the first label, starting at that letter; c, d, l, m, v, x alone are
+  read as letters, not roman numbers.
+- sw qa core doc: the letter kinds and the kinds made before, typed with real key presses, Ctrl+Z and the button.
+Needs hst-autocorrect-list-undo.patch and hst-autocorrect-options-button.patch (their test helpers and button).
+License: modified upstream files keep their license (MPL-2.0).
+Test: make CppunitTest_sw_core_doc (testHstAutoLetterList*).
+---
+--- a/sw/qa/core/doc/doc.cxx
++++ b/sw/qa/core/doc/doc.cxx
+@@ -1632,6 +1632,221 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoBulletUndoKeepsTypedText)
+     ErrorRegistry::Reset();
+ }
+ 
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoLetterListWhileTyping)
++{
++    // Given AutoCorrect making lists while typing:
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++    createSwDoc();
++    SwDocShell* pDocShell = getSwDocShell();
++    SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++    SwEditWin& rEditWin = pDocShell->GetView()->GetEditWin();
++
++    // When typing "a) abc", Enter, "def" and Enter:
++    lcl_typeIntoEditWin(rEditWin, u"a) abc\ndef\n");
++
++    // Then, as in the reference suite, the paragraphs are a list lettered a), b), c) and the typed
++    // "a) " became the label (without the fix, "a) abc" stayed text):
++    SwDoc* pDoc = getSwDoc();
++    const SwNodeOffset nThird = pWrtShell->GetCursor()->GetPointNode().GetIndex();
++    SwTextNode* pFirst = pDoc->GetNodes()[nThird - SwNodeOffset(2)]->GetTextNode();
++    SwTextNode* pSecond = pDoc->GetNodes()[nThird - SwNodeOffset(1)]->GetTextNode();
++    SwTextNode* pThird = pWrtShell->GetCursor()->GetPointNode().GetTextNode();
++    CPPUNIT_ASSERT(pFirst);
++    CPPUNIT_ASSERT(pSecond);
++    CPPUNIT_ASSERT(pThird);
++    CPPUNIT_ASSERT_MESSAGE("no list after a) abc + Enter", pFirst->GetNumRule());
++    // (the item's first letter is capitalized, as after "1. abc")
++    CPPUNIT_ASSERT_EQUAL(u"abc"_ustr, pFirst->GetText().toAsciiLowerCase());
++    CPPUNIT_ASSERT_EQUAL(u"a)"_ustr, pFirst->GetNumString());
++    CPPUNIT_ASSERT_EQUAL(u"def"_ustr, pSecond->GetText().toAsciiLowerCase());
++    CPPUNIT_ASSERT_EQUAL(u"b)"_ustr, pSecond->GetNumString());
++    CPPUNIT_ASSERT_EQUAL(u"c)"_ustr, pThird->GetNumString());
++    ErrorRegistry::Reset();
++}
++
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoLetterListFromCWhileTyping)
++{
++    // Given AutoCorrect making lists while typing:
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++    createSwDoc();
++    SwDocShell* pDocShell = getSwDocShell();
++    SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++    SwEditWin& rEditWin = pDocShell->GetView()->GetEditWin();
++
++    // When typing "c) abc", Enter, "def" and Enter:
++    lcl_typeIntoEditWin(rEditWin, u"c) abc\ndef\n");
++
++    // Then the list is lettered c), d), e) (without the fix, "c" was the roman number 100 and the
++    // next items were ci), cii)):
++    SwDoc* pDoc = getSwDoc();
++    const SwNodeOffset nThird = pWrtShell->GetCursor()->GetPointNode().GetIndex();
++    SwTextNode* pFirst = pDoc->GetNodes()[nThird - SwNodeOffset(2)]->GetTextNode();
++    SwTextNode* pSecond = pDoc->GetNodes()[nThird - SwNodeOffset(1)]->GetTextNode();
++    SwTextNode* pThird = pWrtShell->GetCursor()->GetPointNode().GetTextNode();
++    CPPUNIT_ASSERT(pFirst);
++    CPPUNIT_ASSERT(pSecond);
++    CPPUNIT_ASSERT(pThird);
++    CPPUNIT_ASSERT_MESSAGE("no list after c) abc + Enter", pFirst->GetNumRule());
++    CPPUNIT_ASSERT_EQUAL(u"abc"_ustr, pFirst->GetText().toAsciiLowerCase());
++    CPPUNIT_ASSERT_EQUAL(u"c)"_ustr, pFirst->GetNumString());
++    CPPUNIT_ASSERT_EQUAL(u"def"_ustr, pSecond->GetText().toAsciiLowerCase());
++    CPPUNIT_ASSERT_EQUAL(u"d)"_ustr, pSecond->GetNumString());
++    CPPUNIT_ASSERT_EQUAL(u"e)"_ustr, pThird->GetNumString());
++    ErrorRegistry::Reset();
++}
++
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoLetterListUndoKeepsTypedText)
++{
++    // Given AutoCorrect making lists while typing:
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++    createSwDoc();
++    SwDocShell* pDocShell = getSwDocShell();
++    SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++    SwEditWin& rEditWin = pDocShell->GetView()->GetEditWin();
++
++    // When "a) abc" and Enter make a lettered list:
++    lcl_typeIntoEditWin(rEditWin, u"a) abc\n");
++    const SwNodeOffset nFirst = pWrtShell->GetCursor()->GetPointNode().GetIndex() - SwNodeOffset(1);
++    SwTextNode* pFirst = getSwDoc()->GetNodes()[nFirst]->GetTextNode();
++    CPPUNIT_ASSERT(pFirst);
++    CPPUNIT_ASSERT_MESSAGE("no list after a) abc + Enter", pFirst->GetNumRule());
++
++    // Then the AutoCorrect Options button is shown for it, as for "1. abc" (numbering, not bullets):
++    SwHstAutoCorrectOptionsWin* pButton = rEditWin.GetHstAutoCorrectOptions();
++    CPPUNIT_ASSERT_MESSAGE("no AutoCorrect Options button after the lettered list was made", pButton);
++    CPPUNIT_ASSERT(!pButton->IsBullet());
++
++    // When undoing once (Ctrl+Z):
++    dispatchCommand(mxComponent, u".uno:Undo"_ustr, {});
++
++    // Then, as in Word, the list is gone and the typed text is back, the cursor stays on the new
++    // empty paragraph without a selection:
++    SwTextNode* pUndone = getSwDoc()->GetNodes()[nFirst]->GetTextNode();
++    CPPUNIT_ASSERT(pUndone);
++    CPPUNIT_ASSERT_EQUAL(u"a) abc"_ustr, pUndone->GetText());
++    CPPUNIT_ASSERT_MESSAGE("list kept after undo", !pUndone->GetNumRule());
++    CPPUNIT_ASSERT_MESSAGE("undo left a selection", !pWrtShell->HasSelection());
++    CPPUNIT_ASSERT_EQUAL(nFirst + SwNodeOffset(1), pWrtShell->GetCursor()->GetPointNode().GetIndex());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(0), pWrtShell->GetCursor()->GetPoint()->GetContentIndex());
++
++    // And a second undo takes the new paragraph back too:
++    dispatchCommand(mxComponent, u".uno:Undo"_ustr, {});
++    CPPUNIT_ASSERT_EQUAL(nFirst, pWrtShell->GetCursor()->GetPointNode().GetIndex());
++    CPPUNIT_ASSERT_EQUAL(u"a) abc"_ustr, pWrtShell->GetCursor()->GetPointNode().GetTextNode()->GetText());
++    ErrorRegistry::Reset();
++}
++
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoLetterListKinds)
++{
++    // Given AutoCorrect making lists while typing:
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++
++    // The typed paragraph, then the labels of the list item made and of the next one (empty: no list).
++    struct Case
++    {
++        std::u16string_view aTyped;
++        std::u16string_view aFirst;
++        std::u16string_view aNext;
++        // compare the labels ignoring case ("i" may be replaced by "I" while typing)
++        bool bAnyCase;
++    };
++    const Case aCases[] = {
++        // letters, as in the reference suite
++        { u"a. abc", u"a.", u"b.", false },
++        { u"A) abc", u"A)", u"B)", false },
++        { u"A. abc", u"A.", u"B.", false },
++        { u"(a) abc", u"(a)", u"(b)", false },
++        { u"b) abc", u"b)", u"c)", false },
++        // one c, d, l, m, v or x is a letter too, not a roman number: "c) " goes on with "d)"
++        { u"c) abc", u"c)", u"d)", false },
++        { u"d) abc", u"d)", u"e)", false },
++        { u"l) abc", u"l)", u"m)", false },
++        { u"m. abc", u"m.", u"n.", false },
++        { u"v) abc", u"v)", u"w)", false },
++        { u"x. abc", u"x.", u"y.", false },
++        { u"C) abc", u"C)", u"D)", false },
++        { u"D. abc", u"D.", u"E.", false },
++        { u"L) abc", u"L)", u"M)", false },
++        { u"M) abc", u"M)", u"N)", false },
++        { u"V. abc", u"V.", u"W.", false },
++        { u"X) abc", u"X)", u"Y)", false },
++        { u"(d) abc", u"(d)", u"(e)", false },
++        // the kinds made before are unchanged
++        { u"1. abc", u"1.", u"2.", false },
++        { u"1) abc", u"1)", u"2)", false },
++        { u"(1) abc", u"(1)", u"(2)", false },
++        // (two letters: a longer first word is capitalized at the start of a sentence, "Iii.")
++        { u"ii. abc", u"ii.", u"iii.", false },
++        { u"I) abc", u"I)", u"II)", false },
++        // "i" alone and labels of more letters stay roman numbers
++        { u"i) abc", u"i)", u"ii)", /*bAnyCase=*/true },
++        { u"iv) abc", u"iv)", u"v)", false },
++        { u"ci) abc", u"ci)", u"cii)", false },
++        // letters that stay text
++        { u"e.g. abc", u"", u"", false },
++        { u"P.S. abc", u"", u"", false },
++        { u"ab) abc", u"", u"", false },
++        { u"1.a) abc", u"", u"", false },
++        { u"đ) abc", u"", u"", false },
++    };
++    for (const Case& rCase : aCases)
++    {
++        createSwDoc();
++        SwDocShell* pDocShell = getSwDocShell();
++        SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++        SwEditWin& rEditWin = pDocShell->GetView()->GetEditWin();
++
++        // When typing the paragraph and Enter:
++        lcl_typeIntoEditWin(rEditWin, rCase.aTyped);
++        lcl_typeIntoEditWin(rEditWin, u"\n");
++
++        const std::string aMsg(OUStringToOString(OUString(rCase.aTyped), RTL_TEXTENCODING_UTF8));
++        SwTextNode* pNext = pWrtShell->GetCursor()->GetPointNode().GetTextNode();
++        SwTextNode* pFirst
++            = getSwDoc()->GetNodes()[pNext->GetIndex() - SwNodeOffset(1)]->GetTextNode();
++        CPPUNIT_ASSERT_MESSAGE(aMsg, pFirst);
++        if (rCase.aFirst.empty())
++        {
++            // Then the paragraph stays as typed:
++            CPPUNIT_ASSERT_MESSAGE(aMsg, !pFirst->GetNumRule());
++            CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg, OUString(rCase.aTyped).toAsciiLowerCase(),
++                                         pFirst->GetText().toAsciiLowerCase());
++        }
++        else
++        {
++            // Then the typed label became the list's label, and the next item continues it:
++            CPPUNIT_ASSERT_MESSAGE(aMsg, pFirst->GetNumRule());
++            CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg, u"abc"_ustr, pFirst->GetText().toAsciiLowerCase());
++            auto aLabel = [&rCase](const OUString& rLabel)
++            { return rCase.bAnyCase ? rLabel.toAsciiLowerCase() : rLabel; };
++            CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg, OUString(rCase.aFirst), aLabel(pFirst->GetNumString()));
++            CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg, OUString(rCase.aNext), aLabel(pNext->GetNumString()));
++        }
++        dispose();
++    }
++    ErrorRegistry::Reset();
++}
++
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoLetterListOnlyWhenListsAreMade)
++{
++    // Given lists made while typing turned off (the default):
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/false);
++    createSwDoc();
++    SwDocShell* pDocShell = getSwDocShell();
++    SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++
++    // When typing "a) abc" and Enter:
++    lcl_typeIntoEditWin(pDocShell->GetView()->GetEditWin(), u"a) abc\n");
++
++    // Then it stays typed text:
++    const SwNodeOffset nFirst = pWrtShell->GetCursor()->GetPointNode().GetIndex() - SwNodeOffset(1);
++    SwTextNode* pFirst = getSwDoc()->GetNodes()[nFirst]->GetTextNode();
++    CPPUNIT_ASSERT(pFirst);
++    CPPUNIT_ASSERT(!pFirst->GetNumRule());
++    CPPUNIT_ASSERT_EQUAL(u"a) abc"_ustr, pFirst->GetText());
++    ErrorRegistry::Reset();
++}
++
+ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoListWhileTypingSwitch)
+ {
+     // Given lists made while typing:
+--- a/sw/source/core/edit/autofmt.cxx
++++ b/sw/source/core/edit/autofmt.cxx
+@@ -816,10 +816,18 @@ SwAutoFormat::GetDigitLevel(const SwTextFrame& rFrame, TextFrameIndex& rPos,
+                                         rCC.getCharacterType( rText, nPos ));
+             sal_Unicode cLow = rCC.lowercase(rText, nPos, 1)[0], cNumTyp;
+             int eTmpScan;
++            // HST: no label was read before this one (only an opening delimiter, e.g. "(")
++            const bool bFirstLabel = !(eScan & CHG);
++            // HST: while lists are made, one c, d, l, m, v or x alone as the first label is a letter
++            // ("c) " goes on with d), e) ...); "i" alone and labels of more letters ("ii.", "iv)",
++            // "ci)") stay roman numbers, as before.
++            const bool bOneLetterLabel = m_aFlags.bSetNumRule && bFirstLabel && !nDigitCnt
++                && cLow != 'i'
++                && !(nPos + 1 < rText.getLength() && rCC.isAlpha(rText, nPos + 1));
+ 
+             // Roman numbers are "mdclxvi". Since we want to start numbering with c or d more often,
+             // convert first to characters and later to roman numbers if needed.
+-            if( 256 > cLow  && strchr( "mdclxvi", cLow ) )
++            if( 256 > cLow  && strchr( "mdclxvi", cLow ) && !bOneLetterLabel )
+             {
+                 if( bIsUpper )
+                 {
+@@ -892,8 +900,14 @@ SwAutoFormat::GetDigitLevel(const SwTextFrame& rFrame, TextFrameIndex& rPos,
+ 
+             if( eTmpScan & (UPPER_ALPHA | LOWER_ALPHA) )
+             {
+-                // allow characters only if they appear once
+-                return USHRT_MAX;
++                // HST: as in the reference suite, one Latin letter is the label of a list typed
++                // while AutoCorrect makes lists ("a) ", "A. ", "(b) "), starting at that letter.
++                // Any other letters stay text: two letters, a letter after a number or another
++                // label ("e.g. "), and letters outside a-z; also when lists are not made, so
++                // nothing else changes then.
++                if (!m_aFlags.bSetNumRule || !bFirstLabel || nDigitCnt || cLow < 'a' || cLow > 'z')
++                    return USHRT_MAX;
++                nStart = static_cast<sal_uInt16>(cLow - 'a' + 1);
+             }
+             else
+             {
