@@ -12,7 +12,7 @@ import pathlib
 import re
 import unittest
 
-from test_crash_handler_bounded_flush import code, series
+from test_crash_handler_bounded_flush import code, later_edits_at, series
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PATCHES = ROOT / "patches" / "libreoffice"
@@ -39,14 +39,17 @@ def added(path):
 
 
 class Series(unittest.TestCase):
-    def test_in_series_after_every_other_patch_of_its_files(self):
+    def test_later_patches_keep_its_lines(self):
+        # The checks below read the files as this patch leaves them. The two defaults and the View tab button are
+        # left to it alone; app.cxx is shared by the start-up patches (bootstrap errors in Desktop::Init), which
+        # may change it elsewhere but not take out or edit next to a line of the light-appearance step.
         names = series()
-        self.assertIn(PATCH, names)
-        later = names[names.index(PATCH) + 1:]
-        for name in later:
+        self.assertEqual(names.count(PATCH), 1)
+        for name in names[names.index(PATCH) + 1:]:
             body = (PATCHES / name).read_text(encoding="utf-8")
-            for path in (COMMON, UI, APP, SFX):
+            for path in (COMMON, UI, SFX):
                 self.assertNotIn("+++ b/" + path, body, "%s changes %s again" % (name, path))
+        self.assertEqual(later_edits_at(PATCH, APP), [])
 
     def test_touches_only_the_two_defaults_the_startup_and_the_view_tab_button(self):
         self.assertEqual(re.findall(r"^\+\+\+ b/(\S+)", text(), re.M), [COMMON, UI, APP, SFX])
