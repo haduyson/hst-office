@@ -25,7 +25,8 @@ empty (black in the dark appearance) and Windows marked it "Not responding". The
   chunk ends within one block of its time and a slow thread holds back only its current block. Every row is still
   calculated exactly once; which thread calculates it does not enter any result. Without a LoadRecalcProgress the
   group runs in one piece with the fixed division as before. InterpretTail reports each cell calculated on the main
-  thread. HST_LOAD_RECALC_TICK_MS in the environment overrides the 200 ms, to measure what the interval costs.
+  thread. HST_LOAD_RECALC_TICK_MS in the environment overrides the 200 ms, and "off" keeps the plain
+  calculation, to measure what the progress costs.
 - workbookfragment.cxx: the hard recalculation at load runs under a LoadRecalcProgress.
 - strings.hrc, vi sc messages.po: the two texts.
 
@@ -445,7 +446,7 @@ results and watch IsHungAppWindow and the status bar.
      }
 --- /dev/null
 +++ b/sc/source/core/tool/hstloadrecalcprogress.cxx
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,219 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This Source Code Form is subject to the terms of the Mozilla Public
@@ -457,6 +458,7 @@ results and watch IsHungAppWindow and the status bar.
 +
 +#include <algorithm>
 +#include <cstdlib>
++#include <cstring>
 +
 +#include <comphelper/scopeguard.hxx>
 +#include <comphelper/diagnose_ex.hxx>
@@ -500,10 +502,23 @@ results and watch IsHungAppWindow and the status bar.
 +    return nCount;
 +}
 +
-+/// HST_LOAD_RECALC_TICK_MS overrides the tick interval, to measure what it costs.
-+std::chrono::milliseconds TickInterval(std::chrono::milliseconds aDefault)
++/// HST_LOAD_RECALC_TICK_MS in the environment, to measure what the progress costs: a number overrides
++/// the tick interval, "off" keeps the plain calculation (no progress, no chunks).
++const char* TickOverride()
 +{
 +    static const char* pOverride = std::getenv("HST_LOAD_RECALC_TICK_MS");
++    return pOverride;
++}
++
++bool IsSwitchedOff()
++{
++    const char* pOverride = TickOverride();
++    return pOverride && std::strcmp(pOverride, "off") == 0;
++}
++
++std::chrono::milliseconds TickInterval(std::chrono::milliseconds aDefault)
++{
++    const char* pOverride = TickOverride();
 +    if (!pOverride)
 +        return aDefault;
 +    return std::chrono::milliseconds(std::clamp(std::atoi(pOverride), 0, 10000));
@@ -524,7 +539,7 @@ results and watch IsHungAppWindow and the status bar.
 +    // Events are only handled on the main thread; a load on another thread (a UNO bridge) and a
 +    // load nested in the event handling of another recalculation keep the plain calculation.
 +    LoadRecalcProgress* pNone = nullptr;
-+    if (Application::IsMainThread() && s_pActive.compare_exchange_strong(pNone, this))
++    if (!IsSwitchedOff() && Application::IsMainThread() && s_pActive.compare_exchange_strong(pNone, this))
 +        mbRegistered = true;
 +}
 +
