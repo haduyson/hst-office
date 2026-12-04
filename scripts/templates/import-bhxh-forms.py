@@ -13,7 +13,8 @@ them (Hướng dẫn lập) and the list of forms stay out, kept in the classifi
 opened by HST Office and
 stored as .ott (Văn bản) or .ots (Bảng tính), so the issued layout stays (row heights are fixed at the heights the
 issued file shows); the only content changes are listed in the log: hidden scratch sheets, defined names no
-formula uses, links to other workbooks, formulas the issuer left as #REF!, comments. scripts/templates/official.normalize then writes templates/bhxh/<id>.<ext> with neutral metadata,
+formula uses, links to other workbooks, formulas the issuer left as #REF!, comments. In a workbook the office's own
+"Default" page style prints no header or footer (see plain_default_page_style). scripts/templates/official.normalize then writes templates/bhxh/<id>.<ext> with neutral metadata,
 and the "official" list of templates/catalog.json is rewritten. The generator and checker never need the office.
 """
 import argparse
@@ -142,7 +143,26 @@ def freeze_row_heights(sheet):
             row.Height = row.Height
 
 
+def plain_default_page_style(doc):
+    """The "Default" page style prints no header or footer, as in a new HST Sheets workbook (and in Excel). The issued
+    sheets carry their own page styles, as the issuer set them (no header, no footer in Quyết định 366); "Default" is
+    the office's own style, stored in the template and given to every sheet the user adds, which printed the sheet
+    name at the top and "Trang N" at the bottom. The header is emptied, so switching it on brings no sheet name back;
+    the footer keeps "Trang <page number>" for Format > Page Style > Footer on."""
+    style = doc.StyleFamilies.getByName("PageStyles").getByName("Default")
+    style.HeaderIsOn = False
+    style.FooterIsOn = False
+    for name in ("RightPageHeaderContent", "LeftPageHeaderContent", "FirstPageHeaderContent"):
+        if not style.PropertySetInfo.hasPropertyByName(name):  # first-page headers are newer than some offices
+            continue
+        content = getattr(style, name)
+        for part in (content.LeftText, content.CenterText, content.RightText):
+            part.setString("")
+        setattr(style, name, content)
+
+
 def fix_sheets(doc, log):
+    plain_default_page_style(doc)
     sheets = doc.Sheets
     for name in list(sheets.ElementNames):
         if not sheets.getByName(name).IsVisible:
