@@ -12,7 +12,7 @@ What a user does, through the UITest service on the "gen" plugin (real windows, 
 - File > Save As: click a template format (Writer .ott/.dotx, Sheets .ots/.xltx, Slides .potx), then "Duyệt"
   (or activate the format, as a double click): the save dialog offers that format, with its one canonical
   extension, in the user's template folder; Save; the file on disk has the canonical extension (.dotx, .xltx,
-  .potx, never .dotm/.xltm/.potm, also when the name is typed with that other extension); then, in the same
+  .potx, never .dotm/.xltm/.potm, also when the name is typed with that extension); then, in the same
   window, the New page lists the template under "Mẫu của tôi" and opening it makes a new untitled document;
 - File > Save as Template (.uno:SaveAsTemplate): "Mẫu của tôi" is chosen, typing a name enables Save;
 - the Templates dialog (.uno:NewDoc) lists every saved template under "Mẫu của tôi".
@@ -132,7 +132,7 @@ class Run:
         pos = next((i for i, label in enumerate(labels) if label.endswith(extension)), None)
         self.checks.equal("%s: Save As offers %s" % (app, extension), pos is not None, True)
         if pos is None:
-            return doc
+            return doc, name
         formats.getChild(str(pos)).executeAction("SELECT", ())
         time.sleep(0.5)
         self.shot("save-as-%s-chosen" % extension.strip("(.)"))
@@ -160,15 +160,20 @@ class Run:
         if has_child(self.ui.getTopFocusWindow(), "yes"):  # "keep the current format?" for an OOXML template
             click(self.ui.getTopFocusWindow(), "yes")
             time.sleep(2)
-        canonical = name + "." + extension.strip("(.)")
-        saved = os.path.join(self.template_folder(), canonical)
-        self.checks.equal("%s %s: saved in the user's template folder" % (app, extension), os.path.isfile(saved), True)
-        # the real file name: only the canonical extension, whatever was typed (.dotm typed gives .dotx)
+        ext = extension.strip("(.)")
+        other = ext[:-1] + "m" if ext in ("dotx", "xltx", "potx") else None  # the macro twin of the format
+        # the real file name: the canonical extension only. A name typed with the twin's extension is saved
+        # with the canonical one; this dialog appends it ("name.dotm.dotx"), the Windows one replaced it
+        stems = (name, name + typed) if typed else (name,)
         on_disk = sorted(f for f in os.listdir(self.template_folder()) if f.startswith(name + "."))
-        self.checks.equal("%s %s%s: file name on disk" % (app, name, typed), on_disk, [canonical])
-        self.checks.equal("%s %s: the document is now %s" % (app, name, canonical),
-                          urllib.parse.unquote(doc.getURL()).endswith("/" + canonical), True)
-        return doc
+        self.checks.equal("%s %s%s: one file on disk, %s" % (app, name, typed, " or ".join(s + "." + ext for s in stems)),
+                          len(on_disk) == 1 and on_disk[0] in [s + "." + ext for s in stems], True)
+        self.checks.equal("%s %s%s: no file ends in .%s" % (app, name, typed, other),
+                          not other or not any(f.endswith("." + other) for f in on_disk), True)
+        saved = on_disk[0] if len(on_disk) == 1 else name + "." + ext
+        self.checks.equal("%s %s: the document is now %s" % (app, name, saved),
+                          urllib.parse.unquote(doc.getURL()).endswith("/" + saved), True)
+        return doc, saved[:-len(ext) - 1]
 
     @staticmethod
     def titled(title, name):
@@ -252,9 +257,9 @@ class Run:
             saved = []
             for app, extension, name, how, typed in SAVE_AS_CASES:
                 try:
-                    doc = self.save_as_template(app, extension, name, how, typed)
-                    self.check_listed(doc, app, name)
-                    saved.append(name)
+                    doc, listed = self.save_as_template(app, extension, name, how, typed)
+                    self.check_listed(doc, app, listed)
+                    saved.append(listed)
                     doc.setModified(False)
                     doc.close(True)
                 except Exception as error:  # noqa: BLE001 - one case failing still runs the others
