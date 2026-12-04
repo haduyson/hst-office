@@ -1,0 +1,418 @@
+HST Office: a selected picture in the text line is a character of the line: the cursor gets after it, and Enter starts the paragraph below it.
+
+After Insert > Picture (and after a click on a picture) the picture anchored as character stays selected, as in the
+reference suite, but the keys did not leave it as that suite does: End, Ctrl+End, Down and a typed key put the
+cursor before the picture (or did nothing), and Enter did nothing, so the next Enter pushed the picture down
+instead of starting a line below it. hst-writer-inline-picture-enter.patch meant Enter to start the new paragraph,
+but it tested SwFEShell::GetAnchorId(), which reports the anchor of drawing objects only (UNKNOWN for a picture
+frame), so its branch never ran in the office; its test passed through another path.
+- sw edtwin.cxx: with a picture anchored as character selected, Right / Left put the cursor right after / before
+  it; End, Down, Page Down, Ctrl+Right, Ctrl+End, Enter (also Shift+Enter, Ctrl+Enter) and typed text first put
+  the cursor right after it, Home, Up, Page Up, Ctrl+Left, Ctrl+Home right before it, then the key does its usual
+  work there. Alt with the arrows (move, vertical alignment of the object), Tab, Delete, Backspace, Escape, a focused
+  handle (Ctrl+Shift+A), picture content controls, read-only views and pictures anchored any other way keep their
+  behaviour. Up and Down no longer change the vertical alignment of a selected picture in the text line (Alt+Up /
+  Alt+Down still do). The unused Enter-only branch of hst-writer-inline-picture-enter.patch is removed.
+
+License: these upstream files remain under their original license (MPL-2.0); the test is HST's own
+(LicenseRef-HST-Proprietary).
+Test: make CppunitTest_sw_hst_inline_picture_enter (testEnterAfterInsertedPicture, testPictureAloneInParagraph,
+testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
+---
+--- a/sw/qa/extras/hst/hstinlinepictureenter.cxx
++++ b/sw/qa/extras/hst/hstinlinepictureenter.cxx
+@@ -7,7 +7,9 @@
+ 
+ #include <swmodeltestbase.hxx>
+ 
++#include <com/sun/star/container/XEnumerationAccess.hpp>
+ #include <com/sun/star/text/TextContentAnchorType.hpp>
++#include <com/sun/star/view/XSelectionSupplier.hpp>
+ 
+ #include <comphelper/propertyvalue.hxx>
+ #include <officecfg/Office/Writer.hxx>
+@@ -20,16 +22,22 @@
+ #include <vcl/scheduler.hxx>
+ #include <vcl/event.hxx>
+ 
++#include <doc.hxx>
+ #include <docsh.hxx>
+ #include <edtwin.hxx>
++#include <ndarr.hxx>
++#include <node.hxx>
++#include <pam.hxx>
++#include <swcrsr.hxx>
+ #include <view.hxx>
+ #include <wrtsh.hxx>
+ 
+ namespace
+ {
+ /// A picture inserted into Writer sits in the text line, as the reference suite's default ("In line
+-/// with text"), and Enter right after inserting it (the picture is still selected) starts a new
+-/// paragraph below the picture: the next text and the next picture go there.
++/// with text"), and behaves as a character of it: while it is selected (as right after Insert >
++/// Picture) the cursor keys leave it on their side, Enter starts a new paragraph below it, typed
++/// text goes after it, and a second picture goes below the first one.
+ class HstInlinePictureEnterTest : public SwModelTestBase
+ {
+ public:
+@@ -52,17 +60,67 @@
+         return rFile.GetURL();
+     }
+ 
++    SwWrtShell& wrtShell() { return *getSwDocShell()->GetWrtShell(); }
++
++    /// Insert > Picture; the new picture is selected afterwards, as in the office.
+     void insertPicture(const OUString& rURL)
+     {
+         dispatchCommand(mxComponent, u".uno:InsertGraphic"_ustr,
+                         { comphelper::makePropertyValue(u"FileName"_ustr, rURL) });
++        Scheduler::ProcessEventsToIdle();
++        CPPUNIT_ASSERT_MESSAGE("the inserted picture is selected", wrtShell().IsFrameSelected());
+     }
+ 
+-    void pressEnter()
++    /// Selects picture nShape (from 1), as a click on it does.
++    void selectPicture(int nShape)
+     {
+-        SwWrtShell* pWrtShell = getSwDocShell()->GetWrtShell();
+-        pWrtShell->GetView().GetEditWin().KeyInput(KeyEvent(0, vcl::KeyCode(KEY_RETURN)));
++        uno::Reference<frame::XModel> xModel(mxComponent, uno::UNO_QUERY_THROW);
++        uno::Reference<view::XSelectionSupplier> xSelection(xModel->getCurrentController(),
++                                                            uno::UNO_QUERY_THROW);
++        CPPUNIT_ASSERT(xSelection->select(uno::Any(getShape(nShape))));
+         Scheduler::ProcessEventsToIdle();
++        CPPUNIT_ASSERT_MESSAGE("the picture is selected", wrtShell().IsFrameSelected());
++    }
++
++    void pressKey(sal_uInt16 nKey, sal_Unicode cChar = 0)
++    {
++        wrtShell().GetView().GetEditWin().KeyInput(KeyEvent(cChar, vcl::KeyCode(nKey)));
++        Scheduler::ProcessEventsToIdle();
++    }
++
++    void pressEnter() { pressKey(KEY_RETURN); }
++
++    /// Paragraph (from 1) of the text cursor, which must be in the text, not on an object.
++    sal_Int32 cursorParagraph()
++    {
++        CPPUNIT_ASSERT_MESSAGE("the text cursor is in the text", !wrtShell().IsFrameSelected());
++        const SwPosition& rPoint = *wrtShell().GetCursor()->GetPoint();
++        const SwNodes& rNodes = getSwDoc()->GetNodes();
++        return sal_Int32(rPoint.GetNodeIndex() - rNodes.GetEndOfContent().StartOfSectionIndex());
++    }
++
++    /// Offset of the text cursor in its paragraph; a picture in the line counts as one character.
++    sal_Int32 cursorOffset()
++    {
++        CPPUNIT_ASSERT_MESSAGE("the text cursor is in the text", !wrtShell().IsFrameSelected());
++        return wrtShell().GetCursor()->GetPoint()->GetContentIndex();
++    }
++
++    /// Number of pictures in the text line of paragraph nPara (from 1).
++    int picturesInParagraph(int nPara)
++    {
++        uno::Reference<container::XEnumerationAccess> xPara(getParagraph(nPara),
++                                                            uno::UNO_QUERY_THROW);
++        uno::Reference<container::XEnumeration> xPortions = xPara->createEnumeration();
++        int nPictures = 0;
++        while (xPortions->hasMoreElements())
++        {
++            uno::Reference<beans::XPropertySet> xPortion(xPortions->nextElement(),
++                                                         uno::UNO_QUERY_THROW);
++            if (getProperty<OUString>(xPortion, u"TextPortionType"_ustr) == "Frame")
++                ++nPictures;
++        }
++        return nPictures;
+     }
+ };
+ 
+@@ -88,15 +146,15 @@
+     pressEnter();
+     // the picture stays where it was
+     CPPUNIT_ASSERT_EQUAL(1, getShapes());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), cursorParagraph());
+     emulateTyping(u"Line 2");
+     CPPUNIT_ASSERT_EQUAL(2, getParagraphs());
+     CPPUNIT_ASSERT_EQUAL(u"Line 1"_ustr, getParagraph(1)->getString());
++    CPPUNIT_ASSERT_EQUAL(1, picturesInParagraph(1));
+     CPPUNIT_ASSERT_EQUAL(u"Line 2"_ustr, getParagraph(2)->getString());
+ 
+     // a second picture goes below the first one instead of replacing it
+     pressEnter();
+-    SwWrtShell* pWrtShell = getSwDocShell()->GetWrtShell();
+-    CPPUNIT_ASSERT_MESSAGE("no frame is selected before the second picture", !pWrtShell->IsFrameSelected());
+     CPPUNIT_ASSERT_EQUAL(1, getShapes());
+     CPPUNIT_ASSERT_EQUAL(3, getParagraphs());
+     insertPicture(aURL);
+@@ -104,8 +162,108 @@
+     pressEnter();
+     emulateTyping(u"Line 3");
+     CPPUNIT_ASSERT_EQUAL(4, getParagraphs());
++    CPPUNIT_ASSERT_EQUAL(1, picturesInParagraph(1));
++    CPPUNIT_ASSERT_EQUAL(1, picturesInParagraph(3));
+     CPPUNIT_ASSERT_EQUAL(u"Line 3"_ustr, getParagraph(4)->getString());
+ }
++
++CPPUNIT_TEST_FIXTURE(HstInlinePictureEnterTest, testPictureAloneInParagraph)
++{
++    // the reported case: a picture inserted into an empty paragraph, then End and Enter
++    createSwDoc();
++    utl::TempFileNamed aFile(u"hstpicture", true, u".png");
++    const OUString aURL = writePicture(aFile);
++
++    insertPicture(aURL);
++    pressKey(KEY_END);
++    // the cursor is after the picture, not before it
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), cursorParagraph());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), cursorOffset());
++    pressEnter();
++    CPPUNIT_ASSERT_EQUAL(2, getParagraphs());
++    CPPUNIT_ASSERT_EQUAL(1, picturesInParagraph(1));
++    CPPUNIT_ASSERT_EQUAL(0, picturesInParagraph(2));
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), cursorParagraph());
++
++    // Down from the selected picture also goes on below it
++    selectPicture(1);
++    pressKey(KEY_DOWN);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), cursorParagraph());
++
++    // the second picture goes into the new paragraph below the first one
++    insertPicture(aURL);
++    CPPUNIT_ASSERT_EQUAL(1, picturesInParagraph(1));
++    CPPUNIT_ASSERT_EQUAL(1, picturesInParagraph(2));
++    pressEnter();
++    CPPUNIT_ASSERT_EQUAL(3, getParagraphs());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(3), cursorParagraph());
++}
++
++CPPUNIT_TEST_FIXTURE(HstInlinePictureEnterTest, testCursorKeysLeavePicture)
++{
++    createSwDoc();
++    utl::TempFileNamed aFile(u"hstpicture", true, u".png");
++    const OUString aURL = writePicture(aFile);
++
++    // "Xin" picture " chao": the picture is the 4th character of the line
++    emulateTyping(u"Xin chao");
++    pressKey(KEY_HOME);
++    for (int i = 0; i < 3; ++i)
++        pressKey(KEY_RIGHT);
++    insertPicture(aURL);
++
++    // Right: right after the picture, and nothing more
++    pressKey(KEY_RIGHT);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(4), cursorOffset());
++    // Left: right before it
++    selectPicture(1);
++    pressKey(KEY_LEFT);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(3), cursorOffset());
++    // End: the end of the line, past the text after the picture
++    selectPicture(1);
++    pressKey(KEY_END);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(9), cursorOffset());
++    // Home: the start of the line
++    selectPicture(1);
++    pressKey(KEY_HOME);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(0), cursorOffset());
++
++    // typing with the picture selected writes after it, the picture stays
++    selectPicture(1);
++    pressKey(KEY_A, 'a');
++    CPPUNIT_ASSERT_EQUAL(1, getShapes());
++    CPPUNIT_ASSERT_EQUAL(u"Xina chao"_ustr, getParagraph(1)->getString());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(5), cursorOffset());
++
++    // Enter with the picture selected splits the line right after it
++    selectPicture(1);
++    pressEnter();
++    CPPUNIT_ASSERT_EQUAL(2, getParagraphs());
++    CPPUNIT_ASSERT_EQUAL(u"Xin"_ustr, getParagraph(1)->getString());
++    CPPUNIT_ASSERT_EQUAL(1, picturesInParagraph(1));
++    CPPUNIT_ASSERT_EQUAL(u"a chao"_ustr, getParagraph(2)->getString());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), cursorParagraph());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(0), cursorOffset());
++}
++
++CPPUNIT_TEST_FIXTURE(HstInlinePictureEnterTest, testFloatingPictureKeepsItsKeys)
++{
++    // a picture anchored to the paragraph is not part of the line: the arrows keep moving it
++    createSwDoc();
++    utl::TempFileNamed aFile(u"hstpicture", true, u".png");
++    const OUString aURL = writePicture(aFile);
++
++    emulateTyping(u"Line 1");
++    insertPicture(aURL);
++    uno::Reference<beans::XPropertySet> xPicture(getShape(1), uno::UNO_QUERY_THROW);
++    xPicture->setPropertyValue(u"AnchorType"_ustr,
++                               uno::Any(text::TextContentAnchorType_AT_PARAGRAPH));
++    selectPicture(1);
++    pressKey(KEY_RIGHT);
++    CPPUNIT_ASSERT_MESSAGE("the floating picture stays selected", wrtShell().IsFrameSelected());
++    CPPUNIT_ASSERT_EQUAL(1, getParagraphs());
++    CPPUNIT_ASSERT_EQUAL(u"Line 1"_ustr, getParagraph(1)->getString());
++}
+ }
+ 
+ CPPUNIT_PLUGIN_IMPLEMENT();
+--- a/sw/source/uibase/docvw/edtwin.cxx
++++ b/sw/source/uibase/docvw/edtwin.cxx
+@@ -222,6 +222,87 @@
+     return false;
+ }
+ 
++namespace
++{
++/// Where a key sends the text cursor from a selected picture in the text line.
++enum class HstInlinePictureExit
++{
++    None,       ///< the key keeps its own meaning for the selected picture
++    Before,     ///< the cursor goes right before the picture, then the key does its work there
++    After,      ///< the cursor goes right after the picture, then the key does its work there
++    BeforeOnly, ///< the cursor goes right before the picture, and that is all the key does
++    AfterOnly   ///< the cursor goes right after the picture, and that is all the key does
++};
++
++/// HST Office: a picture anchored as character is a character of its line, as in the reference
++/// suite. While it is selected (right after Insert > Picture, or clicked), the cursor keys leave
++/// it on the side they point to, and Enter and typing go on after it. Alt with the arrows keeps
++/// moving and aligning the object, Tab keeps going to the next object, Delete and Backspace keep
++/// deleting it.
++HstInlinePictureExit lcl_hstInlinePictureExit(const KeyEvent& rKeyEvent)
++{
++    const vcl::KeyCode& rKeyCode = rKeyEvent.GetKeyCode();
++    const sal_uInt16 nModifier = rKeyCode.GetModifier();
++    switch (rKeyCode.GetCode())
++    {
++        case KEY_RIGHT:
++            if (nModifier == 0)
++                return HstInlinePictureExit::AfterOnly;
++            return nModifier == KEY_MOD1 ? HstInlinePictureExit::After : HstInlinePictureExit::None;
++        case KEY_LEFT:
++            if (nModifier == 0)
++                return HstInlinePictureExit::BeforeOnly;
++            return nModifier == KEY_MOD1 ? HstInlinePictureExit::Before : HstInlinePictureExit::None;
++        case KEY_END:
++        case KEY_DOWN:
++        case KEY_PAGEDOWN:
++            return (nModifier == 0 || nModifier == KEY_MOD1) ? HstInlinePictureExit::After
++                                                             : HstInlinePictureExit::None;
++        case KEY_HOME:
++        case KEY_UP:
++        case KEY_PAGEUP:
++            return (nModifier == 0 || nModifier == KEY_MOD1) ? HstInlinePictureExit::Before
++                                                             : HstInlinePictureExit::None;
++        case KEY_RETURN: // new paragraph, line break (Shift), page break (Ctrl) after the picture
++            return (nModifier & KEY_MOD2) ? HstInlinePictureExit::None : HstInlinePictureExit::After;
++        default:
++            break;
++    }
++    // typed text goes after the picture (Alt and Ctrl shortcuts keep their meaning)
++    const bool bTyping = !rKeyCode.IsMod2() && nModifier != KEY_MOD1
++                         && nModifier != (KEY_MOD1 | KEY_SHIFT)
++                         && SW_ISPRINTABLE(rKeyEvent.GetCharCode());
++    return bTyping ? HstInlinePictureExit::After : HstInlinePictureExit::None;
++}
++
++/// Leaves the selected picture anchored as character for the text cursor right before or after
++/// it. False, and nothing changes, when the selection is not such a picture or a handle of it has
++/// the keyboard focus.
++bool lcl_hstLeaveInlinePicture(SwWrtShell& rSh, SwView& rView, bool bAfter)
++{
++    if (!rSh.IsFrameSelected() || !(rSh.GetSelectionType() & SelectionType::Graphic))
++        return false;
++    const SwFrameFormat* pFormat = rSh.GetFlyFrameFormat();
++    if (!pFormat || pFormat->GetAnchor().GetAnchorId() != RndStdIds::FLY_AS_CHAR)
++        return false;
++    const SwPosition* pAnchor = pFormat->GetAnchor().GetContentAnchor();
++    if (!pAnchor)
++        return false;
++    if (rSh.HasDrawView() && rSh.GetDrawView()->GetHdlList().GetFocusHdl())
++        return false; // Ctrl+Shift+A: the keys move the focused handle
++
++    SwPosition aPos(*pAnchor);
++    if (bAfter)
++        aPos.AdjustContent(1); // the picture's character
++    rSh.UnSelectFrame();
++    rSh.LeaveSelFrameMode();
++    rView.AttrChangedNotify(nullptr);
++    rSh.EnterStdMode();
++    rSh.SetSelection(SwPaM(aPos));
++    return true;
++}
++}
++
+ class SwAnchorMarker
+ {
+     SdrHdl* m_pHdl;
+@@ -1649,6 +1730,22 @@
+                 return ;
+         }
+     }
++
++    // HST Office: a selected picture in the text line is left the way the key goes, so the cursor
++    // reaches the place after it and Enter starts the next paragraph below it
++    if (pFlyFormat && !bIsViewReadOnly)
++    {
++        const HstInlinePictureExit eExit = lcl_hstInlinePictureExit(aKeyEvent);
++        if (eExit != HstInlinePictureExit::None
++            && lcl_hstLeaveInlinePicture(rSh, m_rView,
++                                         eExit == HstInlinePictureExit::After
++                                             || eExit == HstInlinePictureExit::AfterOnly))
++        {
++            if (eExit == HstInlinePictureExit::AfterOnly || eExit == HstInlinePictureExit::BeforeOnly)
++                return;
++            pFlyFormat = nullptr; // the key goes on as in text
++        }
++    }
+     SelectionType nLclSelectionType;
+     //A is converted to 1
+     if( rKeyCode.GetFullCode() == (KEY_A | KEY_MOD1 |KEY_SHIFT)
+@@ -1692,7 +1789,7 @@
+                        AutoFormatByInput,
+                        NextObject, PrevObject,
+                        KeyToView,
+-                       LaunchOLEObject, GoIntoFly, GoIntoDrawing, NewLineAfterPicture,
++                       LaunchOLEObject, GoIntoFly, GoIntoDrawing,
+                        EnterDrawHandleMode,
+                        CheckDocReadOnlyKeys,
+                        CheckAutoCorrect, EditFormula,
+@@ -2000,11 +2097,6 @@
+                         const SelectionType nSelectionType = rSh.GetSelectionType();
+                         if(nSelectionType & SelectionType::Ole)
+                             eKeyState = SwKeyState::LaunchOLEObject;
+-                        // HST Office: a picture in the text line, as the reference suite: Enter
+-                        // starts a new paragraph after it (the inserted picture stays selected)
+-                        else if ((nSelectionType & SelectionType::Graphic)
+-                                 && rSh.GetAnchorId() == RndStdIds::FLY_AS_CHAR)
+-                            eKeyState = SwKeyState::NewLineAfterPicture;
+                         else if(nSelectionType & SelectionType::Frame)
+                             eKeyState = SwKeyState::GoIntoFly;
+                         else if((nSelectionType & SelectionType::DrawObject) &&
+@@ -2535,27 +2627,6 @@
+             eKeyState = SwKeyState::End;
+         }
+         break;
+-        case SwKeyState::NewLineAfterPicture:
+-        {
+-            std::optional<SwPosition> oAfter;
+-            if (const SwFrameFormat* pFormat = rSh.GetFlyFrameFormat())
+-                if (const SwPosition* pAnchor = pFormat->GetAnchor().GetContentAnchor())
+-                {
+-                    oAfter.emplace(*pAnchor);
+-                    oAfter->AdjustContent(1); // the picture's character
+-                }
+-            rSh.UnSelectFrame();
+-            rSh.LeaveSelFrameMode();
+-            m_rView.AttrChangedNotify(nullptr);
+-            rSh.EnterStdMode();
+-            if (oAfter)
+-            {
+-                rSh.SetSelection(SwPaM(*oAfter));
+-                rSh.SplitNode();
+-            }
+-            eKeyState = SwKeyState::End;
+-        }
+-        break;
+         case SwKeyState::GoIntoDrawing:
+         {
+             if (SdrMark* pMark = rSh.GetDrawView()->GetMarkedObjectList().GetMark(0))
