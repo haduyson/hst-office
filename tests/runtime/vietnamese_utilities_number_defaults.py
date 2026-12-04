@@ -9,8 +9,8 @@ from vietnamese_utilities_gui import record
 
 PAGE = "vnd.sun.star.expand:$BUNDLED_EXTENSIONS/hst-vietnamese-tools/dialogs/NumberWords.xdl"
 CELLS = {"A1": "=DOCTIEN(1000.5)", "A2": "=DOCSO(105)", "A3": '=DOCTIEN(1000.5;"đồng";"")', "A4": '=DOCSO(105;"")'}
-PROGRAM = {"A1": "Một nghìn không trăm lẻ một đồng chẵn", "A2": "Một trăm lẻ năm",
-           "A3": "Một nghìn không trăm lẻ một đồng chẵn", "A4": "Một trăm lẻ năm"}
+PROGRAM = {"A1": "Một nghìn không trăm lẻ một đồng", "A2": "Một trăm lẻ năm",
+           "A3": "Một nghìn không trăm lẻ một đồng", "A4": "Một trăm lẻ năm"}
 FILE = dict(PROGRAM, A1="Một nghìn đồng năm mươi xu", A2="Một trăm linh năm")
 
 

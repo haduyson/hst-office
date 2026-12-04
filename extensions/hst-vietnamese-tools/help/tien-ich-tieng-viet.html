@@ -34,29 +34,31 @@
 <table><thead><tr><th scope="col">Hàm</th><th scope="col">Ví dụ</th><th scope="col">Kết quả</th></tr></thead><tbody>
 <tr><td><code>DOCSO(số; [cách_đọc])</code></td><td><code>=DOCSO(105)</code></td><td>Một trăm lẻ năm</td></tr>
 <tr><td></td><td><code>=DOCSO(-2,5)</code></td><td>Âm hai phẩy năm</td></tr>
-<tr><td><code>DOCTIEN(số_tiền; [đơn_vị]; [đơn_vị_lẻ]; [cách_đọc])</code></td><td><code>=DOCTIEN(10000000)</code></td><td>Mười triệu đồng chẵn</td></tr>
-<tr><td></td><td><code>=DOCTIEN(1500,75)</code></td><td>Một nghìn năm trăm lẻ một đồng chẵn</td></tr>
+<tr><td><code>DOCTIEN(số_tiền; [đơn_vị]; [đơn_vị_lẻ]; [cách_đọc])</code></td><td><code>=DOCTIEN(10000000)</code></td><td>Mười triệu đồng</td></tr>
+<tr><td></td><td><code>=DOCTIEN(A1)&amp;" chẵn"</code> (A1 = 1500000)</td><td>Một triệu năm trăm nghìn đồng chẵn</td></tr>
+<tr><td></td><td><code>=DOCTIEN(1500,75)</code></td><td>Một nghìn năm trăm lẻ một đồng</td></tr>
 <tr><td></td><td><code>=DOCTIEN(1500,75; "đồng"; "xu")</code></td><td>Một nghìn năm trăm đồng bảy mươi lăm xu</td></tr>
 <tr><td></td><td><code>=DOCTIEN(12,5; "dollar"; "cent"; "en")</code></td><td>Twelve dollars and fifty cents</td></tr>
 <tr><td><code>BODAU(văn_bản)</code></td><td><code>=BODAU("Nguyễn Văn Đức")</code></td><td>Nguyen Van Duc</td></tr>
 <tr><td><code>TACHHO(họ_tên)</code></td><td><code>=TACHHO("Nguyễn Thị Minh Khai")</code></td><td>Nguyễn Thị Minh</td></tr>
 <tr><td><code>TACHTEN(họ_tên)</code></td><td><code>=TACHTEN("Nguyễn Thị Minh Khai")</code></td><td>Khai</td></tr>
-<tr><td><code>VND(số; [có_đơn_vị]; [bảng_mã]; [đơn_vị]; [đơn_vị_lẻ])</code></td><td><code>=VND(1234)</code></td><td>Một ngàn hai trăm ba mươi bốn</td></tr>
-<tr><td></td><td><code>=VND(15,79; TRUE)</code></td><td>Mười lăm đồng bảy mươi chín xu</td></tr>
-<tr><td></td><td><code>=VND(12,5; ; "đồng"; "hào"; 10)</code></td><td>Mười hai đồng năm hào</td></tr>
+<tr><td><code>VND(số)</code></td><td><code>=VND(1234)</code></td><td>Một nghìn hai trăm ba mươi bốn đồng</td></tr>
+<tr><td></td><td><code>=VND(1500,75)</code></td><td>Một nghìn năm trăm lẻ một đồng</td></tr>
 <tr><td><code>USD(số; [có_đơn_vị])</code></td><td><code>=USD(123,45; TRUE)</code></td><td>One hundred and twenty-three dollars and forty-five cents</td></tr>
 </tbody></table>
 <ul>
   <li>Mặc định đọc “nghìn”, “lẻ” và “bốn”: 1.005 là “Một nghìn không trăm lẻ năm”, 24 là “Hai mươi bốn”. Đối số <code>cách_đọc</code> nhận một hoặc vài từ: <code>"ngàn"</code>, <code>"linh"</code>, <code>"tư"</code> (hai mươi tư) và <code>"en"</code> (đọc tiếng Anh), ví dụ <code>=DOCSO(1005; "ngàn linh")</code>.</li>
-  <li>DOCTIEN mặc định chỉ đọc tới “đồng”, không đọc phần “xu”: số lẻ dưới một đồng được làm tròn tới đồng gần nhất, từ 0,5 trở lên làm tròn lên (1.000,4 đọc “Một nghìn đồng chẵn”, 1.000,5 đọc “Một nghìn không trăm lẻ một đồng chẵn”; số âm làm tròn tương tự, −0,5 đọc “Âm một đồng chẵn”).</li>
+  <li>DOCTIEN mặc định chỉ đọc tới “đồng”, không đọc phần “xu”: số lẻ dưới một đồng được làm tròn tới đồng gần nhất, từ 0,5 trở lên làm tròn lên (1.000,4 đọc “Một nghìn đồng”, 1.000,5 đọc “Một nghìn không trăm lẻ một đồng”; số âm làm tròn tương tự, −0,5 đọc “Âm một đồng”). Kết quả kết thúc ở “đồng”, không thêm chữ “chẵn” (từ HST Office 1.0.5).</li>
   <li>Muốn đọc phần lẻ, ghi tên đơn vị lẻ ở đối số <code>đơn_vị_lẻ</code>, ví dụ <code>=DOCTIEN(A1; "đồng"; "xu")</code>: hai chữ số thập phân được đọc thành “xu”. Khi đọc tiếng Anh (<code>"en"</code>), mặc định vẫn đọc “dollar” và “cent”.</li>
+  <li>Hàm không còn thêm chữ “chẵn”. Muốn có chữ “chẵn” ở cuối, nối vào kết quả: <code>=DOCTIEN(A1)&amp;" chẵn"</code>, hoặc chỉ thêm khi số tiền không có phần lẻ: <code>=DOCTIEN(A1)&amp;IF(A1=INT(A1); " chẵn"; "")</code>. <code>=VND(A1)&amp;" chẵn"</code> làm tương tự. Dùng dấu <code>,</code> thay cho <code>;</code> nếu bảng tính của bạn đặt dấu phân cách đối số là dấu phẩy.</li>
   <li>Các bảng tính đã ghi <code>=DOCTIEN(A1; "đồng"; "xu")</code> vẫn đọc phần “xu” như trước. Ô chỉ ghi <code>=DOCTIEN(A1)</code> nay đọc tròn tới đồng, không còn phần “xu”.</li>
   <li>Bảng tính có <em>mặc định của tệp</em> (đặt bằng hộp thoại Đọc số thành chữ, xem bên dưới): đối số nào bỏ trống thì DOCSO, DOCTIEN dùng mặc định của tệp, ví dụ tệp đặt “đồng”, “xu” thì <code>=DOCTIEN(A1)</code> đọc cả phần “xu”. Đối số ghi trong hàm luôn được dùng. Mặc định riêng của bạn (trong Tùy chọn) không ảnh hưởng tới hàm, nên một tệp đọc giống nhau trên mọi máy. Đổi mặc định của tệp ngoài hộp thoại (Tệp tin → Thuộc tính) thì bấm <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd> để tính lại.</li>
   <li>Số có hơn 15 chữ số phần nguyên báo lỗi thay vì đọc sai: bảng tính không lưu chính xác số lớn như vậy.</li>
 </ul>
 <h3>Hàm VND và USD của các add-in Excel</h3>
-<p>VND và USD đọc số như hai hàm cùng tên mà người dùng Excel quen dùng qua add-in đọc số thành chữ (tệp <code>Ufunctions.xlam</code> và <code>AccHelper.xll</code>): đọc “ngàn”, “lẻ”, không thêm “chẵn” và dấu chấm cuối. <code>=VND(số)</code> chỉ đọc số, phần thập phân sau “phẩy” (9,5 là “Chín phẩy năm mươi”); <code>=VND(số; TRUE)</code> đọc kèm “đồng” và “xu”. Đối số thứ ba là chữ thì hàm theo cách viết của add-in AccHelper: <code>=VND(số; bảng_mã; đơn_vị; đơn_vị_lẻ; hệ_số; phân_nhóm)</code>, ví dụ <code>=VND(120,53; ; "giờ"; "phút"; 60)</code> là “Một trăm hai mươi giờ ba mươi hai phút”. Bảng mã (TCVN3, VNI) được bỏ qua: kết quả luôn là Unicode.</p>
-<p>Mở tệp .xlsx, .xls hoặc .ods có công thức gọi VND, USD qua các add-in này (Excel ghi dạng <code>'C:\…\Ufunctions.xlam'!VND(A1)</code> hoặc <code>_xll.VND(A1)</code>), HST Sheets tự đổi thành hàm có sẵn và tính ngay, không cần cài add-in, không báo <code>#NAME?</code>. Liên kết tới tệp add-in không được ghi lại khi lưu; các liên kết ngoài khác giữ nguyên.</p>
+<p><code>=VND(số)</code> luôn cho đúng kết quả của <code>=DOCTIEN(số)</code> trong cùng tệp: chỉ đọc tới “đồng”, không đọc phần “xu”, số lẻ dưới một đồng được làm tròn như DOCTIEN, kết thúc ở “đồng”. Cách đọc của tệp (“ngàn”, “linh”, “tư”) cũng áp dụng cho VND. VND luôn đọc tiếng Việt với đơn vị “đồng”, kể cả khi mặc định của tệp đặt đơn vị khác, đơn vị lẻ hoặc tiếng Anh cho DOCTIEN. Các đối số sau số tiền mà add-in đọc số thành chữ cho Excel nhận (có_đơn_vị, bảng_mã, đơn_vị, đơn_vị_lẻ, hệ_số, phân_nhóm) vẫn được chấp nhận để công thức cũ không báo lỗi, nhưng không làm đổi kết quả: <code>=VND(1234; FALSE)</code> hay <code>=VND(15,79; TRUE; ; "đồng"; "xu")</code> cũng đọc tới “đồng” (“Mười sáu đồng”). Muốn đọc phần “xu”, dùng <code>=DOCTIEN(số; "đồng"; "xu")</code>.</p>
+<p><code>USD</code> đọc số tiếng Anh như hàm cùng tên của các add-in đọc số thành chữ cho Excel (tệp <code>Ufunctions.xlam</code> và <code>AccHelper.xll</code>): <code>=USD(số)</code> chỉ đọc số, <code>=USD(số; TRUE)</code> đọc kèm “dollar” và “cent”. Đối số thứ hai là chữ thì hàm theo cách viết của add-in AccHelper: <code>=USD(số; đơn_vị; đơn_vị_lẻ; hệ_số; phân_nhóm)</code>.</p>
+<p>Mở tệp .xlsx, .xls hoặc .ods có công thức gọi VND, USD qua các add-in này (Excel ghi dạng <code>'C:\…\Ufunctions.xlam'!VND(A1)</code> hoặc <code>_xll.VND(A1)</code>), HST Sheets tự đổi thành hàm có sẵn và tính ngay, không cần cài add-in, không báo <code>#NAME?</code>. Ô gọi VND khi đó đọc tới “đồng” như trên, có thể khác chữ add-in đã ghi (ví dụ phần “xu”). Liên kết tới tệp add-in không được ghi lại khi lưu; các liên kết ngoài khác giữ nguyên.</p>
 <h2>Đọc số thành chữ</h2>
 <ol>
   <li>Chọn ô chứa số, hoặc cả một cột số (nhiều dòng), rồi mở <span class="menu">HST → Tiện ích tiếng Việt → Đọc số thành chữ</span>.</li>

@@ -119,6 +119,8 @@ def main():
             for name in wizard.band.names:
                 if model.getByName(name).EnableVisible is False and name in ("l_preview", "preview"):
                     continue
+                if name in wizard.band.hidden:  # a row the chosen type does not use (Kính gửi / Thẩm quyền ban hành)
+                    continue
                 wizard.band.reveal(name)
                 if not model.getByName(name).EnableVisible:
                     unreachable.append(name)

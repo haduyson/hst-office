@@ -1,0 +1,515 @@
+HST Office: a template saved from File > Save As (DOTX, ODF text template, XLTX, ODF spreadsheet template, POTX,
+ODF presentation template) or with Save As Template is in "My Templates" ("Mẫu của tôi") at once, on the New page
+and in the Templates dialog, as the reference suite's Personal templates.
+
+Tried by hand on 1.0.5 rc: choosing "Mẫu DOTX" or "Mẫu văn bản ODF" then Browse… saved a .docx in the
+documents folder, so no template was ever made; a double click on the format opened the file dialog at the file
+system root, because a new profile has no template folder; and the New page of a window never listed a
+template saved after it was first shown. "My Templates" was shown only once it had a template. On Windows,
+"Mẫu DOTX" or "Mẫu XLTX" then Browse… (or a double click) saved "name.dotm"/"name.xltm": the dialog got both
+extensions of the filter ("*.dotx;*.dotm") and the Windows picker appends the one after the last dot to a name
+typed without one (.doc got .wps, .xls got .et, .ppt got .dps); a .dotm template is listed nowhere.
+- sfx2 hstbackstagewindow.cxx: Browse… saves in the chosen format, as a double click on it does (it dispatched a
+  plain Save As, Word document by default). The New page reads the templates each time it shows. The row of
+  the empty "My Templates" opens the Save As page. The save dialog of a format offers one pattern, the first
+  (canonical) extension of the filter; a template typed with the other extension of its format
+  (.dotm/.xltm/.potm) is saved with the canonical one (.dotx/.xltx/.potx).
+- sfx2 hstbackstagedata.cxx: GetUserTemplateFolder() creates the user's template folder when it is missing.
+  GetTemplateList() lists "My Templates" first, with a hint row while it is empty. GetSaveDialogPattern() and
+  GetCanonicalSaveURL() choose that extension.
+- sfx2 saveastemplatedlg.cxx: Save As Template chooses "My Templates" instead of "None", which kept Save
+  disabled until a category was picked.
+
+License: these upstream files remain under their original license (MPL-2.0); the test is HST's own
+(LicenseRef-HST-Proprietary).
+Test: CppunitTest_sfx2_hst_backstage_templates, tests/runtime/check-template-save-visible.py (real windows).
+---
+diff --git a/sfx2/inc/backstage/hstbackstage.hrc b/sfx2/inc/backstage/hstbackstage.hrc
+index 5d7d8f2..11b356f 100644
+--- a/sfx2/inc/backstage/hstbackstage.hrc
++++ b/sfx2/inc/backstage/hstbackstage.hrc
+@@ -67,6 +67,8 @@
+ #define STR_HST_BS_FMT_OTS              NC_("STR_HST_BS_FMT_OTS", "ODF spreadsheet template (.ots)")
+ #define STR_HST_BS_FMT_POTX             NC_("STR_HST_BS_FMT_POTX", "POTX template (.potx)")
+ #define STR_HST_BS_FMT_OTP              NC_("STR_HST_BS_FMT_OTP", "ODF presentation template (.otp)")
++// the row of the empty "My Templates" group on the New page
++#define STR_HST_BS_MY_TEMPLATES_EMPTY   NC_("STR_HST_BS_MY_TEMPLATES_EMPTY", "No templates yet: Save As in a template format adds one here")
+ #define STR_HST_BS_DEFAULT_FORMAT       NC_("STR_HST_BS_DEFAULT_FORMAT", "%1 — default")
+ // the undo step of the margins box of the Print page
+ #define STR_HST_BS_PRINT_MARGINS        NC_("STR_HST_BS_PRINT_MARGINS", "Change Page Margins")
+diff --git a/sfx2/qa/cppunit/hstbackstagetemplates.cxx b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
+index 4f9197d..9bf08f7 100644
+--- a/sfx2/qa/cppunit/hstbackstagetemplates.cxx
++++ b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
+@@ -6,14 +6,15 @@
+  */
+ 
+ // HST Office: File > Save As offers the template formats (as the reference suite offers "Word
+-// Template"), starts them in the user's template folder, and a template saved there is listed on
+-// the New page without restarting.
++// Template"), starts them in the user's template folder (created when missing), and a template
++// saved there is listed on the New page without restarting, in "My Templates", which leads the list.
+ 
+ #include <test/unoapi_test.hxx>
+ 
+ #include <hstbackstagedata.hxx>
+ 
+ #include <com/sun/star/frame/XStorable.hpp>
++#include <comphelper/getexpandeduri.hxx>
+ #include <comphelper/propertyvalue.hxx>
+ #include <osl/file.hxx>
+ #include <sfx2/docfilt.hxx>
+@@ -72,6 +73,106 @@ CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testSaveAsOffersTemplateFormats)
+     CPPUNIT_ASSERT(!GetUserTemplateFolder().isEmpty());
+ }
+ 
++CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testUserTemplateFolderIsCreated)
++{
++    // a new profile has no template folder: Save As in a template format must still start in it
++    // (the file dialog fell back to the file system root and the template was saved elsewhere)
++    OUString aFolder;
++    util::thePathSettings::get(comphelper::getProcessComponentContext())
++            ->getPropertyValue(u"Template_writable"_ustr)
++        >>= aFolder;
++    CPPUNIT_ASSERT(!aFolder.isEmpty());
++    aFolder = comphelper::getExpandedUri(comphelper::getProcessComponentContext(), aFolder);
++    osl::Directory::remove(aFolder); // only when empty: a template another test left stays
++    osl::DirectoryItem aItem;
++
++    const OUString aResult = GetUserTemplateFolder();
++    CPPUNIT_ASSERT_EQUAL(aFolder, aResult);
++    CPPUNIT_ASSERT_EQUAL(osl::FileBase::E_None, osl::DirectoryItem::get(aResult, aItem));
++    osl::FileStatus aStatus(osl_FileStatus_Mask_Type);
++    CPPUNIT_ASSERT_EQUAL(osl::FileBase::E_None, aItem.getFileStatus(aStatus));
++    CPPUNIT_ASSERT(aStatus.isDirectory());
++    // calling it again on the existing folder is fine
++    CPPUNIT_ASSERT_EQUAL(aFolder, GetUserTemplateFolder());
++}
++
++CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testMyTemplatesIsAlwaysListed)
++{
++    // "My Templates" leads the New page of every application, also while it is empty: its row
++    // then has no target (activating it shows the Save As page)
++    CPPUNIT_ASSERT(!GetMyTemplatesGroupName().isEmpty());
++    for (BackstageApp eApp : { BackstageApp::Writer, BackstageApp::Calc, BackstageApp::Impress })
++    {
++        const std::vector<BackstageTemplate> aList = GetTemplateList(eApp);
++        CPPUNIT_ASSERT(!aList.empty());
++        CPPUNIT_ASSERT_EQUAL(GetMyTemplatesGroupName(), aList.front().aGroup);
++        // the user's templates are not split: every "My Templates" row comes before the others
++        const auto itOther = std::find_if(aList.begin(), aList.end(), [](const BackstageTemplate& r) {
++            return r.aGroup != GetMyTemplatesGroupName();
++        });
++        CPPUNIT_ASSERT(std::none_of(itOther, aList.end(), [](const BackstageTemplate& r) {
++            return r.aGroup == GetMyTemplatesGroupName();
++        }));
++    }
++}
++
++CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testSaveDialogOffersCanonicalExtension)
++{
++    // the OOXML templates have two extensions ("*.dotx;*.dotm"); the Windows save dialog appended
++    // the one after the last dot to a name typed without one, so DOTX was saved as .dotm
++    const struct
++    {
++        std::u16string_view aFilter, aPattern, aCanonical, aOther;
++    } aCases[] = {
++        { u"MS Word 2007 XML Template", u"*.dotx", u"dotx", u"dotm" },
++        { u"Calc MS Excel 2007 XML Template", u"*.xltx", u"xltx", u"xltm" },
++        { u"Impress MS PowerPoint 2007 XML Template", u"*.potx", u"potx", u"potm" },
++        { u"writer8_template", u"*.ott", u"ott", u"" },
++        { u"MS Word 2007 XML", u"*.docx", u"docx", u"" },
++        { u"MS Word 97", u"*.doc", u"doc", u"wps" },
++        { u"MS Excel 97", u"*.xls", u"xls", u"et" },
++        { u"MS PowerPoint 97", u"*.ppt", u"ppt", u"dps" },
++    };
++    for (const auto& rCase : aCases)
++    {
++        const OString aMsg = OUString(rCase.aFilter).toUtf8();
++        std::shared_ptr<const SfxFilter> pFilter = SfxFilter::GetFilterByName(OUString(rCase.aFilter));
++        CPPUNIT_ASSERT_MESSAGE(aMsg.getStr(), pFilter);
++        const OUString aWildcard = pFilter->GetWildcard().getGlob();
++        // the dialog gets one pattern, the first extension of the filter
++        CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg.getStr(), OUString(rCase.aPattern), GetSaveDialogPattern(aWildcard));
++
++        const OUString aBase = u"file:///tmp/M%E1%BA%ABu%20th%E1%BB%AD%20f2."_ustr;
++        const OUString aCanonical = aBase + rCase.aCanonical;
++        CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg.getStr(), aCanonical, GetCanonicalSaveURL(aCanonical, aWildcard));
++        if (!rCase.aOther.empty())
++        {
++            // the second extension of the same filter becomes the canonical one, in any case
++            CPPUNIT_ASSERT_MESSAGE(aMsg.getStr(), aWildcard.indexOf(rCase.aOther) >= 0);
++            CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg.getStr(), aCanonical,
++                                         GetCanonicalSaveURL(aBase + rCase.aOther, aWildcard));
++            CPPUNIT_ASSERT_EQUAL_MESSAGE(
++                aMsg.getStr(), aCanonical,
++                GetCanonicalSaveURL(aBase + OUString(rCase.aOther).toAsciiUpperCase(), aWildcard));
++        }
++        // a name without an extension or with one of another format is left as typed
++        CPPUNIT_ASSERT_EQUAL(u"file:///tmp/f2"_ustr, GetCanonicalSaveURL(u"file:///tmp/f2"_ustr, aWildcard));
++        CPPUNIT_ASSERT_EQUAL(u"file:///tmp/f2.pdf"_ustr,
++                             GetCanonicalSaveURL(u"file:///tmp/f2.pdf"_ustr, aWildcard));
++    }
++
++    // the pattern is the first one, also with spaces around it
++    CPPUNIT_ASSERT_EQUAL(u"*.dotx"_ustr, GetSaveDialogPattern(u" *.dotx ; *.dotm"));
++    CPPUNIT_ASSERT_EQUAL(u"file:///tmp/a.dotx"_ustr,
++                         GetCanonicalSaveURL(u"file:///tmp/a.dotm"_ustr, u" *.dotx ; *.dotm"));
++    // no usable pattern: nothing is changed
++    CPPUNIT_ASSERT_EQUAL(OUString(), GetSaveDialogPattern(u""));
++    CPPUNIT_ASSERT_EQUAL(u"file:///tmp/a.dotm"_ustr, GetCanonicalSaveURL(u"file:///tmp/a.dotm"_ustr, u""));
++    CPPUNIT_ASSERT_EQUAL(u"file:///tmp/a.dotm"_ustr,
++                         GetCanonicalSaveURL(u"file:///tmp/a.dotm"_ustr, u"*.*;*.dotm"));
++    CPPUNIT_ASSERT_EQUAL(u"not a url.dotm"_ustr, GetCanonicalSaveURL(u"not a url.dotm"_ustr, u"*.dotx;*.dotm"));
++}
++
+ CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testSavedTemplateIsListed)
+ {
+     const OUString aFolder = GetUserTemplateFolder();
+diff --git a/sfx2/source/backstage/hstbackstagedata.cxx b/sfx2/source/backstage/hstbackstagedata.cxx
+index 958c12b..fe4b494 100644
+--- a/sfx2/source/backstage/hstbackstagedata.cxx
++++ b/sfx2/source/backstage/hstbackstagedata.cxx
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ 
+ #include <backstage/hstbackstage.hrc>
++#include <doctempl.hrc>
+ 
+ #include <com/sun/star/document/XDocumentProperties.hpp>
+ #include <com/sun/star/document/XDocumentPropertiesSupplier.hpp>
+@@ -22,6 +23,7 @@
+ #include <comphelper/diagnose_ex.hxx>
+ #include <comphelper/getexpandeduri.hxx>
+ #include <comphelper/processfactory.hxx>
++#include <o3tl/string_view.hxx>
+ #include <osl/file.hxx>
+ #include <sfx2/docfile.hxx>
+ #include <sfx2/docfilt.hxx>
+@@ -295,6 +297,21 @@ std::vector<BackstageTemplate> GetTemplateList(BackstageApp eApp)
+             aTemplates.push_back(std::move(aTemplate));
+         }
+     }
++
++    // the user's own templates come first, as the reference suite's "Personal" templates: they
++    // are the ones looked for after Save As > a template format
++    const OUString aMyTemplates = GetMyTemplatesGroupName();
++    std::stable_partition(aTemplates.begin(), aTemplates.end(),
++                          [&aMyTemplates](const BackstageTemplate& r) { return r.aGroup == aMyTemplates; });
++    // "My Templates" is always there, also before the first template is saved: a row without a
++    // target says how to add one
++    if (aTemplates.empty() || aTemplates.front().aGroup != aMyTemplates)
++    {
++        BackstageTemplate aHint{ SfxResId(STR_HST_BS_MY_TEMPLATES_EMPTY), OUString(),
++                                 BackstageTemplate::Kind::Template };
++        aHint.aGroup = aMyTemplates;
++        aTemplates.insert(aTemplates.begin(), std::move(aHint));
++    }
+     return aTemplates;
+ }
+ 
+@@ -461,6 +478,18 @@ OUString GetUserTemplateFolder()
+             = util::thePathSettings::get(comphelper::getProcessComponentContext());
+         OUString aFolder;
+         xPaths->getPropertyValue(u"Template_writable"_ustr) >>= aFolder;
++        aFolder = comphelper::getExpandedUri(comphelper::getProcessComponentContext(), aFolder);
++        if (aFolder.isEmpty())
++            return OUString();
++        // a new profile has no template folder until a template is saved in it: the file dialog
++        // cannot start in a missing folder (it fell back to the file system root)
++        const osl::FileBase::RC eRC = osl::Directory::createPath(aFolder);
++        if (eRC != osl::FileBase::E_None && eRC != osl::FileBase::E_EXIST)
++        {
++            SAL_WARN("sfx.backstage", "cannot create the user's template folder " << aFolder
++                                                                                  << ": " << eRC);
++            return OUString();
++        }
+         return aFolder;
+     }
+     catch (const uno::Exception&)
+@@ -470,6 +499,41 @@ OUString GetUserTemplateFolder()
+     return OUString();
+ }
+ 
++OUString GetMyTemplatesGroupName() { return SfxResId(TEMPLATE_LONG_NAMES_ARY[0]); }
++
++OUString GetSaveDialogPattern(std::u16string_view rWildcard)
++{
++    return OUString(o3tl::trim(o3tl::getToken(rWildcard, 0, u';')));
++}
++
++OUString GetCanonicalSaveURL(const OUString& rURL, std::u16string_view rWildcard)
++{
++    // only a pattern of an extension ("*.dotx") names the canonical one
++    const OUString aPattern = GetSaveDialogPattern(rWildcard);
++    if (!aPattern.startsWith("*.") || aPattern.getLength() < 3 || aPattern.indexOf('*', 1) >= 0)
++        return rURL;
++    const std::u16string_view aCanonical = aPattern.subView(2);
++
++    INetURLObject aURL(rURL);
++    if (aURL.HasError())
++        return rURL;
++    const OUString aExtension = aURL.getExtension();
++    if (aExtension.isEmpty() || aExtension.equalsIgnoreAsciiCase(aCanonical))
++        return rURL;
++    sal_Int32 nIndex = 0;
++    do
++    {
++        const std::u16string_view aToken = o3tl::trim(o3tl::getToken(rWildcard, 0, u';', nIndex));
++        if (o3tl::starts_with(aToken, u"*.") && aExtension.equalsIgnoreAsciiCase(aToken.substr(2)))
++        {
++            if (!aURL.setExtension(aCanonical))
++                return rURL;
++            return aURL.GetMainURL(INetURLObject::DecodeMechanism::NONE);
++        }
++    } while (nIndex >= 0);
++    return rURL;
++}
++
+ int GetCurrentHour() { return DateTime(DateTime::SYSTEM).GetHour(); }
+ }
+ 
+diff --git a/sfx2/source/backstage/hstbackstagedata.hxx b/sfx2/source/backstage/hstbackstagedata.hxx
+index 702b434..4b45b77 100644
+--- a/sfx2/source/backstage/hstbackstagedata.hxx
++++ b/sfx2/source/backstage/hstbackstagedata.hxx
+@@ -9,6 +9,7 @@
+ 
+ #pragma once
+ 
++#include <string_view>
+ #include <vector>
+ 
+ #include <com/sun/star/frame/XFrame.hpp>
+@@ -84,7 +85,8 @@ OUString GetFactoryURL(BackstageApp eApp);
+ std::vector<BackstageTemplate> GetNewDocumentChoices(BackstageApp eApp);
+ 
+ /// Every installed template of the application, folder by folder, as the Templates dialog lists
+-/// them (the compact list of the New page).
++/// them (the compact list of the New page). The user's own templates ("My Templates") come first;
++/// without any, the first entry is a hint of that group with an empty target.
+ SFX2_DLLPUBLIC std::vector<BackstageTemplate> GetTemplateList(BackstageApp eApp);
+ 
+ /// The recent documents list (most recent first) with dates of the files on disk.
+@@ -103,10 +105,24 @@ BackstageDocumentInfo GetDocumentInfo(const css::uno::Reference<css::frame::XFra
+ /// documents is marked as default; filters that are not installed are left out.
+ SFX2_DLLPUBLIC std::vector<BackstageFormat> GetSaveFormats(BackstageApp eApp);
+ 
+-/// The user's own template folder ("My Templates"): Save As in a template format starts there, so
+-/// the template is listed on the New page, in the Templates dialog and on the Start Center.
++/// The user's own template folder ("My Templates"), created when missing (empty when it cannot
++/// be): Save As in a template format starts there, so the template is listed on the New page, in
++/// the Templates dialog and on the Start Center.
+ SFX2_DLLPUBLIC OUString GetUserTemplateFolder();
+ 
++/// The localized name of the group of the templates in the user's template folder ("My Templates").
++SFX2_DLLPUBLIC OUString GetMyTemplatesGroupName();
++
++/// The one pattern the save dialog of a format offers: the first (canonical) extension of the
++/// filter's wildcard, "*.dotx" of "*.dotx;*.dotm". The Windows dialog appends the extension after
++/// the last dot of the pattern to a name typed without one, so the DOTX, XLTX and POTX templates
++/// were saved as .dotm, .xltm and .potm.
++SFX2_DLLPUBLIC OUString GetSaveDialogPattern(std::u16string_view rWildcard);
++
++/// rURL ending in the first extension of rWildcard when it ends in another extension of it (a
++/// .dotm typed for the DOTX template is saved as .dotx); any other URL is returned unchanged.
++SFX2_DLLPUBLIC OUString GetCanonicalSaveURL(const OUString& rURL, std::u16string_view rWildcard);
++
+ int GetCurrentHour();
+ }
+ 
+diff --git a/sfx2/source/backstage/hstbackstagewindow.cxx b/sfx2/source/backstage/hstbackstagewindow.cxx
+index bf177ad..eb5f440 100644
+--- a/sfx2/source/backstage/hstbackstagewindow.cxx
++++ b/sfx2/source/backstage/hstbackstagewindow.cxx
+@@ -288,7 +288,6 @@ BackstageWindow::BackstageWindow(vcl::Window* pContainer, uno::Reference<frame::
+     , m_eApp(lcl_detectApp(m_xFrame))
+     , m_ePage(Page::Home)
+     , m_bOpen(false)
+-    , m_bNewPageInitialized(false)
+     , m_nSelectedNav(0)
+     , m_nHoverNav(-1)
+     , m_nFocusNav(-1)
+@@ -762,13 +761,11 @@ void BackstageWindow::InitHomePage()
+     }
+ }
+ 
+-void BackstageWindow::InitNewPage()
++void BackstageWindow::FillNewPage()
+ {
+-    if (m_bNewPageInitialized)
+-        return;
+-    m_bNewPageInitialized = true;
+     // a compact list of the templates; the Templates dialog (Manage Templates…) has them all with
+-    // previews and categories
++    // previews and categories. Read again each time the page shows: a template saved from this
++    // window (Save As > a template format) is listed at once
+     m_xNewList->freeze();
+     m_xNewList->clear();
+     for (const BackstageTemplate& rTemplate : GetTemplateList(m_eApp))
+@@ -811,7 +808,7 @@ void BackstageWindow::ShowPage(Page ePage)
+     }
+ 
+     if (ePage == Page::New)
+-        InitNewPage();
++        FillNewPage();
+     else if (ePage == Page::Info)
+         FillInfoPage();
+     else if (ePage == Page::SaveAs)
+@@ -1682,7 +1679,15 @@ IMPL_LINK(BackstageWindow, ButtonClickHdl, weld::Button&, rButton, void)
+     else if (&rButton == m_xInfoReadOnly.get()) // both ways, as the View tab's "Chế độ sửa"
+         CloseAndDispatch(u".uno:EditDoc"_ustr);
+     else if (&rButton == m_xSaveAsBrowse.get())
+-        CloseAndDispatch(u".uno:SaveAs"_ustr);
++    {
++        // "Choose a format, then the name and the folder": Browse… saves in the chosen format, as
++        // a double click on it does (a template format then starts in the user's template folder)
++        const OUString aFilterName = m_xFormatList->get_selected_id();
++        if (!aFilterName.isEmpty())
++            SaveAsFormat(aFilterName);
++        else
++            CloseAndDispatch(u".uno:SaveAs"_ustr);
++    }
+     else if (&rButton == m_xPrintPrint.get())
+         CloseAndDispatch(u".uno:Print"_ustr);
+     else if (&rButton == m_xPrintPreview.get())
+@@ -1809,12 +1814,17 @@ IMPL_LINK(BackstageWindow, RecentTooltipHdl, const weld::TreeIter&, rIter, OUStr
+ 
+ IMPL_LINK(BackstageWindow, FormatActivatedHdl, const weld::TreeIter&, rIter, bool)
+ {
+-    m_aPendingFilter = m_xFormatList->get_id(rIter);
++    SaveAsFormat(m_xFormatList->get_id(rIter));
++    return true;
++}
++
++void BackstageWindow::SaveAsFormat(const OUString& rFilterName)
++{
++    m_aPendingFilter = rFilterName;
+     Close();
+     if (m_pPendingSaveAs)
+         Application::RemoveUserEvent(m_pPendingSaveAs);
+     m_pPendingSaveAs = Application::PostUserEvent(LINK(this, BackstageWindow, SaveAsFormatHdl));
+-    return true;
+ }
+ 
+ IMPL_LINK_NOARG(BackstageWindow, SaveAsFormatHdl, void*, void)
+@@ -1826,10 +1836,14 @@ IMPL_LINK_NOARG(BackstageWindow, SaveAsFormatHdl, void*, void)
+         return;
+ 
+     BackstageDocumentInfo aInfo = GetDocumentInfo(m_xFrame, false);
+-    const OUString aExtension = pFilter->GetDefaultExtension().replaceFirst("*.", "");
++    // one pattern, the canonical extension: with "*.dotx;*.dotm" the Windows dialog appended .dotm
++    // (the extension after the last dot) to a name typed without one; .doc got .wps, .xls got .et
++    const OUString aWildcard = pFilter->GetWildcard().getGlob();
++    const OUString aPattern = GetSaveDialogPattern(aWildcard);
++    const OUString aExtension = aPattern.replaceFirst("*.", "");
+     sfx2::FileDialogHelper aDialog(ui::dialogs::TemplateDescription::FILESAVE_AUTOEXTENSION,
+                                    FileDialogFlags::NONE, m_pFrameWeld);
+-    aDialog.AddFilter(pFilter->GetUIName(), pFilter->GetWildcard().getGlob());
++    aDialog.AddFilter(pFilter->GetUIName(), aPattern);
+     aDialog.SetCurrentFilter(pFilter->GetUIName());
+     const OUString aTemplateFolder = pFilter->IsOwnTemplateFormat() ? GetUserTemplateFolder() : OUString();
+     if (!aTemplateFolder.isEmpty())
+@@ -1840,15 +1854,25 @@ IMPL_LINK_NOARG(BackstageWindow, SaveAsFormatHdl, void*, void)
+     if (aDialog.Execute() != ERRCODE_NONE)
+         return;
+ 
++    // a template is found by its extension (a DOTX template named .dotm is listed nowhere): one
++    // typed with the other extension of the format gets the canonical one; other formats keep the
++    // name as typed
++    OUString aURL = aDialog.GetPath();
++    if (pFilter->IsOwnTemplateFormat())
++        aURL = GetCanonicalSaveURL(aURL, aWildcard);
+     uno::Reference<frame::XDispatchProvider> xProvider(m_xFrame, uno::UNO_QUERY);
+     lcl_dispatchAsync(xProvider, u".uno:SaveAs"_ustr, OUString(),
+-                      { comphelper::makePropertyValue(u"URL"_ustr, aDialog.GetPath()),
++                      { comphelper::makePropertyValue(u"URL"_ustr, aURL),
+                         comphelper::makePropertyValue(u"FilterName"_ustr, aFilterName) });
+ }
+ 
+ IMPL_LINK(BackstageWindow, TemplateActivatedHdl, const weld::TreeIter&, rIter, bool)
+ {
+-    OpenDocumentURL(m_xNewList->get_id(rIter), true);
++    const OUString aURL = m_xNewList->get_id(rIter);
++    if (aURL.isEmpty()) // the hint of the empty "My Templates" group: Save As shows how to add one
++        ShowPage(Page::SaveAs);
++    else
++        OpenDocumentURL(aURL, true);
+     return true;
+ }
+ 
+diff --git a/sfx2/source/backstage/hstbackstagewindow.hxx b/sfx2/source/backstage/hstbackstagewindow.hxx
+index a928f7c..8f825b8 100644
+--- a/sfx2/source/backstage/hstbackstagewindow.hxx
++++ b/sfx2/source/backstage/hstbackstagewindow.hxx
+@@ -140,7 +140,7 @@ private:
+     void InitNavigation();
+     void InitHomePage();
+     void PaintTile(TemplateTile& rTile);
+-    void InitNewPage();
++    void FillNewPage();
+     void ApplyColors();
+     tools::Long Scaled(tools::Long nPixels) const;
+     tools::Long GetNavWidth();
+@@ -171,6 +171,8 @@ private:
+     /// Close the view, then dispatch rCommand to the frame (asynchronously).
+     void CloseAndDispatch(const OUString& rCommand,
+                           const css::uno::Sequence<css::beans::PropertyValue>& rArgs = {});
++    /// Close the view, then the save dialog for rFilterName (SaveAsFormatHdl).
++    void SaveAsFormat(const OUString& rFilterName);
+     /// Close the view, then load rURL (a document, a template or private:factory/...).
+     void OpenDocumentURL(const OUString& rURL, bool bAsTemplate);
+ 
+@@ -207,7 +209,6 @@ private:
+     BackstageColors m_aColors;
+     Page m_ePage;
+     bool m_bOpen;
+-    bool m_bNewPageInitialized;
+     int m_nSelectedNav;
+     int m_nHoverNav;
+     int m_nFocusNav;
+diff --git a/sfx2/source/doc/saveastemplatedlg.cxx b/sfx2/source/doc/saveastemplatedlg.cxx
+index b693e03..b35f9d8 100644
+--- a/sfx2/source/doc/saveastemplatedlg.cxx
++++ b/sfx2/source/doc/saveastemplatedlg.cxx
+@@ -28,6 +28,9 @@
+ #include <com/sun/star/frame/XStorable.hpp>
+ 
+ #include <sfx2/strings.hrc>
++#include <doctempl.hrc>
++
++#include <algorithm>
+ 
+ #include <saveastemplatedlg.hxx>
+ 
+@@ -119,7 +122,12 @@ void SfxSaveAsTemplateDialog::SetCategoryLBEntries(const std::vector<OUString>&
+ {
+     for (size_t i = 0, n = rFolderNames.size(); i < n; ++i)
+         m_xLBCategory->insert_text(i+1, rFolderNames[i]);
+-    m_xLBCategory->select(0);
++    // HST Office: "My Templates" is chosen, so typing a name is enough to save (with "None" chosen
++    // Save stayed disabled until a category was picked)
++    const auto it = std::find(rFolderNames.begin(), rFolderNames.end(),
++                              SfxResId(TEMPLATE_LONG_NAMES_ARY[0]));
++    m_xLBCategory->select(
++        it == rFolderNames.end() ? 0 : static_cast<int>(std::distance(rFolderNames.begin(), it)) + 1);
+ }
+ 
+ bool SfxSaveAsTemplateDialog::IsTemplateNameUnique()
+diff --git a/translations/source/vi/sfx2/messages.po b/translations/source/vi/sfx2/messages.po
+index 6ea8610..b87465c 100644
+--- a/translations/source/vi/sfx2/messages.po
++++ b/translations/source/vi/sfx2/messages.po
+@@ -10882,6 +10882,12 @@ msgctxt "STR_HST_BS_DEFAULT_FORMAT"
+ msgid "%1 — default"
+ msgstr "%1 — mặc định"
+ 
++#. hstBS
++#: sfx2/inc/backstage/hstbackstage.hrc
++msgctxt "STR_HST_BS_MY_TEMPLATES_EMPTY"
++msgid "No templates yet: Save As in a template format adds one here"
++msgstr "Chưa có mẫu nào: Lưu thành ▸ chọn một định dạng mẫu để thêm mẫu vào đây"
++
+ #. hstMacroFormat
+ #: include/sfx2/strings.hrc
+ msgctxt "STR_HST_MACRO_FORMAT_TITLE"

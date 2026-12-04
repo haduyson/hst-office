@@ -11,8 +11,9 @@ takes the file's own default (user-defined properties HST.DocSo.* / HST.DocTien.
 the program default ("đồng", no "xu"); never the user's own default, so a file reads the same on every machine. A
 changed file default shows after recalculation (the dialog recalculates; otherwise Ctrl+Shift+F9).
 
-VND and USD read like the Vietnamese Excel add-ins of that name (number_words_addin.py) and never use a default:
-files written for those add-ins read the same everywhere.
+VND(number) and VND(number; TRUE) read exactly like DOCTIEN(number) (same document, same defaults). Every other
+VND call and USD read like the Vietnamese Excel add-ins of that name (number_words_addin.py) and never use a
+default: files written for those add-ins read the same everywhere.
 """
 import unohelper
 from com.sun.star.lang import IllegalArgumentException, XServiceInfo
@@ -82,9 +83,16 @@ def implementation():
         def tachten(self, text):
             return vietnamese_text.given_name(text)
 
-        def vnd(self, number, option, option3, option4, option5, option6):
-            from .number_words_addin import vnd
-            return self._guard(lambda: vnd(number, option, option3, option4, option5, option6))
+        def vnd(self, document, number, option, option3, option4, option5, option6):
+            # Whole đồng in Vietnamese, read like DOCTIEN(number) with the file's reading options ("ngàn", "linh",
+            # ...): never a sub-unit, another unit or English, whatever the file default says. The add-in arguments
+            # after the amount are accepted and ignored (number_words_addin.py).
+            from .number_words_defaults import money_args
+            def read():
+                _unit, _sub_unit, options = money_args(_file_layer(document), None, None, None)
+                options.language = "vi"
+                return number_words.read_money(number, number_words.DEFAULT_UNIT, "", options)
+            return self._guard(read)
 
         def usd(self, number, option, option3, option4, option5):
             from .number_words_addin import usd

@@ -1,0 +1,3055 @@
+HST Office: HST Sheets gets the Developer tab and the status bar's view buttons of the familiar spreadsheet application.
+
+- Nhà phát triển (Developer) tab after Xem, as there (Alt, L): Mã (Visual Basic: the VBA editor of the HST extension,
+  Macro: the macro dialog, Ghi macro, Chạy macro, Bảo mật macro), Phần bổ trợ (the extension manager), Điều khiển
+  (Chèn ▾ with the form controls in that application's order: Nút, Hộp tổ hợp, Hộp kiểm, Nút xoay, Hộp danh sách,
+  Nút tùy chọn, Hộp nhóm, Nhãn, Thanh cuộn, then the office's other controls: text box, image button and control,
+  formatted, date, time, numerical, currency and pattern fields, file selection, table control, navigation bar;
+  Chế độ thiết kế, Thuộc tính, Xem mã, Thuộc tính biểu mẫu), XML (Nguồn). Its commands leave the "Nhà phát triển"
+  group of Phần mở rộng. As in that application the tab is hidden until switched on: Tùy chọn › HST Office › Ribbon ›
+  "Hiện thẻ Nhà phát triển trong HST Sheets" (org.openoffice.Office.HSTRibbon/DeveloperTab, false by default). The
+  new HST ribbon adapter file hst/ribbon/lo/ribbon-developer-tab.cxx hides the page right after the customization is
+  applied (SfxNotebookBar hook) by clearing its context, so no context change shows it, and provides the UNO service
+  vn.hasontech.hst.SheetsDeveloperTab (XJob: Action "get", or "set" with "Enabled", which rebuilds the Sheets
+  ribbons) for the options page.
+- Xem › Macro ▾ (Xem macro, Ghi macro) at the end of the View tab, as that application's View › Macros, so macros stay
+  one click away while the Developer tab is hidden.
+- KeyTips of that application where they are known: Alt, L opens the tab; V Visual Basic, PM Macro, R Ghi macro,
+  I Chèn; Alt, W, M the View tab's Macro.
+- Status bar: three view buttons left of the zoom slider, Thường (Normal), Bố trí trang (Page Layout) and Xem ngắt trang
+  (Page Break Preview), the current view drawn pressed, each named in its tip. The item is .uno:PagebreakMode and its
+  control (ScHstViewModeControl, sc/source/ui/hst/hstviewmodecontrol.cxx) also listens to .uno:PageLayoutMode and
+  .uno:PrintPreview; from the print preview a button closes it, then sets its view once the sheet's view is back.
+  The rules (current view, button geometry, what a click dispatches) are in sc/source/ui/inc/hstviewmode.hxx.
+- Page Layout view (.uno:PageLayoutMode, FID_PAGELAYOUTMODE, also Xem > Dạng xem sổ làm việc > Bố trí trang with
+  KeyTip Alt, W, P in the place of Xem trước khi in, which stays in Tệp): the sheet stays fully editable in its own
+  view shell and is shown as the pages it prints on. ScViewData::IsPageLayoutMode excludes the page break preview
+  (the three view slots exclude each other in ScTabViewShell::Execute/GetState) and keeps the normal zoom;
+  HasPageData makes the view keep the sheet's page break data (ScTabView::UpdatePageBreakData). The grid greys what
+  is not printed once the sheet prints something and draws a narrow band of the application background, edged, at
+  every page edge (ScGridWindow::DrawHstPageLayout), sized by the display scale.
+
+Test: CppunitTest_sc_hst_view_mode (the view buttons' rules), CppunitTest_sc_hst_page_layout (the views exclude
+each other, the page data, typing in Page Layout).
+
+License: the upstream files remain under their original license (MPL-2.0); the new HST files are
+LicenseRef-HST-Proprietary.
+---
+--- a/sc/uiconfig/scalc/ui/notebookbar.ui
++++ b/sc/uiconfig/scalc/ui/notebookbar.ui
+@@ -2964,6 +2964,216 @@
+     <property name="can-focus">False</property>
+     <property name="icon-name">cmd/lc_defineprintarea.png</property>
+   </object>
++  <object class="GtkImage" id="imgDevHstInsert">
++    <property name="visible">True</property>
++    <property name="can-focus">False</property>
++    <property name="icon-name">cmd/lc_choosecontrols.png</property>
++  </object>
++  <!-- HST Office: Nhà phát triển > Chèn, the form controls in the order of the familiar spreadsheet application's Form Controls, then the other controls of the office (its ActiveX controls have none) -->
++  <object class="GtkMenu" id="Menu HstDevInsert">
++    <property name="visible">True</property>
++    <property name="can-focus">False</property>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-Pushbutton">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:Pushbutton</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-Pushbutton">Button</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-ComboBox">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:ComboBox</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-ComboBox">Combo Box</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-CheckBox">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:CheckBox</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-CheckBox">Check Box</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-SpinButton">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:SpinButton</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-SpinButton">Spin Button</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-ListBox">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:ListBox</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-ListBox">List Box</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-RadioButton">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:RadioButton</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-RadioButton">Option Button</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-GroupBox">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:GroupBox</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-GroupBox">Group Box</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-Label">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:Label</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-Label">Label</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-ScrollBar">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:ScrollBar</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-ScrollBar">Scroll Bar</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkSeparatorMenuItem" id="MenuHstDevInsert-separator0">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-Edit">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:Edit</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-Edit">Text Box</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-Imagebutton">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:Imagebutton</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-Imagebutton">Image Button</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-ImageControl">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:ImageControl</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-ImageControl">Image Control</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-FormattedField">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:FormattedField</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-FormattedField">Formatted Field</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-DateField">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:DateField</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-DateField">Date Field</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-TimeField">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:TimeField</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-TimeField">Time Field</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-NumericField">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:NumericField</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-NumericField">Numerical Field</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-CurrencyField">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:CurrencyField</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-CurrencyField">Currency Field</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-PatternField">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:PatternField</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-PatternField">Pattern Field</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-FileControl">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:FileControl</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-FileControl">File Selection</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-Grid">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:Grid</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-Grid">Table Control</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstDevInsert-NavigationBar">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:NavigationBar</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstDevInsert-NavigationBar">Navigation Bar</property>
++      </object>
++    </child>
++  </object>
++  <object class="GtkImage" id="imgViewHstMacros">
++    <property name="visible">True</property>
++    <property name="can-focus">False</property>
++    <property name="icon-name">cmd/lc_runmacro.png</property>
++  </object>
++  <!-- HST Office: Xem > Macro, as the familiar spreadsheet application's View > Macros -->
++  <object class="GtkMenu" id="Menu HstViewMacros">
++    <property name="visible">True</property>
++    <property name="can-focus">False</property>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstViewMacros-MacroDialog">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:MacroDialog</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstViewMacros-MacroDialog">View Macros</property>
++      </object>
++    </child>
++    <child>
++      <object class="GtkMenuItem" id="MenuHstViewMacros-MacroRecorder">
++        <property name="visible">True</property>
++        <property name="can-focus">False</property>
++        <property name="action-name">.uno:MacroRecorder</property>
++        <property name="label" translatable="yes" context="TabbedCalc|MenuHstViewMacros-MacroRecorder">Record Macro</property>
++      </object>
++    </child>
++  </object>
+   <object class="GtkMenu" id="Menu HstLayoutPrintArea">
+     <property name="visible">True</property>
+     <property name="can-focus">False</property>
+@@ -11784,8 +11994,9 @@
+                               <object class="GtkToolButton" id="btnHstViewPageLayout">
+                                 <property name="visible">True</property>
+                                 <property name="can-focus">False</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnHstViewPageLayout">Print Preview</property>
+-                                <property name="action-name">.uno:PrintPreview</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnHstViewPageLayout">Page Layout</property>
++                                <property name="action-name">.uno:PageLayoutMode</property>
++                                <property name="icon-name">cmd/lc_printlayout.png</property>
+                               </object>
+                               <packing>
+                                 <property name="expand">False</property>
+@@ -12531,6 +12742,79 @@
+                         <property name="position">3</property>
+                       </packing>
+                     </child>
++                    <child>
++                      <!-- n-columns=2 n-rows=4 -->
++                      <object class="GtkGrid" id="gdViewHstMacros">
++                        <property name="visible">True</property>
++                        <property name="can-focus">False</property>
++                        <property name="row-spacing">3</property>
++                        <property name="column-spacing">3</property>
++                        <property name="hst-ribbon-layout">kinds=L</property>
++                        <accessibility>
++                          <relation type="labelled-by" target="lbViewHstMacros"/>
++                        </accessibility>
++                        <child>
++                          <object class="svtlo-ManagedMenuButton" id="btnViewHstMacros:Menu HstViewMacros">
++                            <property name="visible">True</property>
++                            <property name="can-focus">True</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="focus-on-click">False</property>
++                            <property name="receives-default">False</property>
++                            <property name="tooltip-text" translatable="yes" context="TabbedCalc|btnViewHstMacrosTip">View or record macros</property>
++                            <property name="vexpand">True</property>
++                            <property name="relief">none</property>
++                            <property name="label" translatable="yes" context="TabbedCalc|btnViewHstMacros">Macros</property>
++                            <property name="image">imgViewHstMacros</property>
++                            <property name="image-position">top</property>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="GtkLabel" id="lbViewHstMacros">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="label" translatable="yes" context="TabbedCalc|labelViewHstMacros">Macros</property>
++                            <attributes>
++                              <attribute name="style" value="normal"/>
++                              <attribute name="scale" value="0.9"/>
++                            </attributes>
++                            <accessibility>
++                              <relation type="label-for" target="gdViewHstMacros"/>
++                            </accessibility>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">3</property>
++                            <property name="width">1</property>
++                            <property name="height">1</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="GtkSeparator">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="orientation">vertical</property>
++                          </object>
++                          <packing>
++                            <property name="left-attach">1</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">4</property>
++                          </packing>
++                        </child>
++                      </object>
++                      <packing>
++                        <property name="expand">False</property>
++                        <property name="fill">True</property>
++                        <property name="position">4</property>
++                      </packing>
++                    </child>
+                   </object>
+                   <packing>
+                     <property name="expand">True</property>
+@@ -12556,6 +12840,598 @@
+               </packing>
+             </child>
+             <child>
++              <!-- HST Office: the Developer tab of the familiar spreadsheet application (Code, Add-ins, Controls, XML). Hidden
++                   until Tùy chọn > HST Office > Ribbon > "Hiện thẻ Nhà phát triển" (org.openoffice.Office.HSTRibbon/DeveloperTab),
++                   as there. -->
++              <object class="sfxlo-PriorityHBox" id="phbDev">
++                <property name="visible">True</property>
++                <property name="can-focus">False</property>
++                <child>
++                  <object class="sfxlo-PriorityMergedHBox" id="pmhbDev">
++                    <property name="visible">True</property>
++                    <property name="can-focus">False</property>
++                    <child>
++                      <!-- n-columns=6 n-rows=4 -->
++                      <object class="GtkGrid" id="gdDevHstCode">
++                        <property name="visible">True</property>
++                        <property name="can-focus">False</property>
++                        <property name="row-spacing">3</property>
++                        <property name="column-spacing">3</property>
++                        <property name="hst-ribbon-layout">kinds=LLMMM</property>
++                        <accessibility>
++                          <relation type="labelled-by" target="lbDevHstCode"/>
++                        </accessibility>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstVisualBasic">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="vexpand">True</property>
++                            <property name="toolbar-style">both</property>
++                            <property name="show-arrow">False</property>
++                            <property name="icon_size">3</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstVisualBasic">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">Visual Basic</property>
++                                <property name="tooltip-text">Soạn và chạy macro VBA (Alt+F11)</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstVisualBasic">Visual Basic</property>
++                                <property name="action-name">org.hst.office.vi:EditVba</property>
++                                <property name="icon-name">cmd/lc_basicideappear.png</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstMacroDialog">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="vexpand">True</property>
++                            <property name="toolbar-style">both</property>
++                            <property name="show-arrow">False</property>
++                            <property name="icon_size">3</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstMacroDialog">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">MacroDialog</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstMacroDialog">Macros</property>
++                                <property name="action-name">.uno:MacroDialog</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">1</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstMacroRecorder">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="toolbar-style">both-horiz</property>
++                            <property name="show-arrow">False</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstMacroRecorder">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">MacroRecorder</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstMacroRecorder">Record Macro</property>
++                                <property name="action-name">.uno:MacroRecorder</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">2</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstRunMacro">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="toolbar-style">both-horiz</property>
++                            <property name="show-arrow">False</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstRunMacro">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">RunMacro</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstRunMacro">Run Macro</property>
++                                <property name="action-name">.uno:RunMacro</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">3</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstMacroSecurity">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="toolbar-style">both-horiz</property>
++                            <property name="show-arrow">False</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstMacroSecurity">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">OptionsSecurityDialog</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstMacroSecurity">Macro Security</property>
++                                <property name="action-name">.uno:OptionsSecurityDialog</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">4</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="GtkLabel" id="lbDevHstCode">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="label" translatable="yes" context="TabbedCalc|labelDevHstCode">Code</property>
++                            <attributes>
++                              <attribute name="style" value="normal"/>
++                              <attribute name="scale" value="0.9"/>
++                            </attributes>
++                            <accessibility>
++                              <relation type="label-for" target="gdDevHstCode"/>
++                            </accessibility>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">3</property>
++                            <property name="width">5</property>
++                            <property name="height">1</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="GtkSeparator">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="orientation">vertical</property>
++                          </object>
++                          <packing>
++                            <property name="left-attach">5</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">4</property>
++                          </packing>
++                        </child>
++                      </object>
++                      <packing>
++                        <property name="expand">False</property>
++                        <property name="fill">True</property>
++                        <property name="position">0</property>
++                      </packing>
++                    </child>
++                    <child>
++                      <!-- n-columns=2 n-rows=4 -->
++                      <object class="GtkGrid" id="gdDevHstAddins">
++                        <property name="visible">True</property>
++                        <property name="can-focus">False</property>
++                        <property name="row-spacing">3</property>
++                        <property name="column-spacing">3</property>
++                        <property name="hst-ribbon-layout">kinds=L</property>
++                        <accessibility>
++                          <relation type="labelled-by" target="lbDevHstAddins"/>
++                        </accessibility>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstAddins">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="vexpand">True</property>
++                            <property name="toolbar-style">both</property>
++                            <property name="show-arrow">False</property>
++                            <property name="icon_size">3</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstAddins">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">ExtensionManager</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstAddins">Add-ins</property>
++                                <property name="action-name">.uno:ExtensionManager</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="GtkLabel" id="lbDevHstAddins">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="label" translatable="yes" context="TabbedCalc|labelDevHstAddins">Add-ins</property>
++                            <attributes>
++                              <attribute name="style" value="normal"/>
++                              <attribute name="scale" value="0.9"/>
++                            </attributes>
++                            <accessibility>
++                              <relation type="label-for" target="gdDevHstAddins"/>
++                            </accessibility>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">3</property>
++                            <property name="width">1</property>
++                            <property name="height">1</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="GtkSeparator">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="orientation">vertical</property>
++                          </object>
++                          <packing>
++                            <property name="left-attach">1</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">4</property>
++                          </packing>
++                        </child>
++                      </object>
++                      <packing>
++                        <property name="expand">False</property>
++                        <property name="fill">True</property>
++                        <property name="position">1</property>
++                      </packing>
++                    </child>
++                    <child>
++                      <!-- n-columns=6 n-rows=4 -->
++                      <object class="GtkGrid" id="gdDevHstControls">
++                        <property name="visible">True</property>
++                        <property name="can-focus">False</property>
++                        <property name="row-spacing">3</property>
++                        <property name="column-spacing">3</property>
++                        <property name="hst-ribbon-layout">kinds=LLMMM</property>
++                        <accessibility>
++                          <relation type="labelled-by" target="lbDevHstControls"/>
++                        </accessibility>
++                        <child>
++                          <object class="svtlo-ManagedMenuButton" id="btnDevHstInsert:Menu HstDevInsert">
++                            <property name="visible">True</property>
++                            <property name="can-focus">True</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="focus-on-click">False</property>
++                            <property name="receives-default">False</property>
++                            <property name="tooltip-text" translatable="yes" context="TabbedCalc|btnDevHstInsertTip">Insert a form control: button, check box, list box, scroll bar...</property>
++                            <property name="vexpand">True</property>
++                            <property name="relief">none</property>
++                            <property name="label" translatable="yes" context="TabbedCalc|btnDevHstInsert">Insert</property>
++                            <property name="image">imgDevHstInsert</property>
++                            <property name="image-position">top</property>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstDesignMode">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="vexpand">True</property>
++                            <property name="toolbar-style">both</property>
++                            <property name="show-arrow">False</property>
++                            <property name="icon_size">3</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstDesignMode">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">SwitchControlDesignMode</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstDesignMode">Design Mode</property>
++                                <property name="action-name">.uno:SwitchControlDesignMode</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">1</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstControlProperties">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="toolbar-style">both-horiz</property>
++                            <property name="show-arrow">False</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstControlProperties">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">ControlProperties</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstControlProperties">Properties</property>
++                                <property name="action-name">.uno:ControlProperties</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">2</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstViewCode">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="toolbar-style">both-horiz</property>
++                            <property name="show-arrow">False</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstViewCode">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">BasicIDEAppear</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstViewCode">View Code</property>
++                                <property name="action-name">.uno:BasicIDEAppear</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">3</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstFormProperties">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="toolbar-style">both-horiz</property>
++                            <property name="show-arrow">False</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstFormProperties">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">FormProperties</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstFormProperties">Form Properties</property>
++                                <property name="action-name">.uno:FormProperties</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">4</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="GtkLabel" id="lbDevHstControls">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="label" translatable="yes" context="TabbedCalc|labelDevHstControls">Controls</property>
++                            <attributes>
++                              <attribute name="style" value="normal"/>
++                              <attribute name="scale" value="0.9"/>
++                            </attributes>
++                            <accessibility>
++                              <relation type="label-for" target="gdDevHstControls"/>
++                            </accessibility>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">3</property>
++                            <property name="width">5</property>
++                            <property name="height">1</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="GtkSeparator">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="orientation">vertical</property>
++                          </object>
++                          <packing>
++                            <property name="left-attach">5</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">4</property>
++                          </packing>
++                        </child>
++                      </object>
++                      <packing>
++                        <property name="expand">False</property>
++                        <property name="fill">True</property>
++                        <property name="position">2</property>
++                      </packing>
++                    </child>
++                    <child>
++                      <!-- n-columns=2 n-rows=4 -->
++                      <object class="GtkGrid" id="gdDevHstXml">
++                        <property name="visible">True</property>
++                        <property name="can-focus">False</property>
++                        <property name="row-spacing">3</property>
++                        <property name="column-spacing">3</property>
++                        <property name="hst-ribbon-layout">kinds=L</property>
++                        <accessibility>
++                          <relation type="labelled-by" target="lbDevHstXml"/>
++                        </accessibility>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxDevHstXmlSource">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="vexpand">True</property>
++                            <property name="toolbar-style">both</property>
++                            <property name="show-arrow">False</property>
++                            <property name="icon_size">3</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnDevHstXmlSource">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label">ManageXMLSource</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnDevHstXmlSource">Source</property>
++                                <property name="action-name">.uno:ManageXMLSource</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="GtkLabel" id="lbDevHstXml">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="label" translatable="yes" context="TabbedCalc|labelDevHstXml">XML</property>
++                            <attributes>
++                              <attribute name="style" value="normal"/>
++                              <attribute name="scale" value="0.9"/>
++                            </attributes>
++                            <accessibility>
++                              <relation type="label-for" target="gdDevHstXml"/>
++                            </accessibility>
++                          </object>
++                          <packing>
++                            <property name="left-attach">0</property>
++                            <property name="top-attach">3</property>
++                            <property name="width">1</property>
++                            <property name="height">1</property>
++                          </packing>
++                        </child>
++                        <child>
++                          <object class="GtkSeparator">
++                            <property name="visible">True</property>
++                            <property name="can-focus">False</property>
++                            <property name="orientation">vertical</property>
++                          </object>
++                          <packing>
++                            <property name="left-attach">1</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">4</property>
++                          </packing>
++                        </child>
++                      </object>
++                      <packing>
++                        <property name="expand">False</property>
++                        <property name="fill">True</property>
++                        <property name="position">3</property>
++                      </packing>
++                    </child>
++                  </object>
++                  <packing>
++                    <property name="expand">True</property>
++                    <property name="fill">True</property>
++                    <property name="position">0</property>
++                  </packing>
++                </child>
++              </object>
++              <packing>
++                <property name="position">8</property>
++              </packing>
++            </child>
++            <child type="tab">
++              <object class="GtkLabel" id="DevLabel">
++                <property name="visible">True</property>
++                <property name="can-focus">False</property>
++                <property name="label" translatable="yes" context="TabbedCalc|DevTabLabel">~Developer</property>
++                <property name="use-underline">True</property>
++              </object>
++              <packing>
++                <property name="position">8</property>
++                <property name="tab-fill">False</property>
++              </packing>
++            </child>
++            <child>
+               <object class="sfxlo-PriorityHBox" id="Help Tab">
+                 <property name="visible">True</property>
+                 <property name="can-focus">False</property>
+@@ -13752,372 +14628,6 @@
+                       </packing>
+                     </child>
+                     <child>
+-                      <!-- n-columns=3 n-rows=3 -->
+-                      <object class="GtkGrid" id="gdToolsMacro">
+-                        <property name="visible">True</property>
+-                        <property name="can-focus">False</property>
+-                        <property name="row-spacing">3</property>
+-                        <property name="column-spacing">3</property>
+-                        <property name="hst-ribbon-layout">kinds=MMMMMMSSMMM</property>
+-                        <accessibility>
+-                          <relation type="labelled-by" target="lbToolsMacro"/>
+-                        </accessibility>
+-                        <child>
+-                          <!-- HST Office: "Macro VBA" of the bundled HST extension: Basic IDE on the document's VBA module -->
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxToolsHstVba">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="vexpand">True</property>
+-                            <property name="toolbar-style">both</property>
+-                            <property name="show-arrow">False</property>
+-                            <property name="icon_size">3</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnToolsHstVba">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="label">Macro VBA</property>
+-                                <property name="tooltip-text">Soạn và chạy macro VBA (Alt+F11)</property>
+-                                <property name="action-name">org.hst.office.vi:EditVba</property>
+-                                <property name="icon-name">cmd/lc_basicideappear.png</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">True</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">0</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxToolsRunMacro">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="vexpand">True</property>
+-                            <property name="toolbar-style">both</property>
+-                            <property name="show-arrow">False</property>
+-                            <property name="icon_size">3</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnToolsRunMacro">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnToolsRunMacro">Run Macro</property>
+-                                <property name="action-name">.uno:RunMacro</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">True</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">1</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxToolsBasicIDEAppear">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="toolbar-style">both-horiz</property>
+-                            <property name="show-arrow">False</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnToolsBasicIDEAppear">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnToolsBasicIDEAppear">Edit Macros</property>
+-                                <property name="action-name">.uno:BasicIDEAppear</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">True</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">2</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxToolsMacroDialog">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="toolbar-style">both-horiz</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnToolsMacroDialog">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnToolsMacroDialog">Manage Macros</property>
+-                                <property name="action-name">.uno:MacroDialog</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">True</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">3</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxHstMacroRecorder">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="toolbar-style">both-horiz</property>
+-                            <property name="show-arrow">False</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnHstMacroRecorder">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnHstMacroRecorder">Record Macro</property>
+-                                <property name="action-name">.uno:MacroRecorder</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">True</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">4</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxHstMacroSecurity">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="toolbar-style">both-horiz</property>
+-                            <property name="show-arrow">False</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnHstMacroSecurity">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnHstMacroSecurity">Macro Security</property>
+-                                <property name="action-name">.uno:OptionsSecurityDialog</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">True</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">5</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxV3btnHstFormControls0">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="toolbar-style">icons</property>
+-                            <property name="show-arrow">False</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnHstFormControls0">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="action-name">.uno:CheckBox</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">True</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">6</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxV3btnHstFormControls1">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="toolbar-style">icons</property>
+-                            <property name="show-arrow">False</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnHstFormControls1">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="action-name">.uno:Pushbutton</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">True</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">7</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxV3btnHstDesignMode0">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="toolbar-style">icons</property>
+-                            <property name="show-arrow">False</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnHstDesignMode0">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnHstDesignMode0">Design Mode</property>
+-                                <property name="action-name">.uno:SwitchControlDesignMode</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">True</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">8</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxV3btnHstDesignMode1">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="toolbar-style">icons</property>
+-                            <property name="show-arrow">False</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnHstDesignMode1">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="action-name">.uno:ControlProperties</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">True</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">9</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxHstXmlSource">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="halign">fill</property>
+-                            <property name="valign">fill</property>
+-                            <property name="vexpand">True</property>
+-                            <property name="toolbar-style">both</property>
+-                            <property name="show-arrow">False</property>
+-                            <property name="icon_size">3</property>
+-                            <child>
+-                              <object class="GtkToolButton" id="btnHstXmlSource">
+-                                <property name="visible">True</property>
+-                                <property name="can-focus">False</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnHstXmlSource">XML Source</property>
+-                                <property name="action-name">.uno:ManageXMLSource</property>
+-                              </object>
+-                              <packing>
+-                                <property name="expand">False</property>
+-                                <property name="homogeneous">False</property>
+-                              </packing>
+-                            </child>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">10</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">3</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="GtkLabel" id="lbToolsMacro">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="valign">end</property>
+-                            <property name="vexpand">True</property>
+-                            <property name="label" translatable="yes" context="TabbedCalc|labelToolsMacro">Developer</property>
+-                            <attributes>
+-                              <attribute name="style" value="normal"/>
+-                              <attribute name="scale" value="0.9"/>
+-                            </attributes>
+-                            <accessibility>
+-                              <relation type="label-for" target="gdToolsMacro"/>
+-                            </accessibility>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">0</property>
+-                            <property name="top-attach">3</property>
+-                            <property name="width">11</property>
+-                            <property name="height">1</property>
+-                          </packing>
+-                        </child>
+-                        <child>
+-                          <object class="GtkSeparator">
+-                            <property name="visible">True</property>
+-                            <property name="can-focus">False</property>
+-                            <property name="orientation">vertical</property>
+-                          </object>
+-                          <packing>
+-                            <property name="left-attach">11</property>
+-                            <property name="top-attach">0</property>
+-                            <property name="width">1</property>
+-                            <property name="height">4</property>
+-                          </packing>
+-                        </child>
+-                      </object>
+-                      <packing>
+-                        <property name="expand">False</property>
+-                        <property name="fill">True</property>
+-                        <property name="position">6</property>
+-                      </packing>
+-                    </child>
+-                    <child>
+                       <!-- HST Office: third-party add-on items in their own box after the HST groups (as in Writer):
+                            the merge point adds windows without a position, which would go first. -->
+                       <object class="sfxlo-PriorityMergedHBox" id="pmhbExtensionAddons">
+--- a/sc/uiconfig/scalc/statusbar/statusbar.xml
++++ b/sc/uiconfig/scalc/statusbar/statusbar.xml
+@@ -28,6 +28,9 @@
+  <statusbar:statusbaritem xlink:href=".uno:AutomaticCalculation" statusbar:align="center" statusbar:ownerdraw="true" statusbar:width="16"/>
+  <statusbar:statusbaritem xlink:href=".uno:Signature" statusbar:align="center" statusbar:ownerdraw="true" statusbar:width="16"/>
+  <statusbar:statusbaritem xlink:href=".uno:Size" statusbar:align="center" statusbar:autosize="true" statusbar:mandatory="false" statusbar:ownerdraw="true" statusbar:width="200"/>
++ <!-- HST Office: the view buttons Normal, Page Layout (print preview) and Page Break Preview left of the zoom slider,
++      as in the familiar spreadsheet application (ScHstViewModeControl) -->
++ <statusbar:statusbaritem xlink:href=".uno:PagebreakMode" statusbar:align="center" statusbar:ownerdraw="true" statusbar:width="70"/>
+  <statusbar:statusbaritem xlink:href=".uno:ZoomSlider" statusbar:align="center" statusbar:ownerdraw="true" statusbar:width="130"/>
+  <statusbar:statusbaritem xlink:href=".uno:Zoom" statusbar:align="center" statusbar:width="35"/>
+ </statusbar:statusbar>
+--- a/translations/source/vi/sc/messages.po
++++ b/translations/source/vi/sc/messages.po
+@@ -1846,8 +1846,8 @@
+ #. hstUX
+ #: sc/uiconfig/scalc/ui/notebookbar.ui
+ msgctxt "TabbedCalc|btnHstViewPageLayout"
+-msgid "Print Preview"
+-msgstr "Xem trước khi in"
++msgid "Page Layout"
++msgstr "Bố trí trang"
+ 
+ #. hstUX
+ #: sc/uiconfig/scalc/ui/notebookbar.ui
+@@ -2251,6 +2251,282 @@
+ msgid "Developer"
+ msgstr "Nhà phát triển"
+ 
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|DevTabLabel"
++msgid "~Developer"
++msgstr "Nhà phát triển"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|labelDevHstCode"
++msgid "Code"
++msgstr "Mã"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|labelDevHstAddins"
++msgid "Add-ins"
++msgstr "Phần bổ trợ"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|labelDevHstControls"
++msgid "Controls"
++msgstr "Điều khiển"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|labelDevHstXml"
++msgid "XML"
++msgstr "XML"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstVisualBasic"
++msgid "Visual Basic"
++msgstr "Visual Basic"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstMacroDialog"
++msgid "Macros"
++msgstr "Macro"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstMacroRecorder"
++msgid "Record Macro"
++msgstr "Ghi macro"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstRunMacro"
++msgid "Run Macro"
++msgstr "Chạy macro"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstMacroSecurity"
++msgid "Macro Security"
++msgstr "Bảo mật macro"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstAddins"
++msgid "Add-ins"
++msgstr "Phần bổ trợ"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstInsert"
++msgid "Insert"
++msgstr "Chèn"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstInsertTip"
++msgid "Insert a form control: button, check box, list box, scroll bar..."
++msgstr "Chèn điều khiển biểu mẫu: nút, hộp kiểm, hộp danh sách, thanh cuộn..."
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstDesignMode"
++msgid "Design Mode"
++msgstr "Chế độ thiết kế"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstControlProperties"
++msgid "Properties"
++msgstr "Thuộc tính"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstViewCode"
++msgid "View Code"
++msgstr "Xem mã"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstFormProperties"
++msgid "Form Properties"
++msgstr "Thuộc tính biểu mẫu"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnDevHstXmlSource"
++msgid "Source"
++msgstr "Nguồn"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnViewHstMacros"
++msgid "Macros"
++msgstr "Macro"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnViewHstMacrosTip"
++msgid "View or record macros"
++msgstr "Xem hoặc ghi macro"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstViewMacros-MacroDialog"
++msgid "View Macros"
++msgstr "Xem macro"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstViewMacros-MacroRecorder"
++msgid "Record Macro"
++msgstr "Ghi macro"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-Pushbutton"
++msgid "Button"
++msgstr "Nút"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-ComboBox"
++msgid "Combo Box"
++msgstr "Hộp tổ hợp"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-CheckBox"
++msgid "Check Box"
++msgstr "Hộp kiểm"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-SpinButton"
++msgid "Spin Button"
++msgstr "Nút xoay"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-ListBox"
++msgid "List Box"
++msgstr "Hộp danh sách"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-RadioButton"
++msgid "Option Button"
++msgstr "Nút tùy chọn"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-GroupBox"
++msgid "Group Box"
++msgstr "Hộp nhóm"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-Label"
++msgid "Label"
++msgstr "Nhãn"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-ScrollBar"
++msgid "Scroll Bar"
++msgstr "Thanh cuộn"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-Edit"
++msgid "Text Box"
++msgstr "Hộp văn bản"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-Imagebutton"
++msgid "Image Button"
++msgstr "Nút ảnh"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-ImageControl"
++msgid "Image Control"
++msgstr "Điều khiển ảnh"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-FormattedField"
++msgid "Formatted Field"
++msgstr "Trường định dạng"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-DateField"
++msgid "Date Field"
++msgstr "Trường ngày"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-TimeField"
++msgid "Time Field"
++msgstr "Trường giờ"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-NumericField"
++msgid "Numerical Field"
++msgstr "Trường số"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-CurrencyField"
++msgid "Currency Field"
++msgstr "Trường tiền tệ"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-PatternField"
++msgid "Pattern Field"
++msgstr "Trường mẫu"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-FileControl"
++msgid "File Selection"
++msgstr "Chọn tệp"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-Grid"
++msgid "Table Control"
++msgstr "Điều khiển bảng"
++
++#. hstDev
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|MenuHstDevInsert-NavigationBar"
++msgid "Navigation Bar"
++msgstr "Thanh điều hướng"
++
++#. hstDev
++#: sc/inc/strings.hrc
++msgctxt "STR_HST_VIEW_NORMAL"
++msgid "Normal"
++msgstr "Thường"
++
++#. hstDev
++#: sc/inc/strings.hrc
++msgctxt "STR_HST_VIEW_PAGE_LAYOUT"
++msgid "Page Layout"
++msgstr "Bố trí trang"
++
++#. hstDev
++#: sc/inc/strings.hrc
++msgctxt "STR_HST_VIEW_PAGE_BREAK"
++msgid "Page Break Preview"
++msgstr "Xem ngắt trang"
++
+ #. hstUX
+ #: sc/uiconfig/scalc/ui/notebookbar.ui
+ msgctxt "TabbedCalc|labelImageFillBorder"
+--- a/sc/inc/strings.hrc
++++ b/sc/inc/strings.hrc
+@@ -492,5 +492,9 @@
+ #define STR_HST_UNDO_FLASH_FILL                     NC_("STR_HST_UNDO_FLASH_FILL", "Flash Fill")
+ #define STR_HST_FLASH_FILL_NO_DATA                  NC_("STR_HST_FLASH_FILL_NO_DATA", "Flash Fill needs data in a column next to the cell, and an example of the result typed in the cell's column.")
+ #define STR_HST_FLASH_FILL_NO_PATTERN               NC_("STR_HST_FLASH_FILL_NO_PATTERN", "Flash Fill did not recognize a pattern. Type one or two more examples of the result in the column, then try again.")
++// HST Office: the tips of the view buttons in the status bar (ScHstViewModeControl)
++#define STR_HST_VIEW_NORMAL                         NC_("STR_HST_VIEW_NORMAL", "Normal")
++#define STR_HST_VIEW_PAGE_LAYOUT                    NC_("STR_HST_VIEW_PAGE_LAYOUT", "Page Layout")
++#define STR_HST_VIEW_PAGE_BREAK                     NC_("STR_HST_VIEW_PAGE_BREAK", "Page Break Preview")
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/Library_sc.mk
++++ b/sc/Library_sc.mk
+@@ -114,6 +114,7 @@
+     sc/source/core/hst/hstexcel1900functions \
+     sc/source/filter/xml/hstodsextension \
+     sc/source/ui/hst/hstflashfillcommand \
++    sc/source/ui/hst/hstviewmodecontrol \
+ ))
+ 
+ $(eval $(call gb_Library_add_exception_objects,sc,\
+--- a/sc/Module_sc.mk
++++ b/sc/Module_sc.mk
+@@ -117,6 +117,8 @@
+ 	CppunitTest_sc_hst_excel_parity \
+ 	CppunitTest_sc_hst_bond_functions \
+ 	CppunitTest_sc_hst_excel1900_dates \
++	CppunitTest_sc_hst_view_mode \
++	CppunitTest_sc_hst_page_layout \
+ 	CppunitTest_sc_vba_macro_test \
+ 	CppunitTest_sc_a11y \
+ 	CppunitTest_sc_filter_html \
+--- a/sc/source/ui/app/scdll.cxx
++++ b/sc/source/ui/app/scdll.cxx
+@@ -74,6 +74,7 @@
+ #include <tbzoomsliderctrl.hxx>
+ #include <svx/zoomsliderctrl.hxx>
+ #include <SheetViewControl.hxx>
++#include <hstviewmodecontrol.hxx>
+ #include <TableStylesControl.hxx>
+ 
+ #include <svx/xmlsecctrl.hxx>
+@@ -181,6 +182,8 @@
+     SvxModifyControl                ::RegisterControl(SID_DOC_MODIFIED,     pMod);
+     XmlSecStatusBarControl          ::RegisterControl( SID_SIGNATURE,       pMod );
+     ScAutoCalculateControl          ::RegisterControl(FID_AUTO_CALC,        pMod);
++    // HST Office: the view buttons (Normal, Page Layout, Page Break Preview) left of the zoom slider
++    ScHstViewModeControl            ::RegisterControl(FID_PAGEBREAKMODE,    pMod);
+ 
+     SvxPosSizeStatusBarControl      ::RegisterControl(SID_ATTR_SIZE,        pMod);
+ 
+--- a/sfx2/source/notebookbar/HstKeyTipOffice.hxx
++++ b/sfx2/source/notebookbar/HstKeyTipOffice.hxx
+@@ -264,7 +264,7 @@
+     { "scalc/ReviewLabel/ShareDocument", "U2" }, // Unshare Workbook
+     { "scalc/ViewLabel/NormalViewMode", "L" }, // Normal
+     { "scalc/ViewLabel/PagebreakMode", "I" }, // Page Break Preview
+-    { "scalc/ViewLabel/PrintPreview", "P" }, // Page Layout
++    { "scalc/ViewLabel/PageLayoutMode", "P" }, // Page Layout
+     { "scalc/ViewLabel/InputLineVisible", "VF" }, // Formula Bar
+     { "scalc/ViewLabel/ViewRowColumnHeaders", "VH" }, // Headings
+     { "scalc/ViewLabel/ToggleSheetGrid", "VG" }, // Gridlines
+@@ -274,6 +274,13 @@
+     { "scalc/ViewLabel/FreezePanes", "F" }, // Freeze Panes
+     { "scalc/ViewLabel/SplitWindow", "S" }, // Split
+     { "scalc/ViewLabel/NewWindow", "N" }, // New Window
++    // HST Office, added by hand (the suite's Developer tab is hidden there, so it was not captured): the letters of
++    // its View > Macros and of its Developer tab (Alt, L); UNVERIFIED until checked on an Office install
++    { "scalc/ViewLabel/btnViewHstMacros", "M" }, // Macros
++    { "scalc/DevLabel/org.hst.office.vi:EditVba", "V" }, // Visual Basic
++    { "scalc/DevLabel/MacroDialog", "PM" }, // Macros
++    { "scalc/DevLabel/MacroRecorder", "R" }, // Record Macro
++    { "scalc/DevLabel/btnDevHstInsert", "I" }, // Insert
+     { "scalc/HelpLabel/HelpIndex", "H" }, // Help
+     { "scalc/HelpLabel/org.hst.office.vi:ReportError", "C" }, // Contact Support
+     { "scalc/TableDesignLabel/RemoveCalcTable", "G" }, // Convert to Range
+--- a/officecfg/registry/schema/org/openoffice/Office/HSTRibbon.xcs
++++ b/officecfg/registry/schema/org/openoffice/Office/HSTRibbon.xcs
+@@ -81,5 +81,13 @@
+       </info>
+       <value>false</value>
+     </prop>
++    <prop oor:name="DeveloperTab" oor:type="xs:boolean" oor:nillable="false">
++      <info>
++        <desc>HST Sheets shows the Developer tab ("Nhà phát triển": macros, form controls, design mode, XML source)
++          after the View tab. Off by default, as in the familiar spreadsheet application; switched by Tùy chọn ›
++          HST Office › Ribbon › "Hiện thẻ Nhà phát triển".</desc>
++      </info>
++      <value>false</value>
++    </prop>
+   </component>
+ </oor:component-schema>
+--- a/sfx2/util/sfx.component
++++ b/sfx2/util/sfx.component
+@@ -97,4 +97,8 @@
+       constructor="vn_hasontech_hst_RibbonCustomization_get_implementation">
+     <service name="vn.hasontech.hst.RibbonCustomization"/>
+   </implementation>
++  <implementation name="vn.hasontech.hst.SheetsDeveloperTab"
++      constructor="vn_hasontech_hst_SheetsDeveloperTab_get_implementation">
++    <service name="vn.hasontech.hst.SheetsDeveloperTab"/>
++  </implementation>
+ </component>
+--- a/sfx2/Library_sfx.mk
++++ b/sfx2/Library_sfx.mk
+@@ -294,6 +294,7 @@
+     sfx2/source/notebookbar/HstRibbonTooltip \
+     hst/ribbon/lo/ribbon-custom-controller \
+     hst/ribbon/lo/ribbon-custom-service \
++    hst/ribbon/lo/ribbon-developer-tab \
+     hst/ribbon/lo/ribbon-customize-dialog \
+     hst/ribbon/lo/ribbon-profile-files \
+     hst/ribbon/lo/ribbon-usage-recorder \
+--- a/sfx2/source/notebookbar/SfxNotebookBar.cxx
++++ b/sfx2/source/notebookbar/SfxNotebookBar.cxx
+@@ -34,6 +34,7 @@
+ #include <vector>
+ #include <unordered_map>
+ #include <ribbon-custom-hooks.hxx>
++#include <ribbon-developer-tab.hxx>
+ 
+ using namespace sfx2;
+ using namespace css::uno;
+@@ -445,6 +446,7 @@
+             pSysWindow->SetNotebookBar(aBuf, xFrame, std::move(pNotebookBarAddonsItem), bReloadNotebookbar);
+             pNotebookBar = pSysWindow->GetNotebookBar();
+             hst::ribbon::lo::Attach(*pNotebookBar, xFrame); // HST Office: before the first layout
++            hst::ribbon::lo::ApplyDeveloperTab(*pNotebookBar); // HST Office: Sheets' Developer tab switch
+             pNotebookBar->Show();
+ 
+             pNotebookBar->GetParent()->Resize();
+--- a/sc/inc/sc.hrc
++++ b/sc/inc/sc.hrc
+@@ -289,7 +289,7 @@
+ #define FID_TOGGLEFORMULA       (VIEW_MENU_START + 10)
+ #define FID_NEW_SHEET_VIEW      (VIEW_MENU_START + 11)
+ #define FID_REMOVE_SHEET_VIEW   (VIEW_MENU_START + 12)
+-// FREE (VIEW_MENU_START + 13)
++#define FID_PAGELAYOUTMODE      (VIEW_MENU_START + 13) // HST: Page Layout view (sheet as pages)
+ // FREE (VIEW_MENU_START + 14)
+ #define FID_EXIT_SHEET_VIEW     (VIEW_MENU_START + 15)
+ #define FID_SELECT_SHEET_VIEW   (VIEW_MENU_START + 16)
+--- a/sc/sdi/scalc.sdi
++++ b/sc/sdi/scalc.sdi
+@@ -4360,6 +4360,25 @@
+ ]
+ 
+ 
++SfxBoolItem PageLayoutMode FID_PAGELAYOUTMODE
++
++[
++    AutoUpdate = FALSE,
++    FastCall = FALSE,
++    ReadOnlyDoc = TRUE,
++    Toggle = FALSE,
++    Container = FALSE,
++    RecordAbsolute = FALSE,
++    RecordPerSet;
++
++
++    AccelConfig = TRUE,
++    MenuConfig = TRUE,
++    ToolBoxConfig = TRUE,
++    GroupId = SfxGroupId::View;
++]
++
++
+ SfxVoidItem PageFormatDialog SID_FORMATPAGE
+ (SfxStringItem Page SID_FORMATPAGE)
+ [
+--- a/sc/sdi/tabvwsh.sdi
++++ b/sc/sdi/tabvwsh.sdi
+@@ -215,6 +215,7 @@
+     FID_SELECT_SHEET_VIEW [ ExecMethod = Execute; StateMethod = GetState; ]
+     FID_NORMALVIEWMODE  [ ExecMethod = Execute; StateMethod = GetState; ]
+     FID_PAGEBREAKMODE   [ ExecMethod = Execute; StateMethod = GetState; ]
++    FID_PAGELAYOUTMODE  [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_REPAINT         [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_CURRENTCELL     [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_CURRENTOBJECT   [ ExecMethod = Execute; StateMethod = GetState; ]
+--- a/sc/source/ui/inc/viewdata.hxx
++++ b/sc/source/ui/inc/viewdata.hxx
+@@ -329,6 +329,7 @@
+     bool                bIsRefMode:1;               // Reference input
+     bool                bDelMarkValid:1;            // Only valid at SC_REFTYPE_FILL
+     bool                bPagebreak:1;               // Page break preview mode
++    bool                bHstPageLayout:1;           // HST: Page Layout view (the sheet as printed pages)
+     bool                bSelCtrlMouseClick:1;       // special selection handling for ctrl-mouse-click
+     bool                bMoveArea:1;
+     bool                bEditHighlight:1;
+@@ -457,6 +458,11 @@
+     SCROW           GetMaxTiledRow() const                  { return pThisTab->nMaxTiledRow; }
+ 
+     bool            IsPagebreakMode() const                 { return bPagebreak; }
++    /// HST: the Page Layout view of the familiar spreadsheet application: the sheet edited in place, shown as the
++    /// pages it prints on (page edges, grey outside the printed area); excludes the page break preview
++    bool            IsPageLayoutMode() const                { return bHstPageLayout; }
++    /// the view needs the sheet's page break data (page break preview or Page Layout)
++    bool            HasPageData() const                     { return bPagebreak || bHstPageLayout; }
+     bool            IsPasteMode() const                     { return bool(nPasteFlags & ScPasteFlags::Mode); }
+     bool            ShowPasteSource() const                 { return bool(nPasteFlags & ScPasteFlags::Border); }
+ 
+@@ -479,6 +485,7 @@
+     void            SetMaxTiledRow( SCROW nRow );
+ 
+     void            SetPagebreakMode( bool bSet );
++    void            SetPageLayoutMode( bool bSet );
+     void            SetPasteMode ( ScPasteFlags nFlags )            { nPasteFlags = nFlags; }
+ 
+     void            SetZoomType( SvxZoomType eNew, bool bAll );
+--- a/sc/source/ui/view/viewdata.cxx
++++ b/sc/source/ui/view/viewdata.cxx
+@@ -818,6 +818,7 @@
+         bIsRefMode  ( false ),
+         bDelMarkValid( false ),
+         bPagebreak  ( false ),
++        bHstPageLayout ( false ),
+         bSelCtrlMouseClick( false ),
+         bMoveArea ( false ),
+         bEditHighlight ( false ),
+@@ -1139,6 +1140,12 @@
+     RefreshZoom();
+ }
+ 
++void ScViewData::SetPageLayoutMode( bool bSet )
++{
++    // the Page Layout view keeps the normal view's zoom (the page break preview has its own)
++    bHstPageLayout = bSet;
++}
++
+ ScMarkType ScViewData::GetSimpleArea( ScRange & rRange, ScMarkData & rNewMark ) const
+ {
+     ScMarkType eMarkType = SC_MARK_NONE;
+--- a/sc/source/ui/inc/tabview.hxx
++++ b/sc/source/ui/inc/tabview.hxx
+@@ -368,6 +368,7 @@
+     void            SetZoom( double fNewX, double fNewY, bool bAll );
+     SC_DLLPUBLIC void RefreshZoom(bool bRecalcScale = true);
+     void            SetPagebreakMode( bool bSet );
++    void            SetPageLayoutMode( bool bSet );
+ 
+     void            UpdateLayerLocks();
+ 
+--- a/sc/source/ui/view/tabview5.cxx
++++ b/sc/source/ui/view/tabview5.cxx
+@@ -461,6 +461,11 @@
+     ZoomChanged();
+ }
+ 
++void ScTabView::SetPageLayoutMode( bool bSet )
++{
++    aViewData.SetPageLayoutMode(bSet);
++}
++
+ void ScTabView::ResetDrawDragMode()
+ {
+     if (pDrawView)
+--- a/sc/source/ui/view/tabview2.cxx
++++ b/sc/source/ui/view/tabview2.cxx
+@@ -1680,7 +1680,7 @@
+ {
+     std::unique_ptr<ScPageBreakData> pNewData;
+ 
+-    if (aViewData.IsPagebreakMode())
++    if (aViewData.HasPageData())
+     {
+         ScDocShell* pDocSh = aViewData.GetDocShell();
+         ScDocument& rDoc = pDocSh->GetDocument();
+--- a/sc/source/ui/view/tabview3.cxx
++++ b/sc/source/ui/view/tabview3.cxx
+@@ -2094,7 +2094,7 @@
+         RepeatResize();
+     InvalidateSplit();
+ 
+-    if ( aViewData.IsPagebreakMode() )
++    if ( aViewData.HasPageData() )
+         UpdatePageBreakData();              //! asynchronously ??
+ 
+     // Form Layer must know the visible area of the new sheet
+@@ -2783,7 +2783,7 @@
+             pGridWin[i]->UpdateFormulas(nStartCol, nStartRow, nEndCol, nEndRow);
+     }
+ 
+-    if ( aViewData.IsPagebreakMode() )
++    if ( aViewData.HasPageData() )
+         UpdatePageBreakData();              //! asynchronous
+ 
+     bool bIsTiledRendering = comphelper::LibreOfficeKit::isActive();
+--- a/sc/source/ui/inc/gridwin.hxx
++++ b/sc/source/ui/inc/gridwin.hxx
+@@ -314,6 +314,11 @@
+ 
+     void            DrawHiddenIndicator( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2, vcl::RenderContext& rRenderContext);
+     void            DrawPagePreview( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2, vcl::RenderContext& rRenderContext);
++    /// HST: the Page Layout view's page edges (a narrow band of the application background between pages and
++    /// around each printed area), drawn over the cells
++    void            DrawHstPageLayout( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2, vcl::RenderContext& rRenderContext);
++    /// HST: the sheet prints at least one page (else the Page Layout view greys nothing)
++    bool            HasHstPrintedPages() const;
+ 
+     bool            HitRangeFinder( const Point& rMouse, RfCorner& rCorner, sal_uInt16* pIndex,
+                                     SCCOL* pAddX, SCROW* pAddY );
+--- a/sc/source/ui/view/gridwin4.cxx
++++ b/sc/source/ui/view/gridwin4.cxx
+@@ -83,6 +83,8 @@
+ #include <vcl/virdev.hxx>
+ #include <svx/sdrpaintwindow.hxx>
+ #include <drwlayer.hxx>
++#include <algorithm>
++#include <cmath>
+ 
+ static void lcl_LimitRect( tools::Rectangle& rRect, const tools::Rectangle& rVisible )
+ {
+@@ -716,7 +718,9 @@
+     bool bPage = rOpts.GetOption(sc::ViewOption::PAGEBREAKS) && !bIsTiledRendering;
+ 
+     bool bPageMode = mrViewData.IsPagebreakMode();
+-    if (bPageMode)                                      // after FindChanged
++    // HST: the Page Layout view also greys what is not printed, once the sheet prints something
++    const bool bPageLayout = mrViewData.IsPageLayoutMode() && HasHstPrintedPages();
++    if (bPageMode || bPageLayout)                       // after FindChanged
+     {
+         // SetPagebreakMode also initializes bPrinted Flags
+         aOutputData.SetPagebreakMode( mrViewData.GetView()->GetPageBreakData() );
+@@ -943,6 +947,14 @@
+             pContentDev->SetClipRegion();
+         }
+     }
++    else if ( bPageLayout )
++    {
++        if ( aOutputData.SetChangedClip() )
++        {
++            DrawHstPageLayout(nX1,nY1,nX2,nY2, *pContentDev);
++            pContentDev->SetClipRegion();
++        }
++    }
+     if (bIsTiledRendering)
+         pContentDev->SetMapMode(MapMode(MapUnit::MapPixel));
+ 
+@@ -1846,6 +1858,99 @@
+     } //visible
+ }
+ 
++bool ScGridWindow::HasHstPrintedPages() const
++{
++    ScPageBreakData* pPageData = mrViewData.GetView()->GetPageBreakData();
++    if (!pPageData)
++        return false;
++    for (size_t nPos = 0; nPos < pPageData->GetCount(); ++nPos)
++    {
++        const ScPrintRangeData& rData = pPageData->GetData(nPos);
++        if (rData.GetPagesX() && rData.GetPagesY())
++            return true;
++    }
++    return false;
++}
++
++void ScGridWindow::DrawHstPageLayout( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2, vcl::RenderContext& rRenderContext)
++{
++    ScPageBreakData* pPageData = mrViewData.GetView()->GetPageBreakData();
++    if (!pPageData)
++        return;
++
++    // the gap between two pages: 6 px at 100 %, as many device pixels as the display scale asks
++    const double fScale = GetDPIScaleFactor();
++    const tools::Long nGap = std::max<tools::Long>(3, std::lround(6 * fScale));
++    const tools::Long nEdge = std::max<tools::Long>(1, std::lround(fScale));
++    const svtools::ColorConfig& rColorCfg = ScModule::get()->GetColorConfig();
++    const Color aGap(rColorCfg.GetColorValue(svtools::APPBACKGROUND).nColor);
++    // the paper's edge: a mid grey that shows on white cells and on the application background alike
++    const Color aEdge(0xA0, 0xA0, 0xA0);
++    const Size aWinSize = GetOutputSizePixel();
++
++    auto clampX = [&](tools::Long n) { return std::clamp<tools::Long>(n, -nGap, aWinSize.Width() + nGap); };
++    auto clampY = [&](tools::Long n) { return std::clamp<tools::Long>(n, -nGap, aWinSize.Height() + nGap); };
++    // a band of the background centred on the line at nPos (vertical when bColumn), edged on both sides
++    auto band = [&](bool bColumn, tools::Long nPos, tools::Long nFrom, tools::Long nTo)
++    {
++        const tools::Long nStart = nPos - nGap / 2;
++        tools::Rectangle aBand = bColumn ? tools::Rectangle(nStart, nFrom, nStart + nGap - 1, nTo)
++                                         : tools::Rectangle(nFrom, nStart, nTo, nStart + nGap - 1);
++        rRenderContext.SetLineColor();
++        rRenderContext.SetFillColor(aEdge);
++        rRenderContext.DrawRect(aBand);
++        if (bColumn)
++        {
++            aBand.AdjustLeft(nEdge);
++            aBand.AdjustRight(-nEdge);
++        }
++        else
++        {
++            aBand.AdjustTop(nEdge);
++            aBand.AdjustBottom(-nEdge);
++        }
++        rRenderContext.SetFillColor(aGap);
++        if (!aBand.IsEmpty())
++            rRenderContext.DrawRect(aBand);
++    };
++
++    for (size_t nPos = 0; nPos < pPageData->GetCount(); ++nPos)
++    {
++        ScPrintRangeData& rData = pPageData->GetData(nPos);
++        const ScRange aRange = rData.GetPrintRange();
++        if (!rData.GetPagesX() || !rData.GetPagesY())
++            continue;
++        if (aRange.aStart.Col() > nX2 + 1 || aRange.aEnd.Col() + 1 < nX1 || aRange.aStart.Row() > nY2 + 1
++            || aRange.aEnd.Row() + 1 < nY1)
++            continue;
++
++        const Point aStart = mrViewData.GetScrPos(aRange.aStart.Col(), aRange.aStart.Row(), eWhich, true);
++        const Point aEnd = mrViewData.GetScrPos(aRange.aEnd.Col() + 1, aRange.aEnd.Row() + 1, eWhich, true);
++        const tools::Long nTop = clampY(aStart.Y()), nBottom = clampY(aEnd.Y());
++        const tools::Long nLeft = clampX(aStart.X()), nRight = clampX(aEnd.X());
++
++        // the printed area's outer edges, then the edges between its pages
++        band(true, aStart.X(), nTop, nBottom);
++        band(true, aEnd.X(), nTop, nBottom);
++        band(false, aStart.Y(), nLeft, nRight);
++        band(false, aEnd.Y(), nLeft, nRight);
++        const SCCOL* pColEnd = rData.GetPageEndX();
++        for (size_t nCol = 0; nCol + 1 < rData.GetPagesX(); ++nCol)
++        {
++            const SCCOL nBreak = pColEnd[nCol] + 1;
++            if (nBreak >= nX1 && nBreak <= nX2 + 1)
++                band(true, mrViewData.GetScrPos(nBreak, aRange.aStart.Row(), eWhich, true).X(), nTop, nBottom);
++        }
++        const SCROW* pRowEnd = rData.GetPageEndY();
++        for (size_t nRow = 0; nRow + 1 < rData.GetPagesY(); ++nRow)
++        {
++            const SCROW nBreak = pRowEnd[nRow] + 1;
++            if (nBreak >= nY1 && nBreak <= nY2 + 1)
++                band(false, mrViewData.GetScrPos(aRange.aStart.Col(), nBreak, eWhich, true).Y(), nLeft, nRight);
++        }
++    }
++}
++
+ void ScGridWindow::DrawPagePreview( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2, vcl::RenderContext& rRenderContext)
+ {
+     ScPageBreakData* pPageData = mrViewData.GetView()->GetPageBreakData();
+--- a/sc/source/ui/view/tabvwsh3.cxx
++++ b/sc/source/ui/view/tabvwsh3.cxx
+@@ -807,26 +807,36 @@
+ 
+         case FID_NORMALVIEWMODE:
+         case FID_PAGEBREAKMODE:
++        case FID_PAGELAYOUTMODE:
+             {
+                 bool bWantPageBreak = nSlot == FID_PAGEBREAKMODE;
++                // HST: the three views of the status bar exclude each other; Page Layout is set by its own slot
++                bool bWantPageLayout = nSlot == FID_PAGELAYOUTMODE;
+ 
+                 // check whether there is an explicit argument, use it
+                 const SfxPoolItem* pItem;
+                 if ( pReqArgs && pReqArgs->GetItemState(nSlot, true, &pItem) == SfxItemState::SET )
+                 {
+                     bool bItemValue = static_cast<const SfxBoolItem*>(pItem)->GetValue();
+-                    bWantPageBreak = (nSlot == FID_PAGEBREAKMODE) == bItemValue;
++                    if (nSlot == FID_PAGELAYOUTMODE)
++                        bWantPageLayout = bItemValue;   // false: back to the normal view
++                    else
++                        bWantPageBreak = (nSlot == FID_PAGEBREAKMODE) == bItemValue;
+                 }
+ 
+-                if( GetViewData().IsPagebreakMode() != bWantPageBreak )
++                if( GetViewData().IsPagebreakMode() != bWantPageBreak
++                    || GetViewData().IsPageLayoutMode() != bWantPageLayout )
+                 {
++                    SetPageLayoutMode( bWantPageLayout );
+                     SetPagebreakMode( bWantPageBreak );
+                     UpdatePageBreakData();
+                     SetCurSubShell( GetCurObjectSelectionType(), true );
+                     PaintGrid();
+                     PaintTop();
+                     PaintLeft();
+-                    rBindings.Invalidate( nSlot );
++                    rBindings.Invalidate( FID_NORMALVIEWMODE );
++                    rBindings.Invalidate( FID_PAGEBREAKMODE );
++                    rBindings.Invalidate( FID_PAGELAYOUTMODE );
+                     rReq.AppendItem( SfxBoolItem( nSlot, true ) );
+                     rReq.Done();
+                 }
+--- a/sc/source/ui/view/tabvwsha.cxx
++++ b/sc/source/ui/view/tabvwsha.cxx
+@@ -418,16 +418,21 @@
+                 break;
+             case FID_NORMALVIEWMODE:
+             case FID_PAGEBREAKMODE:
+-                // always handle both slots - they exclude each other
++            case FID_PAGELAYOUTMODE:
++                // always handle the three slots - they exclude each other
+                 if ( bOle )
+                 {
+                     rSet.DisableItem( FID_NORMALVIEWMODE );
+                     rSet.DisableItem( FID_PAGEBREAKMODE );
++                    rSet.DisableItem( FID_PAGELAYOUTMODE );
+                 }
+                 else
+                 {
+-                    rSet.Put(SfxBoolItem(FID_NORMALVIEWMODE, !GetViewData().IsPagebreakMode()));
+-                    rSet.Put(SfxBoolItem(FID_PAGEBREAKMODE, GetViewData().IsPagebreakMode()));
++                    const bool bPageBreak = GetViewData().IsPagebreakMode();
++                    const bool bPageLayout = GetViewData().IsPageLayoutMode();
++                    rSet.Put(SfxBoolItem(FID_NORMALVIEWMODE, !bPageBreak && !bPageLayout));
++                    rSet.Put(SfxBoolItem(FID_PAGEBREAKMODE, bPageBreak));
++                    rSet.Put(SfxBoolItem(FID_PAGELAYOUTMODE, bPageLayout));
+                 }
+                 break;
+ 
+--- a/officecfg/registry/data/org/openoffice/Office/UI/CalcCommands.xcu
++++ b/officecfg/registry/data/org/openoffice/Office/UI/CalcCommands.xcu
+@@ -2176,6 +2176,17 @@
+           <value>1</value>
+         </prop>
+       </node>
++      <node oor:name=".uno:PageLayoutMode" oor:op="replace">
++        <prop oor:name="Label" oor:type="xs:string">
++          <value xml:lang="en-US">Page ~Layout</value>
++        </prop>
++        <prop oor:name="TooltipLabel" oor:type="xs:string">
++          <value xml:lang="en-US">Page Layout: edit the sheet as the pages it prints on</value>
++        </prop>
++        <prop oor:name="Properties" oor:type="xs:int">
++          <value>1</value>
++        </prop>
++      </node>
+       <node oor:name=".uno:FunctionBox" oor:op="replace">
+         <prop oor:name="Label" oor:type="xs:string">
+           <value xml:lang="en-US">F~unction List</value>
+--- a/translations/source/vi/officecfg/registry/data/org/openoffice/Office/UI.po
++++ b/translations/source/vi/officecfg/registry/data/org/openoffice/Office/UI.po
+@@ -4125,6 +4125,26 @@
+ msgid "~Page Break"
+ msgstr "Ngắt ~Trang"
+ 
++#. hstPgLy
++#: CalcCommands.xcu
++msgctxt ""
++"CalcCommands.xcu\n"
++"..CalcCommands.UserInterface.Commands..uno:PageLayoutMode\n"
++"Label\n"
++"value.text"
++msgid "Page ~Layout"
++msgstr "~Bố trí trang"
++
++#. hstPgLt
++#: CalcCommands.xcu
++msgctxt ""
++"CalcCommands.xcu\n"
++"..CalcCommands.UserInterface.Commands..uno:PageLayoutMode\n"
++"TooltipLabel\n"
++"value.text"
++msgid "Page Layout: edit the sheet as the pages it prints on"
++msgstr "Bố trí trang: sửa trang tính ngay trên các trang in"
++
+ #. 5cx7F
+ #: CalcCommands.xcu
+ msgctxt ""
+--- /dev/null
++++ b/sc/source/ui/inc/hstviewmode.hxx
+@@ -0,0 +1,99 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#pragma once
++
++// HST Office: the rules of the view buttons in the Sheets status bar (ScHstViewModeControl), kept free of the
++// office's types so that they are unit tested on their own (CppunitTest_sc_hst_view_mode).
++//
++// As in the familiar spreadsheet application, three buttons sit left of the zoom slider: Normal, Page Layout and
++// Page Break Preview. Each sets its view of the sheet: .uno:NormalViewMode, .uno:PageLayoutMode (the sheet edited in
++// place as the pages it prints on) and .uno:PagebreakMode. The print preview is none of them: while it shows, no
++// button is pressed and a click first closes it.
++
++#include <tools/gen.hxx>
++#include <tools/long.hxx>
++
++#include <array>
++#include <string_view>
++
++namespace sc::hst
++{
++enum class ViewMode
++{
++    Normal = 0,
++    PageLayout = 1,
++    PageBreak = 2,
++};
++
++constexpr int VIEW_MODE_COUNT = 3;
++
++/// the sheet's view (the slots exclude each other; Page Layout wins should both be reported during a switch)
++constexpr ViewMode viewModeOf(bool bPageBreak, bool bPageLayout)
++{
++    if (bPageLayout)
++        return ViewMode::PageLayout;
++    return bPageBreak ? ViewMode::PageBreak : ViewMode::Normal;
++}
++
++/// the command that sets eMode
++constexpr std::u16string_view viewModeCommand(ViewMode eMode)
++{
++    switch (eMode)
++    {
++        case ViewMode::PageLayout:
++            return u".uno:PageLayoutMode";
++        case ViewMode::PageBreak:
++            return u".uno:PagebreakMode";
++        default:
++            return u".uno:NormalViewMode";
++    }
++}
++
++/// the buttons' rectangles in rArea, left to right: nButton wide and as high as the area, nGap apart, the row
++/// centred in the area
++inline std::array<tools::Rectangle, VIEW_MODE_COUNT> viewModeButtons(const tools::Rectangle& rArea, tools::Long nButton,
++                                                                      tools::Long nGap)
++{
++    const tools::Long nRow = VIEW_MODE_COUNT * nButton + (VIEW_MODE_COUNT - 1) * nGap;
++    const tools::Long nLeft = rArea.Left() + (rArea.GetWidth() - nRow) / 2;
++    std::array<tools::Rectangle, VIEW_MODE_COUNT> aButtons;
++    for (int i = 0; i < VIEW_MODE_COUNT; ++i)
++    {
++        const tools::Long nX = nLeft + i * (nButton + nGap);
++        aButtons[i] = tools::Rectangle(Point(nX, rArea.Top()), Size(nButton, rArea.GetHeight()));
++    }
++    return aButtons;
++}
++
++/// the button under rPos (only its column counts, the item is one row high), or -1 between and beside them
++inline int viewModeButtonAt(const std::array<tools::Rectangle, VIEW_MODE_COUNT>& rButtons, const Point& rPos)
++{
++    for (int i = 0; i < VIEW_MODE_COUNT; ++i)
++        if (rPos.X() >= rButtons[i].Left() && rPos.X() <= rButtons[i].Right())
++            return i;
++    return -1;
++}
++
++/// what a click on the button of eWanted does when the sheet's view is eCurrent: first leave the print preview
++/// (bClosePreview, .uno:ClosePreview) when it shows, then dispatch aCommand to the sheet's view (empty: nothing to
++/// do). The views are set, not toggled, so a click on the current one does nothing.
++struct ViewModeClick
++{
++    bool bClosePreview = false;
++    std::u16string_view aCommand;
++};
++
++constexpr ViewModeClick viewModeClick(bool bPreview, ViewMode eCurrent, ViewMode eWanted)
++{
++    if (bPreview)
++        return { true, viewModeCommand(eWanted) };
++    return { false, eCurrent == eWanted ? u"" : viewModeCommand(eWanted) };
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sc/source/ui/inc/hstviewmodecontrol.hxx
+@@ -0,0 +1,52 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#pragma once
++
++#include <sfx2/stbitem.hxx>
++#include <vcl/image.hxx>
++
++#include <array>
++
++#include "hstviewmode.hxx"
++
++/** HST Office: the view buttons of the Sheets status bar (Normal, Page Layout, Page Break Preview), left of the zoom
++    slider as in the familiar spreadsheet application (rules in hstviewmode.hxx).
++
++    The item is .uno:PagebreakMode (its state: the sheet's page break mode, disabled in the print preview) and the
++    control also listens to .uno:PageLayoutMode (the sheet's Page Layout view) and .uno:PrintPreview (true while the
++    print preview shows). A click dispatches the view's command; from the print preview it first closes the preview
++    and dispatches the command once the sheet's view is back. The current view's button is drawn pressed (none in
++    the print preview); each button has its name as tip. */
++class ScHstViewModeControl final : public SfxStatusBarControl
++{
++public:
++    SFX_DECL_STATUSBAR_CONTROL();
++
++    ScHstViewModeControl(sal_uInt16 nSlotId, sal_uInt16 nId, StatusBar& rStatusBar);
++    virtual ~ScHstViewModeControl() override;
++
++    virtual void StateChangedAtStatusBarControl(sal_uInt16 nSID, SfxItemState eState,
++                                                const SfxPoolItem* pState) override;
++    virtual void Paint(const UserDrawEvent& rEvent) override;
++    virtual bool MouseButtonDown(const MouseEvent& rEvent) override;
++    virtual bool MouseMove(const MouseEvent& rEvent) override;
++
++private:
++    std::array<tools::Rectangle, sc::hst::VIEW_MODE_COUNT> Buttons(const tools::Rectangle& rArea) const;
++    sc::hst::ViewMode Mode() const { return sc::hst::viewModeOf(m_bPageBreak, m_bPageLayout); }
++    bool Enabled() const { return m_bPreview || m_bPageBreakEnabled; }
++
++    std::array<Image, sc::hst::VIEW_MODE_COUNT> m_aImages;
++    bool m_bPreview = false;
++    bool m_bPageBreak = false;
++    bool m_bPageLayout = false;
++    bool m_bPageBreakEnabled = false;
++    int m_nTip = -1; // the button whose name is the item's tip now
++};
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sc/source/ui/hst/hstviewmodecontrol.cxx
+@@ -0,0 +1,246 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++// HST Office: the view buttons of the Sheets status bar (hstviewmodecontrol.hxx, rules in hstviewmode.hxx).
++
++#include <hstviewmodecontrol.hxx>
++
++#include <comphelper/dispatchcommand.hxx>
++#include <com/sun/star/beans/PropertyValue.hpp>
++#include <com/sun/star/frame/XFrame.hpp>
++#include <comphelper/diagnose_ex.hxx>
++#include <sfx2/frame.hxx>
++#include <sfx2/sfxsids.hrc>
++#include <sfx2/viewfrm.hxx>
++#include <svl/eitem.hxx>
++#include <tools/link.hxx>
++#include <vcl/event.hxx>
++#include <vcl/hst/statusbarcoat.hxx>
++#include <vcl/settings.hxx>
++#include <vcl/status.hxx>
++#include <vcl/svapp.hxx>
++#include <vcl/timer.hxx>
++
++#include <sc.hrc>
++#include <scresid.hxx>
++#include <strings.hrc>
++#include <tabvwsh.hxx>
++
++#include <algorithm>
++#include <memory>
++
++SFX_IMPL_STATUSBAR_CONTROL(ScHstViewModeControl, SfxBoolItem);
++
++namespace
++{
++constexpr OUString PRINT_PREVIEW = u".uno:PrintPreview"_ustr;
++constexpr OUString PAGE_LAYOUT = u".uno:PageLayoutMode"_ustr;
++constexpr OUString CLOSE_PREVIEW = u".uno:ClosePreview"_ustr;
++
++/** A view command for the frame, dispatched once the sheet's view is back: .uno:ClosePreview only posts the switch
++    back to the sheet (ScPreviewShell::ExitPreview), and the dispatcher's asynchronous call may run after events posted
++    later, so a command dispatched too early would reach the preview, which ignores it. The command waits, polling every
++    20 ms for at most 2 s, until the frame shows an ScTabViewShell again. It holds the frame, not the control, which
++    the status bar may rebuild when the view changes; it deletes itself when done. */
++class DeferredViewCommand
++{
++public:
++    static void Post(const css::uno::Reference<css::frame::XFrame>& xFrame, const OUString& rCommand)
++    {
++        new DeferredViewCommand(xFrame, rCommand);
++    }
++
++private:
++    static constexpr int MAX_TRIES = 100;
++
++    DeferredViewCommand(css::uno::Reference<css::frame::XFrame> xFrame, OUString aCommand)
++        : m_xFrame(std::move(xFrame))
++        , m_aCommand(std::move(aCommand))
++        , m_aTimer("sc HstViewModeControl deferred view command")
++    {
++        m_aTimer.SetTimeout(20);
++        m_aTimer.SetInvokeHandler(LINK(this, DeferredViewCommand, Try));
++        m_aTimer.Start();
++    }
++    DECL_LINK(Try, Timer*, void);
++
++    /// the sheet's view is current in the frame again (the preview has gone)
++    bool SheetViewBack() const
++    {
++        for (SfxViewFrame* pFrame = SfxViewFrame::GetFirst(); pFrame; pFrame = SfxViewFrame::GetNext(*pFrame))
++            if (pFrame->GetFrame().GetFrameInterface() == m_xFrame)
++                return dynamic_cast<ScTabViewShell*>(pFrame->GetViewShell()) != nullptr;
++        return false;
++    }
++
++    css::uno::Reference<css::frame::XFrame> m_xFrame;
++    OUString m_aCommand;
++    Timer m_aTimer;
++    int m_nTries = 0;
++};
++
++IMPL_LINK_NOARG(DeferredViewCommand, Try, Timer*, void)
++{
++    if (!SheetViewBack() && ++m_nTries < MAX_TRIES)
++    {
++        m_aTimer.Start();
++        return;
++    }
++    try
++    {
++        if (SheetViewBack())
++            comphelper::dispatchCommand(m_aCommand, m_xFrame, {});
++        else
++            SAL_WARN("sc.ui", "HST view buttons: the sheet's view did not come back for " << m_aCommand);
++    }
++    catch (const css::uno::Exception&)
++    {
++        // the window closed meanwhile: nothing to switch
++        TOOLS_WARN_EXCEPTION("sc.ui", "HST view buttons: " << m_aCommand << " not dispatched");
++    }
++    delete this; // the scheduler allows a task to be deleted by its own handler
++}
++
++OUString TipOf(int nButton)
++{
++    switch (nButton)
++    {
++        case 0:
++            return ScResId(STR_HST_VIEW_NORMAL);
++        case 1:
++            return ScResId(STR_HST_VIEW_PAGE_LAYOUT);
++        default:
++            return ScResId(STR_HST_VIEW_PAGE_BREAK);
++    }
++}
++}
++
++ScHstViewModeControl::ScHstViewModeControl(sal_uInt16 nSlotId, sal_uInt16 nId, StatusBar& rStatusBar)
++    : SfxStatusBarControl(nSlotId, nId, rStatusBar)
++    , m_aImages{ Image(StockImage::Yes, u"cmd/sc_normalviewmode.png"_ustr),
++                 Image(StockImage::Yes, u"cmd/sc_printlayout.png"_ustr),
++                 Image(StockImage::Yes, u"cmd/sc_pagebreakmode.png"_ustr) }
++{
++    // the item is the page break mode; the Page Layout view's and the print preview's states come on these listeners
++    addStatusListener(PAGE_LAYOUT);
++    addStatusListener(PRINT_PREVIEW);
++}
++
++ScHstViewModeControl::~ScHstViewModeControl() = default;
++
++void ScHstViewModeControl::StateChangedAtStatusBarControl(sal_uInt16 nSID, SfxItemState eState,
++                                                          const SfxPoolItem* pState)
++{
++    const SfxBoolItem* pBool = eState == SfxItemState::DEFAULT ? dynamic_cast<const SfxBoolItem*>(pState) : nullptr;
++    if (nSID == SID_PRINTPREVIEW)
++        m_bPreview = pBool && pBool->GetValue();
++    else if (nSID == FID_PAGELAYOUTMODE)
++        m_bPageLayout = pBool && pBool->GetValue();
++    else
++    {
++        // disabled in the print preview (its view shell has no page break mode) and in an embedded sheet
++        m_bPageBreakEnabled = pBool != nullptr;
++        m_bPageBreak = pBool && pBool->GetValue();
++    }
++    StatusBar& rBar = GetStatusBar();
++    rBar.SetQuickHelpText(GetId(), Enabled() && !m_bPreview ? TipOf(static_cast<int>(Mode())) : OUString());
++    m_nTip = -1;
++    rBar.SetItemData(GetId(), nullptr); // repaint
++}
++
++std::array<tools::Rectangle, sc::hst::VIEW_MODE_COUNT>
++ScHstViewModeControl::Buttons(const tools::Rectangle& rArea) const
++{
++    // a button is the image with half its width of room around it, as the buttons of the zoom slider beside it
++    const tools::Long nImage = m_aImages[0].GetSizePixel().Width();
++    return sc::hst::viewModeButtons(rArea, nImage + nImage / 2, std::max<tools::Long>(1, nImage / 8));
++}
++
++void ScHstViewModeControl::Paint(const UserDrawEvent& rEvent)
++{
++    if (!Enabled())
++        return; // an embedded sheet: no view to switch, the item stays empty
++    vcl::RenderContext* pDev = rEvent.GetRenderContext();
++    if (!pDev)
++        return;
++    const tools::Rectangle aArea = rEvent.GetRect();
++    const std::array<tools::Rectangle, sc::hst::VIEW_MODE_COUNT> aButtons = Buttons(aArea);
++    const int nCurrent = static_cast<int>(Mode());
++    StatusBar& rBar = GetStatusBar();
++    const bool bCoat = hst::coat::StatusBarCoatActive(rBar);
++
++    // the current view's button is drawn pressed (none while the print preview shows)
++    const tools::Rectangle& rCurrent = aButtons[nCurrent];
++    if (bCoat && !m_bPreview)
++        hst::coat::DrawStatusBarHover(*pDev, rBar, rCurrent);
++    else if (!m_bPreview)
++    {
++        const StyleSettings& rStyle = rBar.GetSettings().GetStyleSettings();
++        auto popIt = pDev->ScopedPush(vcl::PushFlags::LINECOLOR | vcl::PushFlags::FILLCOLOR);
++        pDev->SetLineColor(rStyle.GetShadowColor());
++        pDev->SetFillColor(rStyle.GetCheckedColor());
++        pDev->DrawRect(rCurrent);
++    }
++    for (int i = 0; i < sc::hst::VIEW_MODE_COUNT; ++i)
++    {
++        const Size aImage = m_aImages[i].GetSizePixel();
++        const Point aPos(aButtons[i].Left() + (aButtons[i].GetWidth() - aImage.Width()) / 2,
++                         aButtons[i].Top() + (aButtons[i].GetHeight() - aImage.Height()) / 2);
++        pDev->DrawImage(aPos, m_aImages[i]);
++    }
++}
++
++bool ScHstViewModeControl::MouseButtonDown(const MouseEvent& rEvent)
++{
++    if (!Enabled() || !rEvent.IsLeft())
++        return true;
++    const int nButton = sc::hst::viewModeButtonAt(Buttons(getControlRect()), rEvent.GetPosPixel());
++    if (nButton < 0)
++        return true;
++    const sc::hst::ViewModeClick aClick
++        = sc::hst::viewModeClick(m_bPreview, Mode(), static_cast<sc::hst::ViewMode>(nButton));
++    if (aClick.aCommand.empty())
++        return true;
++    try
++    {
++        const css::uno::Reference<css::frame::XFrame> xFrame = m_xFrame;
++        if (!xFrame.is())
++            return true;
++        const OUString aCommand(aClick.aCommand);
++        if (aClick.bClosePreview)
++        {
++            // the preview goes in a posted event; the command is for the sheet's view that comes back
++            comphelper::dispatchCommand(CLOSE_PREVIEW, xFrame, {});
++            DeferredViewCommand::Post(xFrame, aCommand);
++        }
++        else
++            comphelper::dispatchCommand(aCommand, xFrame, {});
++    }
++    catch (const css::uno::Exception&)
++    {
++        TOOLS_WARN_EXCEPTION("sc.ui", "HST view buttons: the view did not switch");
++    }
++    return true;
++}
++
++bool ScHstViewModeControl::MouseMove(const MouseEvent& rEvent)
++{
++    if (!Enabled())
++        return true;
++    // the tip names the button under the pointer, the current view between the buttons
++    int nButton = sc::hst::viewModeButtonAt(Buttons(getControlRect()), rEvent.GetPosPixel());
++    if (nButton < 0)
++        nButton = static_cast<int>(Mode());
++    if (nButton != m_nTip)
++    {
++        m_nTip = nButton;
++        GetStatusBar().SetQuickHelpText(GetId(), TipOf(nButton));
++    }
++    return true;
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sc/CppunitTest_sc_hst_view_mode.mk
+@@ -0,0 +1,27 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# SPDX-License-Identifier: LicenseRef-HST-Proprietary
++#
++# HST Office: the rules of the view buttons in the status bar (sc/source/ui/inc/hstviewmode.hxx)
++
++$(eval $(call gb_CppunitTest_CppunitTest,sc_hst_view_mode))
++
++$(eval $(call gb_CppunitTest_use_externals,sc_hst_view_mode, \
++	boost_headers \
++))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,sc_hst_view_mode, \
++	sc/qa/unit/hstviewmode \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,sc_hst_view_mode, \
++	sal \
++	tl \
++))
++
++$(eval $(call gb_CppunitTest_set_include,sc_hst_view_mode,\
++	-I$(SRCDIR)/sc/source/ui/inc \
++	$$(INCLUDE) \
++))
++
++# vim: set noet sw=4 ts=4:
+--- /dev/null
++++ b/sc/qa/unit/hstviewmode.cxx
+@@ -0,0 +1,106 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++// HST Office: the view buttons of the Sheets status bar (sc/source/ui/inc/hstviewmode.hxx): which button is the
++// current view, where the buttons lie and what a click on each does from each view.
++
++#include <cppunit/TestAssert.h>
++#include <cppunit/TestFixture.h>
++#include <cppunit/extensions/HelperMacros.h>
++#include <cppunit/plugin/TestPlugIn.h>
++
++#include <hstviewmode.hxx>
++
++using sc::hst::ViewMode;
++
++namespace
++{
++std::u16string_view commandOf(ViewMode eCurrent, ViewMode eWanted, bool* pClose = nullptr, bool bPreview = false)
++{
++    const sc::hst::ViewModeClick aClick = sc::hst::viewModeClick(bPreview, eCurrent, eWanted);
++    if (pClose)
++        *pClose = aClick.bClosePreview;
++    return aClick.aCommand;
++}
++
++class HstViewModeTest : public CppUnit::TestFixture
++{
++public:
++    void testCurrentView()
++    {
++        // the sheet's own views; Page Layout wins should both states be reported during a switch
++        CPPUNIT_ASSERT(sc::hst::viewModeOf(false, false) == ViewMode::Normal);
++        CPPUNIT_ASSERT(sc::hst::viewModeOf(true, false) == ViewMode::PageBreak);
++        CPPUNIT_ASSERT(sc::hst::viewModeOf(false, true) == ViewMode::PageLayout);
++        CPPUNIT_ASSERT(sc::hst::viewModeOf(true, true) == ViewMode::PageLayout);
++        CPPUNIT_ASSERT(sc::hst::viewModeCommand(ViewMode::PageLayout) == u".uno:PageLayoutMode");
++    }
++
++    void testButtons()
++    {
++        // 24 px buttons 2 px apart, the row (76 px) centred in a 100 px item from x = 10
++        const tools::Rectangle aArea(Point(10, 4), Size(100, 20));
++        const auto aButtons = sc::hst::viewModeButtons(aArea, 24, 2);
++        CPPUNIT_ASSERT_EQUAL(tools::Long(22), aButtons[0].Left());
++        CPPUNIT_ASSERT_EQUAL(tools::Long(48), aButtons[1].Left());
++        CPPUNIT_ASSERT_EQUAL(tools::Long(74), aButtons[2].Left());
++        CPPUNIT_ASSERT_EQUAL(tools::Long(24), aButtons[2].GetWidth());
++        CPPUNIT_ASSERT_EQUAL(tools::Long(4), aButtons[1].Top());
++        CPPUNIT_ASSERT_EQUAL(tools::Long(20), aButtons[1].GetHeight());
++
++        CPPUNIT_ASSERT_EQUAL(0, sc::hst::viewModeButtonAt(aButtons, Point(22, 0)));
++        CPPUNIT_ASSERT_EQUAL(0, sc::hst::viewModeButtonAt(aButtons, Point(45, 12)));
++        CPPUNIT_ASSERT_EQUAL(-1, sc::hst::viewModeButtonAt(aButtons, Point(46, 12))); // the gap
++        CPPUNIT_ASSERT_EQUAL(1, sc::hst::viewModeButtonAt(aButtons, Point(60, 12)));
++        CPPUNIT_ASSERT_EQUAL(2, sc::hst::viewModeButtonAt(aButtons, Point(97, 12)));
++        CPPUNIT_ASSERT_EQUAL(-1, sc::hst::viewModeButtonAt(aButtons, Point(98, 12))); // right of the row
++        CPPUNIT_ASSERT_EQUAL(-1, sc::hst::viewModeButtonAt(aButtons, Point(15, 12))); // left of the row
++
++        // an item narrower than the row: the row overflows both sides evenly, the buttons keep their order
++        const auto aNarrow = sc::hst::viewModeButtons(tools::Rectangle(Point(0, 0), Size(70, 20)), 24, 2);
++        CPPUNIT_ASSERT_EQUAL(tools::Long(-3), aNarrow[0].Left());
++        CPPUNIT_ASSERT(aNarrow[0].Right() < aNarrow[1].Left());
++    }
++
++    void testClicks()
++    {
++        bool bClose = true;
++        // in the sheet: every view is set, a click on the current one does nothing
++        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::Normal, &bClose).empty());
++        CPPUNIT_ASSERT(!bClose);
++        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::PageBreak) == u".uno:PagebreakMode");
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageBreak, ViewMode::Normal) == u".uno:NormalViewMode");
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageBreak, ViewMode::PageBreak).empty());
++        // Page Layout is the sheet's own view now, not the print preview
++        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::PageLayout, &bClose) == u".uno:PageLayoutMode");
++        CPPUNIT_ASSERT(!bClose);
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageBreak, ViewMode::PageLayout) == u".uno:PageLayoutMode");
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageLayout, ViewMode::PageLayout).empty());
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageLayout, ViewMode::Normal) == u".uno:NormalViewMode");
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageLayout, ViewMode::PageBreak) == u".uno:PagebreakMode");
++        // from the print preview: close it, then set the wanted view, even the one the sheet had before
++        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::Normal, &bClose, true) == u".uno:NormalViewMode");
++        CPPUNIT_ASSERT(bClose);
++        CPPUNIT_ASSERT(commandOf(ViewMode::Normal, ViewMode::PageLayout, &bClose, true) == u".uno:PageLayoutMode");
++        CPPUNIT_ASSERT(bClose);
++        CPPUNIT_ASSERT(commandOf(ViewMode::PageLayout, ViewMode::PageBreak, &bClose, true) == u".uno:PagebreakMode");
++        CPPUNIT_ASSERT(bClose);
++    }
++
++    CPPUNIT_TEST_SUITE(HstViewModeTest);
++    CPPUNIT_TEST(testCurrentView);
++    CPPUNIT_TEST(testButtons);
++    CPPUNIT_TEST(testClicks);
++    CPPUNIT_TEST_SUITE_END();
++};
++
++CPPUNIT_TEST_SUITE_REGISTRATION(HstViewModeTest);
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/hst/ribbon/lo/ribbon-developer-tab.hxx
+@@ -0,0 +1,22 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ */
++
++#pragma once
++
++// HST Office: HST Sheets' Developer tab ("Nhà phát triển", page DevLabel of sc's notebookbar.ui), hidden unless
++// Tùy chọn › HST Office › Ribbon switches it on (org.openoffice.Office.HSTRibbon/DeveloperTab), as in the familiar
++// spreadsheet application. The switch is read and written through the UNO service vn.hasontech.hst.SheetsDeveloperTab
++// (an XJob, Action "get" or "set" with "Enabled"; "set" rebuilds the Sheets ribbons).
++
++class NotebookBar;
++
++namespace hst::ribbon::lo
++{
++/// a notebookbar was built and customized (Attach): the Sheets Tabbed ribbon loses its Developer tab when the switch
++/// is off. The page gets no context, so no context change of the notebookbar shows it again.
++void ApplyDeveloperTab(NotebookBar& rBar);
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/hst/ribbon/lo/ribbon-developer-tab.cxx
+@@ -0,0 +1,126 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ */
++
++// HST Office: HST Sheets' Developer tab switch (ribbon-developer-tab.hxx).
++
++#include "ribbon-developer-tab.hxx"
++#include "ribbon-custom-controller.hxx"
++
++#include <com/sun/star/beans/NamedValue.hpp>
++#include <com/sun/star/lang/IllegalArgumentException.hpp>
++#include <com/sun/star/lang/XServiceInfo.hpp>
++#include <com/sun/star/task/XJob.hpp>
++#include <comphelper/configuration.hxx>
++#include <comphelper/diagnose_ex.hxx>
++#include <cppuhelper/implbase.hxx>
++#include <cppuhelper/supportsservice.hxx>
++#include <officecfg/Office/HSTRibbon.hxx>
++#include <vcl/notebookbar/notebookbar.hxx>
++#include <vcl/svapp.hxx>
++#include <vcl/tabctrl.hxx>
++#include <vcl/tabpage.hxx>
++
++#include <optional>
++
++namespace hst::ribbon::lo
++{
++namespace
++{
++constexpr OUString DEVELOPER_PAGE = u"DevLabel"_ustr;
++constexpr OUString IMPLEMENTATION = u"vn.hasontech.hst.SheetsDeveloperTab"_ustr;
++
++/// the tab control of rWindow's tree that has the Developer page, nullptr when there is none (another app's ribbon)
++TabControl* DeveloperTabs(vcl::Window& rWindow)
++{
++    if (TabControl* pTabs = dynamic_cast<TabControl*>(&rWindow))
++        return pTabs->GetPageId(DEVELOPER_PAGE) ? pTabs : nullptr;
++    for (vcl::Window* pChild = rWindow.GetWindow(GetWindowType::FirstChild); pChild;
++         pChild = pChild->GetWindow(GetWindowType::Next))
++        if (TabControl* pTabs = DeveloperTabs(*pChild))
++            return pTabs;
++    return nullptr;
++}
++
++bool Shown() { return officecfg::Office::HSTRibbon::DeveloperTab::get(); }
++
++class SheetsDeveloperTab : public cppu::WeakImplHelper<css::lang::XServiceInfo, css::task::XJob>
++{
++public:
++    virtual OUString SAL_CALL getImplementationName() override { return IMPLEMENTATION; }
++    virtual sal_Bool SAL_CALL supportsService(const OUString& rName) override
++    {
++        return cppu::supportsService(this, rName);
++    }
++    virtual css::uno::Sequence<OUString> SAL_CALL getSupportedServiceNames() override { return { IMPLEMENTATION }; }
++
++    /// "get" -> the switch (boolean); "set" with "Enabled" (boolean) -> true once written (false: locked by the
++    /// administrator), the Sheets ribbons are rebuilt when it changed
++    virtual css::uno::Any SAL_CALL execute(const css::uno::Sequence<css::beans::NamedValue>& rArguments) override
++    {
++        OUString aAction;
++        std::optional<bool> oEnabled;
++        for (const css::beans::NamedValue& rArgument : rArguments)
++        {
++            if (rArgument.Name == "Action")
++                rArgument.Value >>= aAction;
++            else if (rArgument.Name == "Enabled")
++            {
++                bool bEnabled = false;
++                if (rArgument.Value >>= bEnabled)
++                    oEnabled = bEnabled;
++            }
++        }
++        SolarMutexGuard aGuard;
++        if (aAction == "get")
++            return css::uno::Any(Shown());
++        if (aAction != "set" || !oEnabled)
++            throw css::lang::IllegalArgumentException("expected Action \"get\", or \"set\" with a boolean Enabled",
++                                                      getXWeak(), 0);
++        if (officecfg::Office::HSTRibbon::DeveloperTab::isReadOnly())
++            return css::uno::Any(false);
++        if (*oEnabled != Shown())
++        {
++            std::shared_ptr<comphelper::ConfigurationChanges> xChanges(comphelper::ConfigurationChanges::create());
++            officecfg::Office::HSTRibbon::DeveloperTab::set(*oEnabled, xChanges);
++            xChanges->commit();
++            RibbonController::ReloadApp("calc");
++        }
++        return css::uno::Any(true);
++    }
++};
++}
++
++void ApplyDeveloperTab(NotebookBar& rBar)
++{
++    try
++    {
++        if (Shown())
++            return;
++        TabControl* pTabs = DeveloperTabs(rBar);
++        if (!pTabs)
++            return;
++        const sal_uInt16 nId = pTabs->GetPageId(DEVELOPER_PAGE);
++        if (TabPage* pPage = pTabs->GetTabPage(nId))
++        {
++            pPage->SetContext({});
++            pTabs->SetPageVisible(nId, false); // the current page moves to a visible one
++        }
++    }
++    catch (const css::uno::Exception&)
++    {
++        // the configuration cannot be read: the tab stays as built
++        TOOLS_WARN_EXCEPTION("sfx.notebookbar", "HST ribbon: Developer tab switch not read");
++    }
++}
++}
++
++extern "C" SAL_DLLPUBLIC_EXPORT css::uno::XInterface*
++vn_hasontech_hst_SheetsDeveloperTab_get_implementation(css::uno::XComponentContext*,
++                                                       css::uno::Sequence<css::uno::Any> const&)
++{
++    return cppu::acquire(new hst::ribbon::lo::SheetsDeveloperTab);
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sc/CppunitTest_sc_hst_page_layout.mk
+@@ -0,0 +1,65 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# This file is part of the LibreOffice project.
++#
++# This Source Code Form is subject to the terms of the Mozilla Public
++# License, v. 2.0. If a copy of the MPL was not distributed with this
++# file, You can obtain one at http://mozilla.org/MPL/2.0/.
++#
++
++$(eval $(call gb_CppunitTest_CppunitTest,sc_hst_page_layout))
++
++$(eval $(call gb_CppunitTest_use_externals,sc_hst_page_layout, \
++	boost_headers \
++	mdds_headers \
++	libxml2 \
++))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,sc_hst_page_layout, \
++    sc/qa/unit/uicalc/hstpagelayout \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,sc_hst_page_layout, \
++    comphelper \
++    cppu \
++    cppuhelper \
++    editeng \
++    i18nlangtag \
++    sal \
++    sc \
++    scqahelper \
++    sfx \
++    sot \
++    subsequenttest \
++    svl \
++    svl \
++    svx \
++    svxcore \
++    test \
++    tl \
++    unotest \
++    utl \
++    vcl \
++    $(if $(filter -fsanitize=vptr,$(gb_CXX)),salhelper) \
++))
++
++$(eval $(call gb_CppunitTest_set_include,sc_hst_page_layout,\
++    -I$(SRCDIR)/sc/source/ui/inc \
++    -I$(SRCDIR)/sc/inc \
++    $$(INCLUDE) \
++))
++
++$(eval $(call gb_CppunitTest_use_sdk_api,sc_hst_page_layout))
++
++$(eval $(call gb_CppunitTest_use_ure,sc_hst_page_layout))
++$(eval $(call gb_CppunitTest_use_vcl,sc_hst_page_layout))
++
++$(eval $(call gb_CppunitTest_use_rdb,sc_hst_page_layout,services))
++
++$(eval $(call gb_CppunitTest_use_configuration,sc_hst_page_layout))
++
++$(eval $(call gb_CppunitTest_add_arguments,sc_hst_page_layout, \
++    -env:arg-env=$(gb_Helper_LIBRARY_PATH_VAR)"$$$${$(gb_Helper_LIBRARY_PATH_VAR)+=$$$$$(gb_Helper_LIBRARY_PATH_VAR)}" \
++))
++
++# vim: set noet sw=4 ts=4:
+--- /dev/null
++++ b/sc/qa/unit/uicalc/hstpagelayout.cxx
+@@ -0,0 +1,99 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ * Copyright (c) HASON TECH. HST Office.
++ */
++
++// HST Office: the Page Layout view of Sheets (.uno:PageLayoutMode, FID_PAGELAYOUTMODE): the sheet stays editable,
++// shown as the pages it prints on, and the three views of the status bar (Normal, Page Layout, Page Break Preview)
++// exclude each other.
++
++#include "../helper/qahelper.hxx"
++
++#include <LibreOfficeKit/LibreOfficeKitEnums.h>
++#include <com/sun/star/awt/Key.hpp>
++#include <comphelper/propertyvalue.hxx>
++#include <comphelper/servicehelper.hxx>
++#include <vcl/scheduler.hxx>
++#include <docsh.hxx>
++#include <document.hxx>
++#include <docuno.hxx>
++#include <pagedata.hxx>
++#include <tabvwsh.hxx>
++#include <viewdata.hxx>
++
++using namespace css;
++
++namespace
++{
++class ScHstPageLayoutTest : public ScModelTestBase
++{
++public:
++    ScHstPageLayoutTest()
++        : ScModelTestBase(u"sc/qa/unit/uicalc/data"_ustr)
++    {
++    }
++
++    ScViewData& viewData() { return getViewShell()->GetViewData(); }
++};
++}
++
++CPPUNIT_TEST_FIXTURE(ScHstPageLayoutTest, testViewsExcludeEachOther)
++{
++    createScDoc();
++    CPPUNIT_ASSERT(!viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(!viewData().IsPagebreakMode());
++
++    dispatchCommand(mxComponent, u".uno:PageLayoutMode"_ustr, {});
++    CPPUNIT_ASSERT(viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(!viewData().IsPagebreakMode());
++    CPPUNIT_ASSERT(viewData().HasPageData());
++
++    dispatchCommand(mxComponent, u".uno:PagebreakMode"_ustr, {});
++    CPPUNIT_ASSERT(!viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(viewData().IsPagebreakMode());
++
++    dispatchCommand(mxComponent, u".uno:PageLayoutMode"_ustr, {});
++    CPPUNIT_ASSERT(viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(!viewData().IsPagebreakMode());
++
++    dispatchCommand(mxComponent, u".uno:NormalViewMode"_ustr, {});
++    CPPUNIT_ASSERT(!viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(!viewData().IsPagebreakMode());
++    CPPUNIT_ASSERT(!viewData().HasPageData());
++
++    // an explicit false leaves Page Layout for the normal view
++    dispatchCommand(mxComponent, u".uno:PageLayoutMode"_ustr, {});
++    dispatchCommand(mxComponent, u".uno:PageLayoutMode"_ustr,
++                    { comphelper::makePropertyValue(u"PageLayoutMode"_ustr, false) });
++    CPPUNIT_ASSERT(!viewData().IsPageLayoutMode());
++    CPPUNIT_ASSERT(!viewData().IsPagebreakMode());
++}
++
++CPPUNIT_TEST_FIXTURE(ScHstPageLayoutTest, testEditableWithPageData)
++{
++    createScDoc();
++    ScDocument* pDoc = getScDoc();
++    for (SCROW nRow = 0; nRow < 200; ++nRow)
++        pDoc->SetValue(ScAddress(0, nRow, 0), nRow + 1);
++
++    dispatchCommand(mxComponent, u".uno:PageLayoutMode"_ustr, {});
++    // the sheet's pages are known to the view (the page edges are drawn from them)
++    ScPageBreakData* pPages = getViewShell()->GetPageBreakData();
++    CPPUNIT_ASSERT(pPages);
++    CPPUNIT_ASSERT(pPages->GetCount() > 0); // (GetData is not exported to the test)
++
++    // cells are typed in as in the normal view
++    goToCell(u"B5"_ustr);
++    typeString(u"Bố trí trang");
++    ScModelObj* pModel = comphelper::getFromUnoTunnel<ScModelObj>(mxComponent);
++    pModel->postKeyEvent(LOK_KEYEVENT_KEYINPUT, 0, awt::Key::RETURN);
++    pModel->postKeyEvent(LOK_KEYEVENT_KEYUP, 0, awt::Key::RETURN);
++    Scheduler::ProcessEventsToIdle();
++    CPPUNIT_ASSERT_EQUAL(u"Bố trí trang"_ustr, pDoc->GetString(ScAddress(1, 4, 0)));
++    CPPUNIT_ASSERT(viewData().IsPageLayoutMode());
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */

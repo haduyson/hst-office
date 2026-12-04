@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: LicenseRef-HST-Proprietary
 # Copyright (C) 2026 HASON TECH
 """Tùy chọn ▸ HST Office ▸ Ribbon: registration, the page's controls and texts, and the handler's calls to the core's
-vn.hasontech.hst.RibbonCustomization service (load and save of the recently used tab's switch, clearing the history,
-opening the customize dialog, an older core without the service)."""
+vn.hasontech.hst.RibbonCustomization service (load and save of the recently used tab's switch and of HST Sheets'
+Developer tab switch, clearing the history, opening the customize dialog, an older core without the service or
+without the Developer tab's action)."""
 import os
 import re
 import unittest
@@ -14,8 +15,10 @@ from hst_office import ribbon_options as opts  # noqa: E402
 
 
 class FakeService:
-    def __init__(self, enabled=True):
+    def __init__(self, enabled=True, developer=False, has_developer=True):
         self.enabled = enabled
+        self.developer = developer
+        self.has_developer = has_developer  # False: an older core without vn.hasontech.hst.SheetsDeveloperTab
         self.calls = []
 
     def execute(self, arguments):
@@ -26,6 +29,10 @@ class FakeService:
             return self.enabled
         if action == "setRecentEnabled":
             self.enabled = arguments["Enabled"]
+        if action == "get":
+            return self.developer
+        if action == "set":
+            self.developer = arguments["Enabled"]
         return True
 
 
@@ -34,8 +41,11 @@ def make_ctx(service):
     if service is None:
         ctx.ServiceManager.createInstanceWithContext.return_value = None
     else:
-        ctx.ServiceManager.createInstanceWithContext.side_effect = (
-            lambda name, _ctx: service if name == opts.CORE_SERVICE else None)
+        def create(name, _ctx):
+            if name == opts.CORE_SERVICE or (name == opts.DEVELOPER_SERVICE and service.has_developer):
+                return service
+            return None
+        ctx.ServiceManager.createInstanceWithContext.side_effect = create
     return ctx
 
 
@@ -123,7 +133,7 @@ class Handler(unittest.TestCase):
         page.callHandlerMethod(window, "initialize", "external_event")
         controls["recentEnabled"].getState.return_value = 0
         page.callHandlerMethod(window, "ok", "external_event")
-        self.assertEqual(service.calls[1:], [{"Action": "setRecentEnabled", "Enabled": False}])
+        self.assertEqual(service.calls[2:], [{"Action": "setRecentEnabled", "Enabled": False}])
         self.assertNotIn("clearHistory", [c["Action"] for c in service.calls])
 
     def test_back_reloads_and_cancel_writes_nothing(self):
@@ -134,7 +144,8 @@ class Handler(unittest.TestCase):
         controls["recentEnabled"].getState.return_value = 0
         page.callHandlerMethod(window, "back", "external_event")
         controls["recentEnabled"].setState.assert_called_with(1)
-        self.assertEqual([c["Action"] for c in service.calls], ["getRecentEnabled", "getRecentEnabled"])
+        self.assertEqual([c["Action"] for c in service.calls],
+                         ["getRecentEnabled", "get", "getRecentEnabled", "get"])
 
     def test_clear_history_acts_at_once(self):
         service = FakeService()

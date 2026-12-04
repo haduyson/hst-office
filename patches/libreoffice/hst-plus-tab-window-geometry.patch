@@ -1,0 +1,68 @@
+HST Office: a document tab made with "+" opens maximized like the tab it comes from (Windows)
+
+The "+" tab window is shown with the geometry of the tab it is opened from (maximized) before its document is
+attached. PersistentWindowState then applied the module's stored window (a normal window) to the window already on
+screen, on the frame's COMPONENT_ATTACHED: the new tab became a normal window at the stored place. A window already
+shown now keeps its position and size there, as LoadEnv::impl_applyPersistentWindowState already does.
+
+That normal window also landed 10 px right of and below the stored place: WinSalFrame::SetWindowState gives a
+visible maximized window its normal place with SetWindowPlacement, in workspace coordinates, and converted the
+position against the work area grown by the 10 px overlap it allows for the screen check, not against the work area.
+
+License: modified upstream files keep their license (MPL-2.0).
+Test: tests/runtime/check-windows-ribbon-stable-tab-switch.py (the "+" window is maximized and covers the work
+area), with window placement samples (IsZoomed, showCmd, rcNormalPosition) taken every 30 ms after the "+".
+---
+--- a/framework/source/helper/persistentwindowstate.cxx
++++ b/framework/source/helper/persistentwindowstate.cxx
+@@ -20,6 +20,7 @@
+ #include <helper/persistentwindowstate.hxx>
+ 
+ #include <com/sun/star/awt/XWindow.hpp>
++#include <com/sun/star/awt/XWindow2.hpp>
+ #include <com/sun/star/lang/IllegalArgumentException.hpp>
+ #include <com/sun/star/frame/ModuleManager.hpp>
+ #include <com/sun/star/document/XViewDataSupplier.hpp>
+@@ -115,10 +116,18 @@ void SAL_CALL PersistentWindowState::frameAction(const css::frame::FrameActionEv
+             {
+                 if (bRestoreWindowState)
+                 {
+-                    OUString sWindowState = PersistentWindowState::implst_getWindowStateFromModel(xModel);
+-                    if (sWindowState.isEmpty())
+-                        sWindowState = PersistentWindowState::implst_getWindowStateFromConfig(xContext, sModuleName);
+-                    PersistentWindowState::implst_setWindowStateOnWindow(xWindow,sWindowState);
++                    // HST Office: a window already shown keeps its position and size, as LoadEnv does it
++                    // (impl_applyPersistentWindowState): a document tab is shown with the geometry of the tab
++                    // it is opened from, before its document is attached, and the module's stored window must not
++                    // move it (a maximized window would become a normal one at the stored place)
++                    css::uno::Reference<css::awt::XWindow2> xVisibleCheck(xWindow, css::uno::UNO_QUERY);
++                    if (!xVisibleCheck.is() || !xVisibleCheck->isVisible())
++                    {
++                        OUString sWindowState = PersistentWindowState::implst_getWindowStateFromModel(xModel);
++                        if (sWindowState.isEmpty())
++                            sWindowState = PersistentWindowState::implst_getWindowStateFromConfig(xContext, sModuleName);
++                        PersistentWindowState::implst_setWindowStateOnWindow(xWindow,sWindowState);
++                    }
+                     SolarMutexGuard g;
+                     m_bWindowStateAlreadySet = true;
+                 }
+--- a/vcl/win/window/salframe.cxx
++++ b/vcl/win/window/salframe.cxx
+@@ -1694,10 +1694,13 @@ void WinSalFrame::SetWindowState(const vcl::WindowData* pState)
+     {
+         if( !(nPosSize & (SWP_NOMOVE|SWP_NOSIZE)) )
+         {
+-            aPlacement.rcNormalPosition.left    = nX-nScreenX;
+-            aPlacement.rcNormalPosition.top     = nY-nScreenY;
+-            aPlacement.rcNormalPosition.right   = nX+nWidth-nScreenX;
+-            aPlacement.rcNormalPosition.bottom  = nY+nHeight-nScreenY;
++            // HST Office: the normal position is in workspace coordinates, relative to the work area
++            // (aRect), not to the work area grown by the overlap allowed above: that put the window 10 px
++            // right of and below the requested place
++            aPlacement.rcNormalPosition.left    = nX-aRect.left;
++            aPlacement.rcNormalPosition.top     = nY-aRect.top;
++            aPlacement.rcNormalPosition.right   = nX+nWidth-aRect.left;
++            aPlacement.rcNormalPosition.bottom  = nY+nHeight-aRect.top;
+         }
+         SetWindowPlacement( mhWnd, &aPlacement );
+     }

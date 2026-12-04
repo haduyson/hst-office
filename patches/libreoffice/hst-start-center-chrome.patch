@@ -1,0 +1,1145 @@
+HST Office: the Start Center has no menu bar, and on Windows its top row is the window's title bar.
+
+- The Start Center hides the menu bar of its frame (not on macOS, where the menu bar is the screen's).
+  The menu key (Alt or F10) and an Alt+letter show it again and go on to it as before; it hides
+  again when the focus is back in the Start Center. A document shown in the frame next has its menu
+  bar again.
+- Windows: a top-level window can draw its own title bar in its client area (<vcl/hst/titlebar.hxx>).
+  The frame takes the caption out of the non-client area and asks the window what each point of the
+  top row is: the caption still moves, snaps, maximizes on double-click and opens the system menu,
+  the caption buttons are hit-tested as the system's (Snap Layouts on Windows 11) and reported to UI
+  Automation through WM_GETTITLEBARINFOEX. Window states are saved as with the system caption.
+- The Start Center uses it: a 32 px row at the top of its canvas with Windows 11 style minimize,
+  maximize or restore and close buttons. High contrast, full screen and presentation keep the
+  system caption, as do Linux (the window manager's) and macOS.
+
+--- /dev/null
++++ b/include/vcl/hst/titlebar.hxx
+@@ -0,0 +1,56 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#pragma once
++
++#include <tools/gen.hxx>
++#include <vcl/dllapi.h>
++
++#include <functional>
++
++namespace vcl
++{
++class Window;
++}
++
++/** HST Office: a top-level window that draws its own title bar in its client area. Windows only:
++    the frame takes the caption out of the non-client area and asks the window what each point of
++    the top row is, so moving, double-click, Aero Snap, the system menu and Snap Layouts stay the
++    system's. Elsewhere the system title bar stays. */
++namespace hst::titlebar
++{
++/** What a point of the own title bar is. */
++enum Hit
++{
++    Client = 0, ///< the window's own content (a control)
++    Caption = 1, ///< drags the window, double-click maximizes, right-click opens the system menu
++    MinButton = 2,
++    MaxButton = 3, ///< maximize, or restore when maximized
++    CloseButton = 4,
++};
++
++struct OwnTitleBar
++{
++    /// what the point (pixels of the window given to SetOwnTitleBar) is
++    std::function<Hit(const Point&)> aHitTest;
++    /// the caption button under the pointer and the one held down (Client: none); called on change
++    std::function<void(Hit eHot, Hit ePressed)> aButtons;
++    /// the title row's height and the width of its three caption buttons together, in pixels
++    tools::Long nHeight = 0;
++    tools::Long nButtonsWidth = 0;
++};
++
++/** Switches the frame of rWindow (a window filling a top-level window's client area) to its own
++    title bar, or back to the system's with null. Returns whether the frame draws no system
++    caption now: false off Windows, in full screen and for frames without a sizable caption. */
++VCL_DLLPUBLIC bool SetOwnTitleBar(vcl::Window& rWindow, const OwnTitleBar* pTitleBar);
++
++/** Whether the frame of rWindow is maximized (the maximize button shows restore). */
++VCL_DLLPUBLIC bool IsMaximized(const vcl::Window& rWindow);
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sfx2/inc/startcenter/hststartcenterwindow.hxx
++++ b/sfx2/inc/startcenter/hststartcenterwindow.hxx
+@@ -96,6 +96,13 @@
+     void PostAction(const OUString& rAction, const OUString& rURL, int nIndex,
+                     const tools::Rectangle& rAt = tools::Rectangle());
+     void FocusRegion(int nDelta);
++    /** The menu bar of the Start Center's frame is hidden (not on macOS, where it is the screen's):
++        Alt, F10 or an Alt+letter shows it for one use, and it hides again when the focus is back. */
++    void HideMenuBar();
++    void ShowMenuBar();
++    /** Windows: the window's caption is the canvas's top row, with drawn caption buttons (the
++        system still moves, snaps and maximizes the window); elsewhere the system's. */
++    void UpdateOwnTitleBar();
+     bool SearchHasFocus() const;
+     void FocusSearch();
+ 
+@@ -103,6 +110,7 @@
+     DECL_LINK(SearchActivateHdl, weld::Entry&, bool);
+     DECL_LINK(SearchFocusHdl, weld::Widget&, void);
+     DECL_LINK(PendingActionHdl, void*, void);
++    DECL_LINK(MenuUsedHdl, void*, void);
+ 
+     css::uno::Reference<css::frame::XDispatchProvider> mxDesktop;
+     css::uno::Reference<css::frame::XFrame> mxFrame;
+@@ -123,6 +131,11 @@
+     int mnPendingIndex = -1;
+     tools::Rectangle maPendingAt;
+     ImplSVEvent* mpPendingEvent = nullptr;
++    ImplSVEvent* mpMenuEvent = nullptr;
++    bool mbMenuShown = false; ///< shown by a key: hidden again when the focus is back
++    bool mbOwnTitleBar = false;
++    bool mbUpdatingTitleBar = false; ///< the frame's resize while switching must not switch again
++    tools::Long mnTitleBarHeight = 0; ///< the row's height the frame was given
+     double mfScale = 1.0;
+     /// the search entry's own font, and the share of it shown (below 1 when the Start Center shrinks)
+     std::optional<vcl::Font> moSearchFont;
+--- a/sfx2/qa/cppunit/hststartcenter.cxx
++++ b/sfx2/qa/cppunit/hststartcenter.cxx
+@@ -48,8 +48,10 @@
+ #include <vcl/hst/designtokens.hxx>
+ #include <vcl/hst/drawhelpers.hxx>
+ #include <vcl/hst/scene.hxx>
++#include <vcl/menu.hxx>
+ #include <vcl/scheduler.hxx>
+ #include <vcl/settings.hxx>
++#include <vcl/syswin.hxx>
+ #include <vcl/svapp.hxx>
+ #include <vcl/uitest/uiobject.hxx>
+ #include <vcl/vclevent.hxx>
+@@ -347,6 +349,42 @@
+     std::unique_ptr<UIObject> mxRoot;
+ };
+ 
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testMenuBarHidden)
++{
++    // the Start Center's frame shows no menu bar; the menu key (Alt or F10) shows it with its first
++    // menu highlighted, and it hides again once the focus is back; an Alt+letter of no menu leaves
++    // it hidden
++    openStartCenter();
++    SystemWindow* pSystem = window()->GetSystemWindow();
++    CPPUNIT_ASSERT(pSystem);
++    MenuBar* pMenuBar = pSystem->GetMenuBar();
++    CPPUNIT_ASSERT_MESSAGE("the frame has its menu bar", pMenuBar);
++    // the test's configuration builds the bar without its menus: two, as the Start Center's has
++    if (!pMenuBar->GetItemCount())
++    {
++        pMenuBar->InsertItem(1, u"~File"_ustr);
++        pMenuBar->InsertItem(2, u"~Help"_ustr);
++    }
++    CPPUNIT_ASSERT(!pMenuBar->IsDisplayable());
++
++    canvas()->GrabFocus();
++    Scheduler::ProcessEventsToIdle();
++    key(KEY_MENU);
++    CPPUNIT_ASSERT(pMenuBar->IsDisplayable());
++    CPPUNIT_ASSERT(pMenuBar->IsHighlighted(0));
++    key(KEY_ESCAPE);
++    CPPUNIT_ASSERT(!pMenuBar->IsHighlighted(0));
++    CPPUNIT_ASSERT(!pMenuBar->IsDisplayable());
++
++    vcl::Window* pFocus = Application::GetFocusWindow();
++    CPPUNIT_ASSERT(pFocus);
++    const KeyEvent aAltQ(0, vcl::KeyCode(KEY_Q, false, false, true, false));
++    Application::PostKeyEvent(VclEventId::WindowKeyInput, pFocus, &aAltQ);
++    Application::PostKeyEvent(VclEventId::WindowKeyUp, pFocus, &aAltQ);
++    Scheduler::ProcessEventsToIdle();
++    CPPUNIT_ASSERT(!pMenuBar->IsDisplayable());
++}
++
+ CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testFoldForSearch)
+ {
+     CPPUNIT_ASSERT_EQUAL(u"bao cao tong ket quy 3.docx"_ustr, FoldForSearch(u"Báo cáo tổng kết quý 3.docx"));
+--- a/sfx2/source/startcenter/hststartcentercanvas.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvas.cxx
+@@ -290,7 +290,7 @@
+         return static_cast<tools::Long>(std::ceil(text::LineHeight(Style(rType))));
+     };
+     LayoutInput aIn;
+-    aIn.aSize = GetOutputSizePixel();
++    aIn.aSize = ContentSize();
+     aIn.fScale = fScale;
+     aIn.nBody = height(design::type::Body);
+     aIn.nNav = height(design::type::Nav);
+@@ -346,7 +346,7 @@
+ {
+     // every part shows whole: the left column without scrolling, the centre down to two rows of the
+     // Recent table inside the window, and the one-line texts of the centre without an ellipsis
+-    const Size aSize = GetOutputSizePixel();
++    const Size aSize = ContentSize();
+     if (rLayout.bCompact || rLayout.nLeftContent > aSize.Height() || rLayout.nCentreContent > aSize.Height()
+         || rLayout.aRecentCard.Right() >= aSize.Width())
+         return false;
+@@ -385,9 +385,70 @@
+         aIn.fModeScale = fBaseScale;
+         aLayout = ComputeLayout(aIn);
+     }
++    PlaceBelowTitleBar(aLayout, GetOutputSizePixel(), TitleBarHeight(fBaseScale),
++                       static_cast<tools::Long>(std::lround(CAPTION_BUTTON_WIDTH * fBaseScale)));
+     return aLayout;
+ }
+ 
++tools::Long HstStartCenterCanvas::TitleBarHeight(double fBaseScale) const
++{
++    return mbOwnTitleBar ? static_cast<tools::Long>(std::lround(TITLE_BAR_HEIGHT * fBaseScale)) : 0;
++}
++
++tools::Long HstStartCenterCanvas::OwnTitleBarHeight() const
++{
++    return static_cast<tools::Long>(std::lround(TITLE_BAR_HEIGHT * BaseScale()));
++}
++
++tools::Long HstStartCenterCanvas::CaptionButtonWidth() const
++{
++    return static_cast<tools::Long>(std::lround(CAPTION_BUTTON_WIDTH * BaseScale()));
++}
++
++double HstStartCenterCanvas::BaseScale() const
++{
++    return UiScale(GetDPIScaleFactor(), GetOutDev()->GetDPIX());
++}
++
++Size HstStartCenterCanvas::ContentSize() const
++{
++    const Size aSize = GetOutputSizePixel();
++    return Size(aSize.Width(), std::max<tools::Long>(0, aSize.Height() - TitleBarHeight(mfBaseScale)));
++}
++
++void HstStartCenterCanvas::SetOwnTitleBar(bool bOn)
++{
++    if (mbOwnTitleBar == bOn)
++        return;
++    mbOwnTitleBar = bOn;
++    meHotButton = mePressedButton = ::hst::titlebar::Client;
++    Relayout();
++    Invalidate();
++}
++
++::hst::titlebar::Hit HstStartCenterCanvas::TitleBarHit(const Point& rPos) const
++{
++    namespace tb = ::hst::titlebar;
++    if (!mbOwnTitleBar || !maLayout.aTitleBar.Contains(rPos))
++        return tb::Client;
++    const tb::Hit aButtons[3] = { tb::MinButton, tb::MaxButton, tb::CloseButton };
++    for (int i = 0; i < 3; ++i)
++        if (maLayout.aCaptionButtons[i].Contains(rPos))
++            return aButtons[i];
++    return tb::Caption;
++}
++
++void HstStartCenterCanvas::SetCaptionButtons(::hst::titlebar::Hit eHot, ::hst::titlebar::Hit ePressed)
++{
++    if (meHotButton == eHot && mePressedButton == ePressed)
++        return;
++    meHotButton = eHot;
++    mePressedButton = ePressed;
++    mbSceneValid = false;
++    for (const tools::Rectangle& rButton : maLayout.aCaptionButtons)
++        Invalidate(rButton);
++}
++
+ void HstStartCenterCanvas::Relayout()
+ {
+     const double fBaseScale = UiScale(GetDPIScaleFactor(), GetOutDev()->GetDPIX());
+--- a/sfx2/source/startcenter/hststartcentercanvas.hxx
++++ b/sfx2/source/startcenter/hststartcentercanvas.hxx
+@@ -18,6 +18,7 @@
+ #include <vcl/ctrl.hxx>
+ #include <vcl/hst/designtokens.hxx>
+ #include <vcl/hst/scene.hxx>
++#include <vcl/hst/titlebar.hxx>
+ #include <vcl/timer.hxx>
+ 
+ #include <array>
+@@ -141,6 +142,20 @@
+     void SetSearchWindow(vcl::Window* pSearch);
+     vcl::Window* GetSearchWindow() const { return mxSearchWindow.get(); }
+     bool HasRows(Part eRegion) const;
++
++    /** The own title row (Windows, when the window has no system caption): the top of the canvas
++        becomes the window's caption, with its buttons at the right (painted here, run by the
++        system). */
++    void SetOwnTitleBar(bool bOn);
++    bool HasOwnTitleBar() const { return mbOwnTitleBar; }
++    /** The title row's height and a caption button's width at the window's scale, in pixels. */
++    tools::Long OwnTitleBarHeight() const;
++    tools::Long CaptionButtonWidth() const;
++    /** What a point of the canvas is to the title bar: a caption button, the caption (the row's
++        empty part) or the canvas's own content. */
++    ::hst::titlebar::Hit TitleBarHit(const Point& rPos) const;
++    /** The caption button under the pointer and the one held down, told by the system. */
++    void SetCaptionButtons(::hst::titlebar::Hit eHot, ::hst::titlebar::Hit ePressed);
+     /** An action of an item (accessibility): 0 presses or opens it; for a file 1 pins or unpins it
+         and 2 shows its menu. */
+     void DoAction(const Hit& rHit, int nAction);
+@@ -180,6 +195,11 @@
+     double LeftTextRoom(const Layout& rLayout);
+     /** Whether every part of rLayout shows whole in the window. */
+     bool Fits(const Layout& rLayout);
++    /** The own title row's height at fBaseScale (0 without it), and the canvas below it. */
++    tools::Long TitleBarHeight(double fBaseScale) const;
++    /** The window's own scale (UiScale). */
++    double BaseScale() const;
++    Size ContentSize() const;
+     void UpdateLogoWidth();
+     void UpdatePalette();
+     const ::hst::scene::Image& Icon(int nKind, tools::Long nSize);
+@@ -199,6 +219,8 @@
+     void PaintRecentRow(::hst::scene::Painter& rPainter, int nRow, const DateTime& rNow);
+     void PaintPinnedItem(::hst::scene::Painter& rPainter, int nItem);
+     void PaintFileIcon(::hst::scene::Painter& rPainter, const RecentFile& rFile, const tools::Rectangle& rBox);
++    void AddTitleBar();
++    void PaintCaptionButton(::hst::scene::Painter& rPainter, int nButton);
+     void PaintScrollBar(::hst::scene::Painter& rPainter, const tools::Rectangle& rTrack, int nFirst, int nShown,
+                         int nTotal);
+     bool ShowFocus(const Hit& rHit) const;
+@@ -256,6 +278,9 @@
+     Hit maFocus;
+     bool mbKeyboardFocus = false; ///< show focus rings (the focus moved by keyboard)
+     bool mbSearchFocused = false;
++    bool mbOwnTitleBar = false;
++    ::hst::titlebar::Hit meHotButton = ::hst::titlebar::Client;
++    ::hst::titlebar::Hit mePressedButton = ::hst::titlebar::Client;
+     tools::Long mnLeftScroll = 0;
+     int mnRecentFirst = 0;
+     int mnPinnedFirst = 0;
+--- a/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
+@@ -19,9 +19,12 @@
+ #include <vcl/settings.hxx>
+ #include <vcl/window.hxx>
+ 
++#include <basegfx/point/b2dpoint.hxx>
++#include <basegfx/polygon/b2dpolygon.hxx>
+ #include <o3tl/hash_combine.hxx>
+ 
+ #include <cmath>
++#include <initializer_list>
+ 
+ namespace sfx2::hst::startcenter
+ {
+@@ -160,6 +163,77 @@
+     AddRecent();
+     if (L.bShowRight)
+         AddPinned();
++    AddTitleBar();
++}
++
++void HstStartCenterCanvas::AddTitleBar()
++{
++    // the row itself is the background's; only the caption buttons are drawn on it
++    if (maLayout.aTitleBar.IsEmpty())
++        return;
++    for (int i = 0; i < 3; ++i)
++        maScene.Add(maLayout.aCaptionButtons[i],
++                    [this, i](scene::Painter& rPainter) { PaintCaptionButton(rPainter, i); });
++}
++
++void HstStartCenterCanvas::PaintCaptionButton(scene::Painter& rPainter, int nButton)
++{
++    // the Windows 11 caption buttons: a 10 px glyph of one pixel lines, a light fill under the
++    // pointer, red under the pointer for close
++    namespace tb = ::hst::titlebar;
++    const tools::Rectangle& rBox = maLayout.aCaptionButtons[nButton];
++    const tb::Hit eButton = nButton == 0 ? tb::MinButton : nButton == 1 ? tb::MaxButton : tb::CloseButton;
++    const bool bHot = meHotButton == eButton;
++    const bool bPressed = mePressedButton == eButton;
++    const bool bClose = eButton == tb::CloseButton;
++    Color aGlyph = maPalette.aText;
++    if (bClose && (bHot || bPressed))
++    {
++        rPainter.FillRect(rBox, bPressed ? Color(0xC8, 0x3C, 0x31) : Color(0xC4, 0x2B, 0x1C));
++        aGlyph = COL_WHITE;
++    }
++    else if (bPressed)
++        rPainter.FillRect(rBox, maPalette.aPressed);
++    else if (bHot)
++        rPainter.FillRect(rBox, maPalette.aHover);
++
++    const double fScale = mfBaseScale;
++    const double fLine = std::max(1.0, std::round(fScale));
++    const double fGlyph = std::round(10 * fScale);
++    // centred on whole pixels, the lines on pixel centres
++    const double fX = std::floor(rBox.Left() + (rBox.GetWidth() - fGlyph) / 2) + fLine / 2;
++    const double fY = std::floor(rBox.Top() + (rBox.GetHeight() - fGlyph) / 2) + fLine / 2;
++    const double fSize = fGlyph - fLine;
++    const auto stroke = [&](std::initializer_list<basegfx::B2DPoint> aPoints, bool bClosed) {
++        basegfx::B2DPolygon aPolygon;
++        for (const basegfx::B2DPoint& rPoint : aPoints)
++            aPolygon.append(rPoint);
++        aPolygon.setClosed(bClosed);
++        rPainter.StrokePolygon(aPolygon, aGlyph, fLine);
++    };
++    if (eButton == tb::MinButton)
++    {
++        const double fMid = std::floor(fY + fSize / 2) + fLine / 2;
++        stroke({ { fX, fMid }, { fX + fSize, fMid } }, false);
++    }
++    else if (eButton == tb::MaxButton && tb::IsMaximized(*this))
++    {
++        // restore: a square with a second one behind it, up and to the right
++        const double fBack = std::round(2 * fScale);
++        const double fFront = fSize - fBack;
++        stroke({ { fX, fY + fBack }, { fX + fFront, fY + fBack }, { fX + fFront, fY + fSize }, { fX, fY + fSize } },
++               true);
++        stroke({ { fX + fBack, fY + fBack }, { fX + fBack, fY }, { fX + fSize, fY }, { fX + fSize, fY + fFront },
++                 { fX + fFront, fY + fFront } },
++               false);
++    }
++    else if (eButton == tb::MaxButton)
++        stroke({ { fX, fY }, { fX + fSize, fY }, { fX + fSize, fY + fSize }, { fX, fY + fSize } }, true);
++    else
++    {
++        stroke({ { fX, fY }, { fX + fSize, fY + fSize } }, false);
++        stroke({ { fX + fSize, fY }, { fX, fY + fSize } }, false);
++    }
+ }
+ 
+ void HstStartCenterCanvas::AddLeft()
+--- a/sfx2/source/startcenter/hststartcenterlayout.cxx
++++ b/sfx2/source/startcenter/hststartcenterlayout.cxx
+@@ -10,6 +10,7 @@
+ #include <vcl/hst/designtokens.hxx>
+ 
+ #include <algorithm>
++#include <initializer_list>
+ 
+ namespace sfx2::hst::startcenter
+ {
+@@ -73,6 +74,36 @@
+     return (nInner - L.px(CARD_GAP)) / 2 - 2 * L.px(SOLUTION_PAD);
+ }
+ 
++void PlaceBelowTitleBar(Layout& rLayout, const Size& rSize, tools::Long nTitleBar, tools::Long nButton)
++{
++    rLayout.aSize = rSize;
++    rLayout.aTitleBar = tools::Rectangle();
++    rLayout.aCaptionButtons = {};
++    if (nTitleBar <= 0)
++        return;
++    const auto down = [nTitleBar](tools::Rectangle& rRect) {
++        if (!rRect.IsEmpty())
++            rRect.Move(0, nTitleBar);
++    };
++    for (tools::Rectangle* pRect :
++         { &rLayout.aLeft, &rLayout.aLogo, &rLayout.aSeparator, &rLayout.aSolutionsTitle, &rLayout.aMore,
++           &rLayout.aCentre, &rLayout.aWelcome, &rLayout.aSearch, &rLayout.aSearchIcon, &rLayout.aSearchText,
++           &rLayout.aQuickTitle, &rLayout.aRecentTitle, &rLayout.aRecentCard, &rLayout.aRecentHeader,
++           &rLayout.aRecentBody, &rLayout.aPinnedCard, &rLayout.aPinnedTitle, &rLayout.aPinnedBody })
++        down(*pRect);
++    for (tools::Rectangle& rRect : rLayout.aNav)
++        down(rRect);
++    for (tools::Rectangle& rRect : rLayout.aSolutions)
++        down(rRect);
++    for (tools::Rectangle& rRect : rLayout.aTiles)
++        down(rRect);
++    rLayout.aTitleBar = tools::Rectangle(Point(0, 0), Size(rSize.Width(), nTitleBar));
++    // close at the right edge, then maximize, then minimize
++    for (int i = 0; i < 3; ++i)
++        rLayout.aCaptionButtons[2 - i]
++            = tools::Rectangle(Point(rSize.Width() - (i + 1) * nButton, 0), Size(nButton, nTitleBar));
++}
++
+ Layout ComputeLayout(const LayoutInput& rIn)
+ {
+     Layout L;
+--- a/sfx2/source/startcenter/hststartcenterlayout.hxx
++++ b/sfx2/source/startcenter/hststartcenterlayout.hxx
+@@ -77,6 +77,10 @@
+ struct Layout
+ {
+     Size aSize;
++    /** The own title row at the top (Windows, menu bar hidden): the window's caption, with its
++        minimize, maximize and close buttons at the right. Empty without it. */
++    tools::Rectangle aTitleBar;
++    std::array<tools::Rectangle, 3> aCaptionButtons; ///< minimize, maximize or restore, close
+     double fScale = 1.0;
+     bool bCompact = false; ///< a narrow window: the menu shows glyphs only, no HASON TECH block
+     bool bShowRight = true; ///< a wide enough window for the Pinned card
+@@ -143,6 +147,12 @@
+ };
+ 
+ Layout ComputeLayout(const LayoutInput& rIn);
++/** Puts rLayout (laid out for a canvas nTitleBar pixels lower) below a title row of that height at
++    the top of a canvas of rSize; nButton: the width of a caption button. */
++void PlaceBelowTitleBar(Layout& rLayout, const Size& rSize, tools::Long nTitleBar, tools::Long nButton);
++/** The own title row's height and the width of one caption button, in layout pixels. */
++constexpr double TITLE_BAR_HEIGHT = 32;
++constexpr double CAPTION_BUTTON_WIDTH = 46;
+ /** The scale of the layout: the UI scale factor, or the display's DPI against 96 when that is larger.
+     The type is in points, so it grows with the DPI (Windows at 125 % keeps the UI factor at 1 while
+     the text grows by a quarter): the columns grow with it, and the text keeps fitting them. */
+--- a/sfx2/source/startcenter/hststartcenterwindow.cxx
++++ b/sfx2/source/startcenter/hststartcenterwindow.cxx
+@@ -34,6 +34,8 @@
+ #include <vcl/event.hxx>
+ #include <vcl/InterimItemWindow.hxx>
+ #include <vcl/hst/designtokens.hxx>
++#include <vcl/hst/titlebar.hxx>
++#include <vcl/syswin.hxx>
+ #include <vcl/menu.hxx>
+ #include <vcl/settings.hxx>
+ #include <i18nlangtag/languagetag.hxx>
+@@ -262,7 +264,12 @@
+ void StartCenterActions::FocusSearch() { mrWindow.FocusSearch(); }
+ 
+ 
+-void StartCenterActions::LayoutChanged() { mrWindow.PlaceChildren(); }
++void StartCenterActions::LayoutChanged()
++{
++    mrWindow.PlaceChildren();
++    // the row's size follows the window's scale, and high contrast keeps the system's caption
++    mrWindow.UpdateOwnTitleBar();
++}
+ }
+ 
+ HstStartCenterWindow::HstStartCenterWindow(vcl::Window* pParent)
+@@ -306,6 +313,20 @@
+         Application::RemoveUserEvent(mpPendingEvent);
+         mpPendingEvent = nullptr;
+     }
++    if (mpMenuEvent)
++    {
++        Application::RemoveUserEvent(mpMenuEvent);
++        mpMenuEvent = nullptr;
++    }
++    // a document shown in the frame next has its menu bar and the system's caption
++#ifndef MACOSX
++    if (SystemWindow* pSystem = mxFrame.is() ? GetSystemWindow() : nullptr)
++        if (MenuBar* pMenuBar = pSystem->GetMenuBar())
++            pMenuBar->SetDisplayable(true);
++#endif
++    if (mbOwnTitleBar)
++        ::hst::titlebar::SetOwnTitleBar(*this, nullptr);
++    mbOwnTitleBar = false;
+     if (mxDropTarget.is() && mxDropListener.is())
+     {
+         try
+@@ -419,6 +440,91 @@
+     vcl::Window::Resize();
+     if (mxCanvas)
+         mxCanvas->SetPosSizePixel(Point(0, 0), GetOutputSizePixel());
++    // the frame's layout manager may have shown the menu bar again (a new one for the frame)
++    if (mxFrame.is() && !mbMenuShown)
++        HideMenuBar();
++}
++
++void HstStartCenterWindow::HideMenuBar()
++{
++#ifndef MACOSX
++    SystemWindow* pSystem = GetSystemWindow();
++    MenuBar* pMenuBar = pSystem ? pSystem->GetMenuBar() : nullptr;
++    mbMenuShown = false;
++    if (pMenuBar && pMenuBar->IsDisplayable())
++        pMenuBar->SetDisplayable(false);
++#endif
++}
++
++void HstStartCenterWindow::ShowMenuBar()
++{
++    SystemWindow* pSystem = GetSystemWindow();
++    MenuBar* pMenuBar = pSystem ? pSystem->GetMenuBar() : nullptr;
++    // an empty menu bar has nothing to show (and nothing for the key to highlight)
++    if (!pMenuBar || pMenuBar->IsDisplayable() || !pMenuBar->GetItemCount())
++        return;
++    mbMenuShown = true;
++    pMenuBar->SetDisplayable(true);
++    // once the key went on to the menu bar: hidden again unless it took the focus (an Alt+letter
++    // that is no menu's)
++    if (!mpMenuEvent)
++        mpMenuEvent = Application::PostUserEvent(LINK(this, HstStartCenterWindow, MenuUsedHdl));
++}
++
++IMPL_LINK_NOARG(HstStartCenterWindow, MenuUsedHdl, void*, void)
++{
++    mpMenuEvent = nullptr;
++    SystemWindow* pSystem = GetSystemWindow();
++    MenuBar* pMenuBar = pSystem ? pSystem->GetMenuBar() : nullptr;
++    if (!mbMenuShown || !pMenuBar)
++        return;
++    // in use: it has the focus, an item is highlighted or one of its menus is open
++    vcl::Window* pMenuWindow = pMenuBar->GetWindow();
++    bool bInUse = (pMenuWindow && pMenuWindow->HasChildPathFocus()) || PopupMenu::GetActivePopupMenu();
++    for (sal_uInt16 i = 0; !bInUse && i < pMenuBar->GetItemCount(); ++i)
++        bInUse = pMenuBar->IsHighlighted(i);
++    if (!bInUse)
++        HideMenuBar();
++}
++
++void HstStartCenterWindow::UpdateOwnTitleBar()
++{
++#ifdef _WIN32
++    if (!mxCanvas || !mxFrame.is() || mbUpdatingTitleBar)
++        return;
++    // the canvas fills the top-level window: in high contrast the system's colours are wanted
++    const bool bWanted = !GetSettings().GetStyleSettings().GetHighContrastMode();
++    if (!bWanted)
++    {
++        if (mbOwnTitleBar)
++            ::hst::titlebar::SetOwnTitleBar(*this, nullptr);
++        mbOwnTitleBar = false;
++        mnTitleBarHeight = 0;
++        mxCanvas->SetOwnTitleBar(false);
++        return;
++    }
++    const tools::Long nHeight = mxCanvas->OwnTitleBarHeight();
++    if (mbOwnTitleBar && nHeight == mnTitleBarHeight)
++        return;
++    ::hst::titlebar::OwnTitleBar aTitleBar;
++    VclPtr<HstStartCenterCanvas> xCanvas(mxCanvas);
++    aTitleBar.aHitTest = [xCanvas](const Point& rPos) {
++        // the canvas covers this window from its top left corner
++        return xCanvas->isDisposed() ? ::hst::titlebar::Client : xCanvas->TitleBarHit(rPos);
++    };
++    aTitleBar.aButtons = [xCanvas](::hst::titlebar::Hit eHot, ::hst::titlebar::Hit ePressed) {
++        if (!xCanvas->isDisposed())
++            xCanvas->SetCaptionButtons(eHot, ePressed);
++    };
++    aTitleBar.nHeight = nHeight;
++    aTitleBar.nButtonsWidth = 3 * mxCanvas->CaptionButtonWidth();
++    // the frame first: where it keeps the system caption the canvas lays out once
++    mbUpdatingTitleBar = true;
++    mbOwnTitleBar = ::hst::titlebar::SetOwnTitleBar(*this, &aTitleBar);
++    mnTitleBarHeight = mbOwnTitleBar ? nHeight : 0;
++    mxCanvas->SetOwnTitleBar(mbOwnTitleBar);
++    mbUpdatingTitleBar = false;
++#endif
+ }
+ 
+ void HstStartCenterWindow::PlaceChildren()
+@@ -530,6 +636,9 @@
+     uno::Reference<frame::XFramesSupplier> xFrames(mxDesktop, uno::UNO_QUERY);
+     if (xFrames.is())
+         xFrames->setActiveFrame(mxFrame);
++    // the menu bar was created for the frame just before (BackingComp::attachFrame)
++    HideMenuBar();
++    UpdateOwnTitleBar();
+ }
+ 
+ void HstStartCenterWindow::Dispatch(const OUString& rURL, const OUString& rTarget, bool bViaFrame,
+@@ -762,9 +871,20 @@
+ 
+ bool HstStartCenterWindow::PreNotify(NotifyEvent& rNEvt)
+ {
++    // the focus is back from the menu bar shown by a key: it hides again
++    if (rNEvt.GetType() == NotifyEventType::GETFOCUS && mbMenuShown && !mpMenuEvent)
++        mpMenuEvent = Application::PostUserEvent(LINK(this, HstStartCenterWindow, MenuUsedHdl));
+     if (rNEvt.GetType() == NotifyEventType::KEYINPUT && mxCanvas)
+     {
+         const vcl::KeyCode& rKey = rNEvt.GetKeyEvent()->GetKeyCode();
++        // Alt (Windows), F10 or Alt+letter: the hidden menu bar shows, and the key goes on to it
++        // through the system window, as when it is always shown
++        const sal_uInt16 nCode = rKey.GetCode();
++        const bool bMenuKey = !rKey.IsShift() && !rKey.IsMod1()
++                              && (nCode == KEY_MENU || (nCode == KEY_F10 && !rKey.IsMod2())
++                                  || (rKey.IsMod2() && nCode >= KEY_A && nCode <= KEY_Z));
++        if (bMenuKey && !mbMenuShown)
++            ShowMenuBar();
+         if (rKey.GetCode() == KEY_F6 && !rKey.IsMod1() && !rKey.IsMod2())
+         {
+             FocusRegion(rKey.IsShift() ? -1 : 1);
+--- a/vcl/Library_vcl.mk
++++ b/vcl/Library_vcl.mk
+@@ -380,6 +380,7 @@
+     vcl/source/gdi/hstprinterstatusquery \
+     vcl/source/hst/designtokens \
+     vcl/source/hst/drawhelpers \
++    vcl/source/hst/titlebar \
+     vcl/source/hst/coat/coat \
+     vcl/source/hst/coat/coat-buttons \
+     vcl/source/hst/coat/coat-fields \
+--- a/vcl/Library_vclplug_win.mk
++++ b/vcl/Library_vclplug_win.mk
+@@ -110,6 +110,7 @@
+     vcl/win/gdi/DWriteTextRenderer \
+     vcl/win/window/keynames \
+     vcl/win/window/salframe \
++    vcl/win/window/hst-own-titlebar \
+     vcl/win/window/salmenu \
+     vcl/win/window/salobj \
+     $(if $(filter SKIA,$(BUILD_TYPE)), \
+--- a/vcl/inc/salframe.hxx
++++ b/vcl/inc/salframe.hxx
+@@ -26,6 +26,8 @@
+ #include <vcl/help.hxx>
+ #include <o3tl/typed_flags_set.hxx>
+ 
++#include <functional>
++
+ #include <vcl/window.hxx>
+     // complete vcl::Window for SalFrame::CallCallback under -fsanitize=function
+ 
+@@ -331,6 +333,18 @@
+ 
+     virtual void  SetTaskBarProgress(int /*nCurrentProgress*/) {}
+     virtual void  SetTaskBarState(VclTaskBarStates /*eTaskBarState*/) {}
++
++    /** HST Office: the window draws its own title bar in the client area (include/vcl/hst/titlebar.hxx;
++        Windows: vcl/win/window/hst-own-titlebar.cxx). Returns whether the platform does it; the default
++        keeps the system title bar. */
++    virtual bool  HstSetOwnTitleBar(bool /*bOn*/) { return false; }
++    /// HST Office: the own title bar's part (hst::titlebar::Hit) at a client point
++    std::function<int(tools::Long, tools::Long)> m_aHstTitleBarHitTest;
++    /// HST Office: the caption button under the pointer and the pressed one (hst::titlebar::Hit)
++    std::function<void(int, int)> m_aHstTitleBarButtons;
++    /// HST Office: height of the own title row and width of its caption buttons, in client pixels
++    tools::Long m_nHstTitleBarHeight = 0;
++    tools::Long m_nHstCaptionButtonsWidth = 0;
+ };
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/vcl/inc/win/salframe.h
++++ b/vcl/inc/win/salframe.h
+@@ -83,6 +83,10 @@
+     sal_Int32               mnDisplay;              // Display used for Fullscreen, 0 is primary monitor
+     bool                    mbPropertiesStored;     // has values stored in the window property store
+     POINT                   maFirstPanGesturePt;    // has value stores the start point of the panning gesture
++    // HST Office: own title bar (vcl/win/window/hst-own-titlebar.cxx)
++    bool                    mbHstOwnTitleBar = false; // the caption is drawn by vcl in the client area
++    int                     mnHstHotButton = 0;     // caption button under the pointer (hst::titlebar::Hit)
++    int                     mnHstPressedButton = 0; // caption button pressed with the left mouse button
+ 
+     void updateScreenNumber();
+ 
+@@ -99,6 +103,7 @@
+     virtual void                SetTitle( const OUString& rTitle ) override;
+     virtual void                SetIcon( sal_uInt16 nIcon ) override;
+     virtual void                SetTabGroupMember( bool bMember ) override;
++    virtual bool                HstSetOwnTitleBar( bool bOn ) override;
+     virtual void                SetMenu( SalMenu* pSalMenu ) override;
+     virtual void                SetExtendedFrameStyle( SalExtStyle nExtStyle ) override;
+     virtual void                Show( bool bVisible, bool bNoActivate = false ) override;
+--- /dev/null
++++ b/vcl/source/hst/titlebar.cxx
+@@ -0,0 +1,59 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#include <vcl/hst/titlebar.hxx>
++
++#include <salframe.hxx>
++#include <vcl/window.hxx>
++#include <vcl/windowstate.hxx>
++
++namespace hst::titlebar
++{
++bool SetOwnTitleBar(vcl::Window& rWindow, const OwnTitleBar* pTitleBar)
++{
++    SalFrame* pFrame = rWindow.ImplGetFrame();
++    if (!pFrame)
++        return false;
++    if (!pTitleBar)
++    {
++        pFrame->HstSetOwnTitleBar(false);
++        pFrame->m_aHstTitleBarHitTest = nullptr;
++        pFrame->m_aHstTitleBarButtons = nullptr;
++        pFrame->m_nHstTitleBarHeight = pFrame->m_nHstCaptionButtonsWidth = 0;
++        return false;
++    }
++    // the frame asks in its client pixels; the window may sit below a part of the frame (a menu bar)
++    VclPtr<vcl::Window> xWindow(&rWindow);
++    pFrame->m_aHstTitleBarHitTest = [xWindow, aHitTest = pTitleBar->aHitTest](tools::Long nX,
++                                                                              tools::Long nY) {
++        if (xWindow->isDisposed() || !aHitTest)
++            return static_cast<int>(Client);
++        const Point aPos(nX - xWindow->GetOutDev()->GetOutOffXPixel(),
++                         nY - xWindow->GetOutDev()->GetOutOffYPixel());
++        if (!tools::Rectangle(Point(), xWindow->GetOutputSizePixel()).Contains(aPos))
++            return static_cast<int>(Client);
++        return static_cast<int>(aHitTest(aPos));
++    };
++    pFrame->m_aHstTitleBarButtons = [xWindow, aButtons = pTitleBar->aButtons](int nHot, int nPressed) {
++        if (!xWindow->isDisposed() && aButtons)
++            aButtons(static_cast<Hit>(nHot), static_cast<Hit>(nPressed));
++    };
++    pFrame->m_nHstTitleBarHeight = pTitleBar->nHeight;
++    pFrame->m_nHstCaptionButtonsWidth = pTitleBar->nButtonsWidth;
++    return pFrame->HstSetOwnTitleBar(true);
++}
++
++bool IsMaximized(const vcl::Window& rWindow)
++{
++    SalFrame* pFrame = rWindow.ImplGetFrame();
++    vcl::WindowData aState;
++    return pFrame && pFrame->GetWindowState(&aState)
++           && (aState.state() & vcl::WindowState::Maximized);
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/vcl/win/window/hst-own-titlebar.cxx
+@@ -0,0 +1,287 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++// HST Office: the Windows part of the own title bar (include/vcl/hst/titlebar.hxx; the window that
++// asked for it draws the row and its buttons).
++// The caption is taken out of the non-client area (WM_NCCALCSIZE); everything else stays native through
++// hit testing: drag, double-click, Aero Snap and the system menu answer HTCAPTION, the buttons answer
++// HTMINBUTTON/HTMAXBUTTON/HTCLOSE (Windows 11 opens Snap Layouts for HTMAXBUTTON), the top edge HTTOP*.
++// Button presses never reach DefWindowProc, which would paint classic buttons; the frame tracks hover and
++// press, tells vcl to paint them and runs the system command. WM_GETTITLEBARINFOEX reports the real
++// rectangles, so UI Automation exposes the title bar and its buttons.
++
++#include <sal/config.h>
++
++#include <win/svsys.h>
++#include <dwmapi.h>
++#include <shellapi.h>
++
++#include <vcl/hst/titlebar.hxx>
++#include <win/saldata.hxx>
++#include <win/salframe.h>
++
++#include <initializer_list>
++
++namespace
++{
++using namespace hst::titlebar;
++
++/// The signed screen coordinates of a mouse message (as GET_X_LPARAM and GET_Y_LPARAM give them;
++/// their header clashes with vcl's win/wincomp.hxx)
++POINT PointOf(LPARAM lParam)
++{
++    return POINT{ static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam)) };
++}
++
++/// Thickness of the sizing frame: also how far a maximized window reaches beyond the monitor.
++int FrameHeight() { return GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER); }
++int FrameWidth() { return GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER); }
++
++/// The top sizing edge of a restored window: the first rows of the client area.
++bool OnTopEdge(LONG nY) { return nY >= 0 && nY < GetSystemMetrics(SM_CYFRAME); }
++
++bool IsButton(WPARAM nCode) { return nCode == HTMINBUTTON || nCode == HTMAXBUTTON || nCode == HTCLOSE; }
++
++int ButtonOfCode(WPARAM nCode)
++{
++    switch (nCode)
++    {
++        case HTMINBUTTON: return MinButton;
++        case HTMAXBUTTON: return MaxButton;
++        case HTCLOSE: return CloseButton;
++        default: return Client;
++    }
++}
++
++/// A maximized window leaves one pixel to an auto-hide taskbar of its monitor, or it could not appear.
++void LeaveRoomForAutoHideTaskbar(HWND hWnd, RECT& rClient)
++{
++    APPBARDATA aState{ sizeof(APPBARDATA) };
++    if (!(SHAppBarMessage(ABM_GETSTATE, &aState) & ABS_AUTOHIDE))
++        return;
++    MONITORINFO aMonitor{ sizeof(MONITORINFO) };
++    if (!GetMonitorInfoW(MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &aMonitor))
++        return;
++    for (UINT nEdge : { ABE_BOTTOM, ABE_TOP, ABE_LEFT, ABE_RIGHT })
++    {
++        APPBARDATA aBar{ sizeof(APPBARDATA) };
++        aBar.uEdge = nEdge;
++        aBar.rc = aMonitor.rcMonitor;
++        if (!SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &aBar))
++            continue;
++        if (nEdge == ABE_BOTTOM) rClient.bottom -= 1;
++        else if (nEdge == ABE_TOP) rClient.top += 1;
++        else if (nEdge == ABE_LEFT) rClient.left += 1;
++        else rClient.right -= 1;
++    }
++}
++
++/// vcl's answer for a client point; vcl is entered with the solar mutex, like every other message.
++int AskVcl(const WinSalFrame& rFrame, POINT aClient)
++{
++    if (!rFrame.m_aHstTitleBarHitTest)
++        return Client;
++    ImplSalYieldMutexAcquireWithWait();
++    const int nHit = rFrame.m_aHstTitleBarHitTest(aClient.x, aClient.y);
++    ImplSalYieldMutexRelease();
++    return nHit;
++}
++
++void SetButtons(WinSalFrame& rFrame, int nHot, int nPressed)
++{
++    if (rFrame.mnHstHotButton == nHot && rFrame.mnHstPressedButton == nPressed)
++        return;
++    rFrame.mnHstHotButton = nHot;
++    rFrame.mnHstPressedButton = nPressed;
++    if (!rFrame.m_aHstTitleBarButtons)
++        return;
++    ImplSalYieldMutexAcquireWithWait();
++    rFrame.m_aHstTitleBarButtons(nHot, nPressed);
++    ImplSalYieldMutexRelease();
++}
++
++LRESULT HitTest(WinSalFrame& rFrame, HWND hWnd, WPARAM wParam, LPARAM lParam)
++{
++    // the side and bottom sizing borders are still non-client
++    LRESULT nDefault = DefWindowProcW(hWnd, WM_NCHITTEST, wParam, lParam);
++    POINT aPoint = PointOf(lParam);
++    ScreenToClient(hWnd, &aPoint);
++    const bool bTopEdge = !IsZoomed(hWnd) && OnTopEdge(aPoint.y);
++    if (nDefault == HTLEFT && bTopEdge)
++        return HTTOPLEFT;
++    if (nDefault == HTRIGHT && bTopEdge)
++        return HTTOPRIGHT;
++    if (nDefault != HTCLIENT)
++        return nDefault;
++    if (bTopEdge)
++    {
++        RECT aClient;
++        GetClientRect(hWnd, &aClient);
++        if (aPoint.x < FrameWidth())
++            return HTTOPLEFT;
++        if (aPoint.x >= aClient.right - FrameWidth())
++            return HTTOPRIGHT;
++        return HTTOP;
++    }
++    switch (AskVcl(rFrame, aPoint))
++    {
++        case Caption: return HTCAPTION;
++        case MinButton: return HTMINBUTTON;
++        case MaxButton: return HTMAXBUTTON;
++        case CloseButton: return HTCLOSE;
++        default: return HTCLIENT;
++    }
++}
++
++void RunButton(HWND hWnd, int nButton)
++{
++    WPARAM nCommand = SC_CLOSE;
++    if (nButton == MinButton)
++        nCommand = SC_MINIMIZE;
++    else if (nButton == MaxButton)
++        nCommand = IsZoomed(hWnd) ? SC_RESTORE : SC_MAXIMIZE;
++    PostMessageW(hWnd, WM_SYSCOMMAND, nCommand, 0);
++}
++
++void FillTitleBarInfo(const WinSalFrame& rFrame, HWND hWnd, TITLEBARINFOEX& rInfo)
++{
++    RECT aClient;
++    GetClientRect(hWnd, &aClient);
++    POINT aOrigin{ 0, 0 };
++    ClientToScreen(hWnd, &aOrigin);
++    const LONG nRight = aOrigin.x + aClient.right;
++    const LONG nBottom = aOrigin.y + static_cast<LONG>(rFrame.m_nHstTitleBarHeight);
++    const LONG nButton = static_cast<LONG>(rFrame.m_nHstCaptionButtonsWidth / 3);
++    rInfo.rcTitleBar = { aOrigin.x, aOrigin.y, nRight, nBottom };
++    rInfo.rgstate[0] = STATE_SYSTEM_FOCUSABLE;
++    rInfo.rgstate[1] = rInfo.rgstate[4] = STATE_SYSTEM_INVISIBLE; // reserved, help
++    rInfo.rgrect[1] = rInfo.rgrect[4] = RECT{ 0, 0, 0, 0 };
++    const int aButtons[] = { 5, 3, 2 }; // close, maximize, minimize from the right
++    for (int i = 0; i < 3; ++i)
++    {
++        const int nIndex = aButtons[i];
++        rInfo.rgrect[nIndex] = { nRight - (i + 1) * nButton, aOrigin.y, nRight - i * nButton, nBottom };
++        const int nButtonHit = nIndex == 5 ? CloseButton : nIndex == 3 ? MaxButton : MinButton;
++        rInfo.rgstate[nIndex] = rFrame.mnHstPressedButton == nButtonHit ? STATE_SYSTEM_PRESSED
++                                : rFrame.mnHstHotButton == nButtonHit   ? STATE_SYSTEM_HOTTRACKED
++                                                                        : 0;
++    }
++}
++}
++
++bool WinSalFrame::HstSetOwnTitleBar(bool bOn)
++{
++    const DWORD nStyle = GetWindowStyle(mhWnd);
++    if (bOn && (isFullScreen() || mbPresentation || !(nStyle & WS_CAPTION) || !(nStyle & WS_THICKFRAME)))
++        bOn = false;
++    if (bOn == mbHstOwnTitleBar)
++        return bOn;
++    mbHstOwnTitleBar = bOn;
++    mnHstHotButton = mnHstPressedButton = 0;
++    // a one-pixel frame extension keeps the system shadow (and on Windows 10 the top border) of the window
++    const MARGINS aMargins{ 0, 0, bOn ? 1 : 0, 0 };
++    DwmExtendFrameIntoClientArea(mhWnd, &aMargins);
++    SetWindowPos(mhWnd, nullptr, 0, 0, 0, 0,
++                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
++    return bOn;
++}
++
++/// Window rectangle for a client rectangle, like AdjustWindowRectEx, without the caption when the frame
++/// draws its own title bar (the client then starts at the window's top edge).
++void ImplHstAdjustWindowRect(const WinSalFrame* pFrame, RECT* pRect)
++{
++    const LONG nTop = pRect->top;
++    AdjustWindowRectEx(pRect, GetWindowStyle(pFrame->mhWnd), FALSE, GetWindowExStyle(pFrame->mhWnd));
++    if (pFrame->mbHstOwnTitleBar && !pFrame->isFullScreen())
++        pRect->top = nTop;
++}
++
++/// How much lower the client would start with the system caption: window states are kept in those terms.
++tools::Long ImplHstWindowStateShift(const WinSalFrame* pFrame)
++{
++    if (!pFrame->mbHstOwnTitleBar || pFrame->isFullScreen() || IsIconic(pFrame->mhWnd))
++        return 0;
++    RECT aDeco{ 0, 0, 0, 0 };
++    AdjustWindowRectEx(&aDeco, GetWindowStyle(pFrame->mhWnd), FALSE, GetWindowExStyle(pFrame->mhWnd));
++    return tools::Long(-aDeco.top) - tools::Long(pFrame->GetUnmirroredGeometry().topDecoration());
++}
++
++/// The messages of the own title bar; true when handled (rResult is the answer).
++bool ImplHstTitleBarProc(HWND hWnd, UINT nMsg, WPARAM wParam, LPARAM lParam, LRESULT& rResult)
++{
++    WinSalFrame* pFrame = GetWindowPtr(hWnd);
++    if (!pFrame || !pFrame->mbHstOwnTitleBar || pFrame->isFullScreen())
++        return false;
++    switch (nMsg)
++    {
++        case WM_NCCALCSIZE:
++        {
++            if (!wParam)
++                return false;
++            RECT& rClient = reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam)->rgrc[0];
++            const LONG nTop = rClient.top;
++            rResult = DefWindowProcW(hWnd, nMsg, wParam, lParam);
++            rClient.top = nTop;
++            if (IsZoomed(hWnd))
++            {
++                rClient.top += FrameHeight(); // not off-screen: the frame reaches beyond the monitor
++                LeaveRoomForAutoHideTaskbar(hWnd, rClient);
++            }
++            return true;
++        }
++        case WM_NCHITTEST:
++            rResult = HitTest(*pFrame, hWnd, wParam, lParam);
++            return true;
++        case WM_NCMOUSEMOVE:
++        {
++            const int nHot = IsButton(wParam) ? ButtonOfCode(wParam) : Client;
++            SetButtons(*pFrame, nHot, pFrame->mnHstPressedButton); // a press lasts until the button is released
++            if (nHot != Client)
++            {
++                TRACKMOUSEEVENT aTrack{ sizeof(TRACKMOUSEEVENT), TME_LEAVE | TME_NONCLIENT, hWnd, 0 };
++                TrackMouseEvent(&aTrack);
++            }
++            return false; // vcl still learns that the pointer left its client area
++        }
++        case WM_NCMOUSELEAVE:
++        case WM_MOUSEMOVE:
++        case WM_LBUTTONUP:
++            SetButtons(*pFrame, Client, Client);
++            return false;
++        case WM_NCLBUTTONDOWN:
++        case WM_NCLBUTTONDBLCLK:
++            if (!IsButton(wParam))
++                return false;
++            SetButtons(*pFrame, ButtonOfCode(wParam), ButtonOfCode(wParam));
++            rResult = 0;
++            return true;
++        case WM_NCLBUTTONUP:
++        {
++            const int nPressed = pFrame->mnHstPressedButton;
++            SetButtons(*pFrame, IsButton(wParam) ? ButtonOfCode(wParam) : Client, Client);
++            if (!IsButton(wParam))
++                return false;
++            if (nPressed == ButtonOfCode(wParam))
++                RunButton(hWnd, nPressed);
++            rResult = 0;
++            return true;
++        }
++        case WM_GETTITLEBARINFOEX:
++        {
++            auto* pInfo = reinterpret_cast<TITLEBARINFOEX*>(lParam);
++            if (!pInfo || pInfo->cbSize < sizeof(TITLEBARINFOEX) || pFrame->m_nHstTitleBarHeight <= 0)
++                return false;
++            FillTitleBarInfo(*pFrame, hWnd, *pInfo);
++            rResult = 0;
++            return true;
++        }
++        default:
++            return false;
++    }
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/vcl/win/window/salframe.cxx
++++ b/vcl/win/window/salframe.cxx
+@@ -754,6 +754,11 @@
+     return nScrChars;
+ }
+ 
++// HST Office: own title bar (hst-own-titlebar.cxx)
++void ImplHstAdjustWindowRect(const WinSalFrame* pFrame, RECT* pRect);
++bool ImplHstTitleBarProc(HWND hWnd, UINT nMsg, WPARAM wParam, LPARAM lParam, LRESULT& rResult);
++tools::Long ImplHstWindowStateShift(const WinSalFrame* pFrame);
++
+ static void ImplSalAddBorder( const WinSalFrame* pFrame, int& width, int& height )
+ {
+     // transform client size into window size
+@@ -762,8 +767,7 @@
+     aWinRect.right  = width-1;
+     aWinRect.top    = 0;
+     aWinRect.bottom = height-1;
+-    AdjustWindowRectEx( &aWinRect, GetWindowStyle( pFrame->mhWnd ),
+-                        FALSE,     GetWindowExStyle( pFrame->mhWnd ) );
++    ImplHstAdjustWindowRect( pFrame, &aWinRect ); // HST Office: no caption with the own title bar
+     width  = aWinRect.right - aWinRect.left + 1;
+     height = aWinRect.bottom - aWinRect.top + 1;
+ }
+@@ -1252,8 +1256,7 @@
+     aWinRect.right  = static_cast<int>(nWidth)-1;
+     aWinRect.top    = 0;
+     aWinRect.bottom = static_cast<int>(nHeight)-1;
+-    AdjustWindowRectEx( &aWinRect, GetWindowStyle( mhWnd ),
+-                        FALSE,     GetWindowExStyle( mhWnd ) );
++    ImplHstAdjustWindowRect( this, &aWinRect ); // HST Office: no caption with the own title bar
+     nWidth  = aWinRect.right - aWinRect.left + 1;
+     nHeight = aWinRect.bottom - aWinRect.top + 1;
+ 
+@@ -1709,6 +1712,13 @@
+ bool WinSalFrame::GetWindowState(vcl::WindowData* pState)
+ {
+     pState->setPosSize(maGeometry.posSize());
++    // HST Office: the state is saved as if the system caption were there (SetWindowState adds it
++    // back), so a window that had its own title bar never moves or grows at the next start
++    if (const tools::Long nShift = ImplHstWindowStateShift(this); nShift > 0)
++    {
++        pState->setY(pState->y() + nShift);
++        pState->setHeight(pState->height() - nShift);
++    }
+     pState->setState(m_eState);
+     pState->setMask(vcl::WindowDataMask::PosSizeState);
+     return true;
+@@ -5908,6 +5918,19 @@
+         return 0;
+     }
+ 
++    // HST Office: the own title bar answers the non-client messages it changes (hst-own-titlebar.cxx)
++    if ( LRESULT nHstResult = 0; ImplHstTitleBarProc( hWnd, nMsg, wParam, lParam, nHstResult ) )
++    {
++        if ( nMsg == WM_NCLBUTTONDOWN )
++        {
++            ImplSalYieldMutexAcquireWithWait();
++            ImplCallClosePopupsHdl( hWnd );   // a caption button closes popups like the system one
++            ImplSalYieldMutexRelease();
++        }
++        rDef = false;
++        return nHstResult;
++    }
++
+     switch( nMsg )
+     {
+         case WM_GESTURE:

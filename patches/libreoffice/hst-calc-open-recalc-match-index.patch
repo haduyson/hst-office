@@ -1,0 +1,581 @@
+Calc: MATCH(x; range; 0), VLOOKUP, XLOOKUP and XMATCH with an exact match, written once per row, no longer scan
+the range they look up in once per formula while a document is recalculated in full.
+
+After hst-calc-open-recalc-speed.patch, more than half of what was left of the load of a 5.7 MB .xlsx without stored
+formula results (75 000 rows of INDEX(...;MATCH(A2;DanhMuc!$A$2:$A$5001;0)) and VLOOKUP(A2;DanhMuc!$A$2:$C$5001;3;0))
+was those two columns: every formula compared its value with the cells of the range until the first equal one
+(ScQueryCellIteratorDirect), and MATCH is never calculated in threads (ScTokenArray::CheckForThreading), so its
+column ran on one core. ScLookupCache does not help: it remembers a result per row of the asking cell.
+
+This patch reuses the index of hst-calc-open-recalc-speed.patch (sc/source/core/hst/hstequalmatchindex.cxx):
+- sc::hst::ProposeEqualLookupRows gives the rows of the range that can hold a cell equal to the value searched
+  for, in ascending order: a superset of the rows the query can accept (numbers by a window wider than
+  rtl::math::approxEqual, everything else by the identity of the pooled, case-insensitive string the evaluator
+  compares by). ScInterpreter::LookupQueryWithCache then runs lcl_LookupQuery() itself, with the same parameters, on
+  a range of each proposed row in turn; the first row it accepts is the row its scan of the whole range finds first,
+  and when it accepts none the scan finds none. The comparison is not re-implemented, so text in either case,
+  numbers and numbers stored as text, errors, booleans and empty cells are decided by the code that decided them
+  before.
+- Served: one "equal to" value (a number, or a text matched as a whole cell) looked up forwards in one column of at
+  least 256 rows, by a formula of a group of at least 10. Not served, hence scanned as before: wildcards and regular
+  expressions (a text with their characters when the document enables them), "search criteria must apply to whole
+  cells" switched off, an empty search text, approximate matches and binary search modes, searching backwards,
+  HLOOKUP and ranges of several columns searched by column, arrays, volatile formulas, case-sensitive queries.
+- Lifetime. In a threaded formula group (VLOOKUP, XLOOKUP): that of the other patch. MATCH needs another one, as
+  it never runs there: sc::hst::EqualLookupRecalcScope, alive in ScDocument::CalcAll() (the hard recalculation: the
+  load of a file without stored results, Ctrl+Shift+F9) on the thread that runs it. There every formula cell is
+  calculated once, one after the other, and nothing else changes a cell, so a range without a formula cell left to
+  calculate keeps its content. A range with such a cell is not indexed (reading the cell would calculate it out of
+  the order of the scan) and is tried again after 64 lookups, then 128, and so on. All indexes are dropped when
+  CalcAll() begins and ends, when a threaded group calculation begins or ends, and when a range a lookup has read
+  announces a change (ScLookupCache::Notify). Nothing is used when the document iterates circular references,
+  and nothing outside CalcAll(): a recalculation after an edit scans as before.
+sc::hst::SetEqualMatchIndexesEnabled switches every index off, for tests that compare with the scan.
+
+License: modified upstream files keep their license (MPL-2.0); hstequalmatchindex.* is HST-owned
+(SPDX LicenseRef-HST-Proprietary).
+Test: CppunitTest_sc_ucalc_parallelism testHstEqualLookupIndexSameAsScan (keys in both cases, duplicates, numbers,
+numbers as text, approximately equal numbers, #DIV/0! and #N/A cells, booleans, empty cells and empty text,
+percent format, wildcard characters, part of a key, keys that are formulas calculated later; MATCH, VLOOKUP,
+INDEX/MATCH, XLOOKUP, XMATCH with the indexes must equal the same formulas with the indexes switched off, exactly);
+tests/unit/test_calc_open_recalc_match_index_patch.py.
+---
+--- a/sc/qa/unit/ucalc_parallelism.cxx
++++ b/sc/qa/unit/ucalc_parallelism.cxx
+@@ -1101,6 +1101,134 @@ CPPUNIT_TEST_FIXTURE(ScParallelismTest, testHstEqualMatchIndexSameAsScan)
+     m_pDoc->DeleteTab(0);
+ }
+ 
++// HST Office: MATCH(x; range; 0), VLOOKUP, XLOOKUP and XMATCH with an exact match take the row from an
++// index of the range while the document is recalculated in full (MATCH: one cell after the other;
++// VLOOKUP...: in threads). They must give exactly what the scan of the range gives, for every kind of
++// cell and search value, and the first of several equal cells.
++CPPUNIT_TEST_FIXTURE(ScParallelismTest, testHstEqualLookupIndexSameAsScan)
++{
++    m_pDoc->InsertTab(0, u"1"_ustr);
++
++    const SCROW nRows = 700;
++    const std::size_t nRowCount = nRows;
++    const sal_uInt32 nPercent = m_pDoc->GetFormatTable()->GetStandardFormat(SvNumFormatType::PERCENT);
++    const auto setFormula = [this](SCCOL nCol, SCROW nRow, const OUString& rFormula) {
++        m_pDoc->SetFormula(ScAddress(nCol, nRow, 0), rFormula, formula::FormulaGrammar::GRAM_NATIVE_UI);
++    };
++    for (SCROW i = 0; i < nRows; ++i)
++    {
++        // A: the keys looked up in; every key occurs several times.
++        const ScAddress aKey(0, i, 0);
++        switch (i % 16)
++        {
++            case 0: m_pDoc->SetString(aKey, "K" + OUString::number((i / 16) % 7)); break;
++            case 1: m_pDoc->SetString(aKey, "k" + OUString::number((i / 16) % 5)); break;
++            case 2: m_pDoc->SetValue(aKey, i % 5); break;
++            case 3: m_pDoc->SetTextCell(aKey, u"3"_ustr); break; // a number stored as text
++            case 4: break; // empty
++            case 5: setFormula(0, i, u"=1/0"_ustr); break;
++            case 6: setFormula(0, i, u"=\"K\"&MOD(INT(ROW()/16);7)"_ustr); break;
++            case 7: setFormula(0, i, u"=0.1+0.2"_ustr); break; // approximately 0.3
++            case 8: m_pDoc->SetValue(aKey, 0.3); break;
++            case 9: setFormula(0, i, u"=NA()"_ustr); break;
++            case 10: m_pDoc->SetValue(aKey, 1E15 + i % 3); break;
++            case 11: m_pDoc->SetString(aKey, (i % 32 == 11) ? u"Hà Nội"_ustr : u"HÀ NỘI"_ustr); break;
++            case 12: m_pDoc->SetValue(aKey, 0.5); m_pDoc->SetNumberFormat(aKey, nPercent); break;
++            case 13: setFormula(0, i, u"=\"\""_ustr); break;
++            case 14: setFormula(0, i, (i % 32 == 14) ? u"=TRUE()"_ustr : u"=FALSE()"_ustr); break;
++            case 15: m_pDoc->SetString(aKey, (i % 32 == 15) ? u"a*c"_ustr : u"abc"_ustr); break;
++        }
++        // B: what VLOOKUP, INDEX and XLOOKUP return.
++        if (i % 11 == 0)
++            m_pDoc->SetString(ScAddress(1, i, 0), "x" + OUString::number(i));
++        else if (i % 13 != 0)
++            m_pDoc->SetValue(ScAddress(1, i, 0), i + 0.25);
++        // C: the value searched for in the row.
++        const ScAddress aSearch(2, i, 0);
++        switch (i % 23)
++        {
++            case 0: m_pDoc->SetString(aSearch, u"K3"_ustr); break;
++            case 1: m_pDoc->SetString(aSearch, u"k5"_ustr); break;
++            case 2: m_pDoc->SetValue(aSearch, 3); break;
++            case 3: m_pDoc->SetTextCell(aSearch, u"3"_ustr); break;
++            case 4: m_pDoc->SetValue(aSearch, 0.3); break;
++            case 5: setFormula(2, i, u"=0.1+0.2"_ustr); break;
++            case 6: m_pDoc->SetTextCell(aSearch, u"#DIV/0!"_ustr); break;
++            case 7: m_pDoc->SetString(aSearch, u"hà nội"_ustr); break;
++            case 8: m_pDoc->SetTextCell(aSearch, u"K*"_ustr); break;
++            case 9: m_pDoc->SetTextCell(aSearch, u"K"_ustr); break; // part of a key only
++            case 10: m_pDoc->SetTextCell(aSearch, u"50%"_ustr); break;
++            case 11: setFormula(2, i, u"=\"\""_ustr); break;
++            case 12: break; // empty
++            case 13: m_pDoc->SetValue(aSearch, 1E15 + 1); break;
++            case 14: setFormula(2, i, u"=TRUE()"_ustr); break;
++            case 15: m_pDoc->SetValue(aSearch, 1); break;
++            case 16: m_pDoc->SetValue(aSearch, 0.5); break;
++            case 17: setFormula(2, i, u"=NA()"_ustr); break;
++            case 18: m_pDoc->SetTextCell(aSearch, u"#N/A"_ustr); break;
++            case 19: m_pDoc->SetTextCell(aSearch, u"a*c"_ustr); break;
++            case 20: m_pDoc->SetTextCell(aSearch, u"A~*C"_ustr); break;
++            case 21: m_pDoc->SetString(aSearch, u"missing"_ustr); break;
++            case 22: m_pDoc->SetTextCell(aSearch, u"TRUE"_ustr); break;
++        }
++        // L: keys that are formulas in a column calculated after the lookups of column I.
++        setFormula(11, i, u"=\"K\"&MOD(ROW();9)"_ustr);
++    }
++
++    const OUString aLast = OUString::number(nRows);
++    const OUString aKeys = "$A$1:$A$" + aLast;
++    const OUString aValues = "$B$1:$B$" + aLast;
++    const std::vector<SCCOL> aFormulaCols = { 3, 4, 5, 6, 7, 8 };
++    for (SCROW i = 0; i < nRows; ++i)
++    {
++        const OUString aRow = OUString::number(i + 1);
++        setFormula(3, i, "=MATCH(C" + aRow + ";" + aKeys + ";0)");
++        setFormula(4, i, "=VLOOKUP(C" + aRow + ";$A$1:$B$" + aLast + ";2;0)");
++        setFormula(5, i, "=INDEX(" + aValues + ";MATCH(C" + aRow + ";" + aKeys + ";0))");
++        setFormula(6, i, "=XLOOKUP(C" + aRow + ";" + aKeys + ";" + aValues + ";\"none\")");
++        setFormula(7, i, "=XMATCH(C" + aRow + ";" + aKeys + ")");
++        setFormula(8, i, "=MATCH(C" + aRow + ";$L$1:$L$" + aLast + ";0)");
++    }
++
++    const auto collect = [this, &aFormulaCols]() {
++        std::vector<std::pair<double, OUString>> aResults;
++        for (SCCOL nCol : aFormulaCols)
++            for (SCROW i = 0; i < nRows; ++i)
++                aResults.emplace_back(m_pDoc->GetValue(nCol, i, 0), m_pDoc->GetString(nCol, i, 0));
++        return aResults;
++    };
++
++    // The scan: the indexes switched off.
++    sc::hst::SetEqualMatchIndexesEnabled(false);
++    std::size_t nServed = sc::hst::GetEqualLookupQueryCount();
++    m_xDocShell->DoHardRecalc();
++    sc::hst::SetEqualMatchIndexesEnabled(true);
++    CPPUNIT_ASSERT_EQUAL(nServed, sc::hst::GetEqualLookupQueryCount());
++    const std::vector<std::pair<double, OUString>> aScanned = collect();
++    // The data is not degenerate: the first of several equal keys is found, ignoring case.
++    CPPUNIT_ASSERT_EQUAL(49.0, m_pDoc->GetValue(3, 0, 0)); // "K3": A49, before the formula in A55
++    CPPUNIT_ASSERT_EQUAL(81.0, m_pDoc->GetValue(3, 1, 0)); // "k5": "K5" in A81
++    CPPUNIT_ASSERT_EQUAL(49.0, m_pDoc->GetValue(7, 0, 0));
++
++    // The indexes.
++    nServed = sc::hst::GetEqualLookupQueryCount();
++    m_xDocShell->DoHardRecalc();
++    CPPUNIT_ASSERT_MESSAGE("the recalculation must have used the index",
++                           sc::hst::GetEqualLookupQueryCount() > nServed + nRowCount / 2);
++    const std::vector<std::pair<double, OUString>> aIndexed = collect();
++
++    CPPUNIT_ASSERT_EQUAL(aScanned.size(), aIndexed.size());
++    for (std::size_t i = 0; i < aScanned.size(); ++i)
++    {
++        const OString aMsg = "column " + OString::number(aFormulaCols[i / nRowCount]) + " row "
++                             + OString::number(static_cast<sal_Int64>(i % nRowCount) + 1);
++        CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg.getStr(), aScanned[i].first, aIndexed[i].first);
++        CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg.getStr(), aScanned[i].second, aIndexed[i].second);
++    }
++
++    m_pDoc->DeleteTab(0);
++}
++
+ CPPUNIT_PLUGIN_IMPLEMENT();
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/source/core/data/document.cxx
++++ b/sc/source/core/data/document.cxx
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include <scitems.hxx>
++#include <hstequalmatchindex.hxx>
+ 
+ #include <editeng/boxitem.hxx>
+ #include <editeng/editobj.hxx>
+@@ -4085,6 +4086,9 @@ void ScDocument::CalcAll()
+ {
+     PrepareFormulaCalc();
+     ClearLookupCaches();    // Ensure we don't deliver zombie data.
++    // HST Office: the MATCH/VLOOKUP... of the formula cells calculated below share indexes of the
++    // ranges they look up in, for as long as this recalculation runs.
++    sc::hst::EqualLookupRecalcScope aHstLookupScope(*this);
+     sc::AutoCalcSwitch aSwitch(*this, true);
+     for (const auto& a : maTabs)
+     {
+--- a/sc/source/core/hst/hstequalmatchindex.cxx
++++ b/sc/source/core/hst/hstequalmatchindex.cxx
+@@ -40,6 +40,15 @@ constexpr SCROW kMinGroupLength = 10;
+ constexpr std::size_t kMinMemoRows = 32;
+ 
+ std::atomic<std::size_t> g_nQueryCount(0);
++std::atomic<std::size_t> g_nLookupCount(0);
++std::atomic<bool> g_bEnabled(true);
++
++/// A range with a formula cell that was not calculated yet is tried again after this many lookups,
++/// then after twice as many, and so on.
++constexpr unsigned kFirstRetryAfter = 64;
++
++/// The document this thread is recalculating in full (EqualLookupRecalcScope), or null.
++thread_local const ScDocument* t_pRecalcDoc = nullptr;
+ 
+ /// A cell and the text the query evaluator compares it by; ordered by the identity of that text.
+ struct StringRow
+@@ -102,10 +111,26 @@ class EqualMatchIndex
+ {
+ public:
+     EqualMatchIndex(ScDocument& rDoc, ScInterpreterContext& rContext, SCTAB nTab, SCCOL nCol,
+-                    SCROW nRow1, SCROW nRow2, const ScQueryParam& rParam);
++                    SCROW nRow1, SCROW nRow2, const ScQueryParam& rParam,
++                    unsigned nRetryAfter = kFirstRetryAfter);
+ 
+     bool isValid() const { return mbValid; }
+ 
++    /// Not valid because of a cell that was not calculated yet, and asked often enough since.
++    /// Only for a caller that is alone with this index.
++    bool isRetryDue()
++    {
++        return !mbValid && mbUncalculated && ++mnAskedSinceFailure >= mnRetryAfter;
++    }
++    unsigned getNextRetryAfter() const
++    {
++        return mnRetryAfter > 0x1000000 ? mnRetryAfter : mnRetryAfter * 2;
++    }
++
++    /// All rows that can hold a cell equal to the criterion of rParam, ascending. False: not known.
++    bool propose(ScDocument& rDoc, ScInterpreterContext& rContext, const ScQueryParam& rParam,
++                 std::vector<SCROW>& rProposed);
++
+     EqualMatchRows find(ScDocument& rDoc, ScInterpreterContext& rContext,
+                         const ScQueryParam& rParam);
+ 
+@@ -117,6 +142,9 @@ private:
+     const SCTAB mnTab;
+     const SCCOL mnCol;
+     bool mbValid;
++    bool mbUncalculated;
++    const unsigned mnRetryAfter;
++    unsigned mnAskedSinceFailure;
+     /// Cells the evaluator compares by value with a numeric criterion: (value, row), sorted.
+     std::vector<std::pair<double, SCROW>> maNumbers;
+     /// All other cells (text, formula errors), by the text the evaluator compares them by.
+@@ -130,10 +158,14 @@ private:
+ };
+ 
+ EqualMatchIndex::EqualMatchIndex(ScDocument& rDoc, ScInterpreterContext& rContext, SCTAB nTab,
+-                                 SCCOL nCol, SCROW nRow1, SCROW nRow2, const ScQueryParam& rParam)
++                                 SCCOL nCol, SCROW nRow1, SCROW nRow2, const ScQueryParam& rParam,
++                                 unsigned nRetryAfter)
+     : mnTab(nTab)
+     , mnCol(nCol)
+     , mbValid(false)
++    , mbUncalculated(false)
++    , mnRetryAfter(nRetryAfter)
++    , mnAskedSinceFailure(0)
+     , mbNumberStringsBuilt(false)
+ {
+     const ScTable* pTab = rDoc.FetchTable(nTab);
+@@ -147,8 +179,11 @@ EqualMatchIndex::EqualMatchIndex(ScDocument& rDoc, ScInterpreterContext& rContex
+         const ScRefCellValue& rCell = aIter.getRefCellValue();
+         const SCROW nRow = aIter.GetPos().Row();
+         if (rCell.getType() == CELLTYPE_FORMULA && rCell.getFormula()->NeedsInterpret())
++        {
+             // Reading it would calculate it; leave that, and its order, to the scan.
++            mbUncalculated = true;
+             return;
++        }
+ 
+         if (ScQueryEvaluator::isQueryByValue(SC_EQUAL, ScQueryEntry::ByValue, rCell))
+         {
+@@ -215,43 +250,53 @@ bool EqualMatchIndex::ensureNumberStrings(ScDocument& rDoc, ScInterpreterContext
+     return true;
+ }
+ 
+-EqualMatchRows EqualMatchIndex::find(ScDocument& rDoc, ScInterpreterContext& rContext,
+-                                     const ScQueryParam& rParam)
++bool EqualMatchIndex::propose(ScDocument& rDoc, ScInterpreterContext& rContext,
++                              const ScQueryParam& rParam, std::vector<SCROW>& rProposed)
+ {
+     const ScQueryEntry::Item& rItem = rParam.GetEntry(0).GetQueryItem();
+     const bool bByValue = rItem.meType == ScQueryEntry::ByValue;
+-    MemoKey aKey{ bByValue, 0, rItem.maString.getData() };
+-    if (bByValue)
+-        std::memcpy(&aKey.mnValueBits, &rItem.mfVal, sizeof(aKey.mnValueBits));
+-    {
+-        std::shared_lock aGuard(maMutex);
+-        auto it = maMemo.find(aKey);
+-        if (it != maMemo.end())
+-            return it->second.mxRows;
+-    }
+-
+     // Every cell ScQueryEvaluator can find equal is proposed here (see ScQueryEvaluator::processEntry()
+     // for one SC_EQUAL item without wildcards, whole cell match):
+     // - a numeric criterion and a numeric cell are compared by value, approximately;
+     // - in every other case the text of the cell and the text of the criterion must be the same
+     //   pooled string, ignoring case.
+-    std::vector<SCROW> aProposed;
+     if (bByValue)
+-        addNumberRows(rItem.mfVal, aProposed);
++        addNumberRows(rItem.mfVal, rProposed);
+     if (!rItem.maString.isEmpty())
+     {
+         const rtl_uString* pId = rItem.maString.getDataIgnoreCase();
+         if (!pId)
+-            return nullptr;
+-        addStringRows(maStrings, pId, aProposed);
++            return false;
++        addStringRows(maStrings, pId, rProposed);
+         if (!bByValue)
+         {
+             if (!ensureNumberStrings(rDoc, rContext, rParam))
+-                return nullptr;
+-            addStringRows(maNumberStrings, pId, aProposed);
++                return false;
++            addStringRows(maNumberStrings, pId, rProposed);
+         }
+     }
+-    std::sort(aProposed.begin(), aProposed.end());
++    std::sort(rProposed.begin(), rProposed.end());
++    return true;
++}
++
++EqualMatchRows EqualMatchIndex::find(ScDocument& rDoc, ScInterpreterContext& rContext,
++                                     const ScQueryParam& rParam)
++{
++    const ScQueryEntry::Item& rItem = rParam.GetEntry(0).GetQueryItem();
++    const bool bByValue = rItem.meType == ScQueryEntry::ByValue;
++    MemoKey aKey{ bByValue, 0, rItem.maString.getData() };
++    if (bByValue)
++        std::memcpy(&aKey.mnValueBits, &rItem.mfVal, sizeof(aKey.mnValueBits));
++    {
++        std::shared_lock aGuard(maMutex);
++        auto it = maMemo.find(aKey);
++        if (it != maMemo.end())
++            return it->second.mxRows;
++    }
++
++    std::vector<SCROW> aProposed;
++    if (!propose(rDoc, rContext, rParam, aProposed))
++        return nullptr;
+ 
+     // The scan itself decides each proposed row, on a range of that one row.
+     auto xRows = std::make_shared<std::vector<SCROW>>();
+@@ -312,15 +357,17 @@ Registry& getRegistry()
+ }
+ 
+ /// The index stays where it is until ClearEqualMatchIndexes(), which no calculating thread overlaps.
++/// bAlone: the caller is the only user of the indexes (no threaded calculation); an index that could
++/// not be built because of a cell not calculated yet is then built again from time to time.
+ EqualMatchIndex& getIndex(ScDocument& rDoc, ScInterpreterContext& rContext, SCTAB nTab,
+-                          const ScQueryParam& rParam)
++                          const ScQueryParam& rParam, bool bAlone = false)
+ {
+     Registry& rRegistry = getRegistry();
+     const IndexKey aKey{ &rDoc, nTab, rParam.nCol1, rParam.nRow1, rParam.nRow2 };
+     {
+         std::shared_lock aGuard(rRegistry.maMutex);
+         auto it = rRegistry.maIndexes.find(aKey);
+-        if (it != rRegistry.maIndexes.end())
++        if (it != rRegistry.maIndexes.end() && (!bAlone || it->second->isValid()))
+             return *it->second;
+     }
+     std::unique_lock aGuard(rRegistry.maMutex);
+@@ -328,13 +375,27 @@ EqualMatchIndex& getIndex(ScDocument& rDoc, ScInterpreterContext& rContext, SCTA
+     if (bInserted)
+         it->second = std::make_unique<EqualMatchIndex>(rDoc, rContext, nTab, rParam.nCol1,
+                                                        rParam.nRow1, rParam.nRow2, rParam);
++    else if (bAlone && it->second->isRetryDue())
++        it->second = std::make_unique<EqualMatchIndex>(rDoc, rContext, nTab, rParam.nCol1,
++                                                       rParam.nRow1, rParam.nRow2, rParam,
++                                                       it->second->getNextRetryAfter());
+     return *it->second;
+ }
+ 
++/// rDoc is recalculated in full on this thread, one formula cell after the other.
++bool isInRecalcScope(const ScDocument& rDoc)
++{
++    return t_pRecalcDoc == &rDoc && !rDoc.IsThreadedGroupCalcInProgress()
++           && !rDoc.GetDocOptions().IsIter();
++}
++
++/// bLookup: a lookup of the first equal cell (MATCH, VLOOKUP...), also served in the recalc scope.
+ bool isServed(const ScDocument& rDoc, SCTAB nTab, const ScQueryParam& rParam,
+-              const ScFormulaCell* pFormulaCell)
++              const ScFormulaCell* pFormulaCell, bool bLookup = false)
+ {
+-    if (!rDoc.IsThreadedGroupCalcInProgress() || !pFormulaCell)
++    if (!pFormulaCell || !g_bEnabled.load(std::memory_order_relaxed))
++        return false;
++    if (!rDoc.IsThreadedGroupCalcInProgress() && !(bLookup && isInRecalcScope(rDoc)))
+         return false;
+     if (rParam.nCol1 != rParam.nCol2 || rParam.nRow2 - rParam.nRow1 + 1 < kMinRows)
+         return false;
+@@ -386,6 +447,33 @@ EqualMatchRows FindEqualMatchRows(ScDocument& rDoc, ScInterpreterContext& rConte
+     return xRows;
+ }
+ 
++bool ProposeEqualLookupRows(ScDocument& rDoc, ScInterpreterContext& rContext,
++                            const ScQueryParam& rParam, const ScFormulaCell* pFormulaCell,
++                            std::vector<SCROW>& rRows)
++{
++    if (!isServed(rDoc, rParam.nTab, rParam, pFormulaCell, true))
++        return false;
++    EqualMatchIndex& rIndex = getIndex(rDoc, rContext, rParam.nTab, rParam,
++                                       !rDoc.IsThreadedGroupCalcInProgress());
++    if (!rIndex.isValid() || !rIndex.propose(rDoc, rContext, rParam, rRows))
++        return false;
++    ++g_nLookupCount;
++    return true;
++}
++
++EqualLookupRecalcScope::EqualLookupRecalcScope(const ScDocument& rDoc)
++    : mpOuter(t_pRecalcDoc)
++{
++    ClearEqualMatchIndexes();
++    t_pRecalcDoc = &rDoc;
++}
++
++EqualLookupRecalcScope::~EqualLookupRecalcScope()
++{
++    t_pRecalcDoc = mpOuter;
++    ClearEqualMatchIndexes();
++}
++
+ void ClearEqualMatchIndexes()
+ {
+     Registry& rRegistry = getRegistry();
+@@ -394,6 +482,10 @@ void ClearEqualMatchIndexes()
+ }
+ 
+ std::size_t GetEqualMatchQueryCount() { return g_nQueryCount; }
++
++std::size_t GetEqualLookupQueryCount() { return g_nLookupCount; }
++
++void SetEqualMatchIndexesEnabled(bool bEnabled) { g_bEnabled = bEnabled; }
+ }
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/source/core/inc/hstequalmatchindex.hxx
++++ b/sc/source/core/inc/hstequalmatchindex.hxx
+@@ -37,12 +37,52 @@ typedef std::shared_ptr<const std::vector<SCROW>> EqualMatchRows;
+ EqualMatchRows FindEqualMatchRows(ScDocument& rDoc, ScInterpreterContext& rContext, SCTAB nTab,
+                                   const ScQueryParam& rParam, const ScFormulaCell* pFormulaCell);
+ 
++/** The rows of the one-column range of rParam that can hold the cell an "equal to" lookup finds
++    (MATCH(x; range; 0), VLOOKUP/XLOOKUP/XMATCH with an exact match, searching forwards), ascending:
++    every row whose cell the query can find equal is among them. The caller runs the lookup itself on
++    each of these rows in turn; the first one it accepts is the cell the scan of the whole range finds
++    first, and when it accepts none, the scan finds none.
++
++    Served like FindEqualMatchRows(), and also while the document is recalculated in full on the calling
++    thread (EqualLookupRecalcScope): MATCH is never calculated in threads.
++
++    Returns false when the lookup is not served; the caller then scans the range. */
++bool ProposeEqualLookupRows(ScDocument& rDoc, ScInterpreterContext& rContext,
++                            const ScQueryParam& rParam, const ScFormulaCell* pFormulaCell,
++                            std::vector<SCROW>& rRows);
++
++/** Alive while a document is recalculated in full (ScDocument::CalcAll), on the thread that does it.
++    The formula cells are then calculated one after the other, each once, and nothing else changes a
++    cell: a range without a formula cell left to calculate keeps its content, so an index of it serves
++    the lookups of the formula cells calculated after it was built. All indexes are dropped when the
++    scope begins and ends, whenever a threaded formula group calculation begins or ends, and whenever a
++    range a lookup has read announces a change (ScLookupCache::Notify). Not used when the document
++    iterates circular references. */
++class EqualLookupRecalcScope
++{
++public:
++    explicit EqualLookupRecalcScope(const ScDocument& rDoc);
++    ~EqualLookupRecalcScope();
++    EqualLookupRecalcScope(const EqualLookupRecalcScope&) = delete;
++    EqualLookupRecalcScope& operator=(const EqualLookupRecalcScope&) = delete;
++
++private:
++    const ScDocument* const mpOuter;
++};
++
+ /** Drops every index. Called in the main thread when a threaded formula group calculation starts
+     and when its threads have finished, so that an index never outlives the calculation it was built in. */
+ void ClearEqualMatchIndexes();
+ 
+ /// Number of queries FindEqualMatchRows has served (for tests).
+ SC_DLLPUBLIC std::size_t GetEqualMatchQueryCount();
++
++/// Number of lookups ProposeEqualLookupRows has served (for tests).
++SC_DLLPUBLIC std::size_t GetEqualLookupQueryCount();
++
++/// Switches all indexes off or on again: with them off every formula scans (for tests, which compare
++/// the two).
++SC_DLLPUBLIC void SetEqualMatchIndexesEnabled(bool bEnabled);
+ }
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/source/core/tool/interpr1.cxx
++++ b/sc/source/core/tool/interpr1.cxx
+@@ -14123,6 +14123,36 @@ static bool lcl_LookupQuery( ScAddress & o_rResultPos, ScDocument& rDoc, ScInter
+     return false;
+ }
+ 
++// HST Office: an exact-match lookup searching forwards (MATCH(x; range; 0), VLOOKUP, XLOOKUP, XMATCH) written
++// once per row scans the range once per formula. One index of the range (sc::hst::ProposeEqualLookupRows)
++// proposes the rows that can hold an equal cell, in ascending order; lcl_LookupQuery() itself decides each
++// of them on a range of that one row, so the first row it accepts is the one its scan of the whole range
++// finds first. Returns false when the lookup is not served: the caller then scans.
++static bool lcl_hstLookupQueryByIndex( bool & o_rFound, ScAddress & o_rResultPos, ScDocument& rDoc,
++        ScInterpreterContext& rContext, const ScQueryParam & rParam, const ScQueryEntry & rEntry,
++        const ScFormulaCell* cell, const ScComplexRefData* refData, LookupSearchMode nSearchMode,
++        sal_uInt16 nOpCode )
++{
++    if (rEntry.eOp != SC_EQUAL || nSearchMode != LookupSearchMode::Forward)
++        return false;
++    std::vector<SCROW> aRows;
++    if (!sc::hst::ProposeEqualLookupRows( rDoc, rContext, rParam, cell, aRows))
++        return false;
++    o_rFound = false;
++    ScQueryParam aRowParam( rParam);
++    for (SCROW nRow : aRows)
++    {
++        aRowParam.nRow1 = aRowParam.nRow2 = nRow;
++        if (lcl_LookupQuery( o_rResultPos, rDoc, rContext, aRowParam, aRowParam.GetEntry(0), cell,
++                    refData, nSearchMode, nOpCode ))
++        {
++            o_rFound = true;
++            break;
++        }
++    }
++    return true;
++}
++
+ // tdf#121052:
+ // =VLOOKUP(SearchCriterion; RangeArray; Index; Sorted)
+ //  [SearchCriterion] is the value searched for in the first column of the array.
+@@ -14207,8 +14237,11 @@ bool ScInterpreter::LookupQueryWithCache( ScAddress & o_rResultPos,
+         {
+             case ScLookupCache::NOT_CACHED :
+             case ScLookupCache::CRITERIA_DIFFERENT :
+-                bFound = lcl_LookupQuery( o_rResultPos, mrDoc, mrContext, rParam, rEntry,
+-                    pMyFormulaCell, refData, nSearchMode, nOpCode );
++                // HST Office: from an index of the range, when one serves this lookup
++                if (!lcl_hstLookupQueryByIndex( bFound, o_rResultPos, mrDoc, mrContext, rParam, rEntry,
++                            pMyFormulaCell, refData, nSearchMode, nOpCode ))
++                    bFound = lcl_LookupQuery( o_rResultPos, mrDoc, mrContext, rParam, rEntry,
++                        pMyFormulaCell, refData, nSearchMode, nOpCode );
+                 if (eCacheResult == ScLookupCache::NOT_CACHED)
+                     rCache.insert( o_rResultPos, aCriteria, aPos, bFound);
+                 break;
+--- a/sc/source/core/tool/lookupcache.cxx
++++ b/sc/source/core/tool/lookupcache.cxx
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include <lookupcache.hxx>
++#include <hstequalmatchindex.hxx>
+ #include <document.hxx>
+ #include <queryentry.hxx>
+ #include <brdcst.hxx>
+@@ -119,6 +120,11 @@ void ScLookupCache::Notify( const SfxHint& rHint )
+     {
+         if (rHint.GetId() == SfxHintId::ScDataChanged || rHint.GetId() == SfxHintId::ScAreaChanged)
+         {
++            // HST Office: a range a lookup has read changes; the indexes of looked-up ranges
++            // (sc::hst::ProposeEqualLookupRows) go with the cache. Never during a threaded calculation,
++            // whose threads use them (the removal below asserts that this does not happen there).
++            if (!mpDoc->IsThreadedGroupCalcInProgress())
++                sc::hst::ClearEqualMatchIndexes();
+             mpDoc->RemoveLookupCache( *this);
+             // this ScLookupCache is deleted by RemoveLookupCache
+         }

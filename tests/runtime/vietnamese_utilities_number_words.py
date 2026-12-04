@@ -54,7 +54,7 @@ def number_words(office, doc, args):
         gui.keys(office.display, wid, "Return")
         thread.join(30)
     record("dialog reopens with the last choice (money, formula)", _formula(cell("T10")) == "=DOCTIEN(S10)"
-           and cell("T10").getString() == "Năm nghìn đồng chẵn", (_formula(cell("T10")), cell("T10").getString()))
+           and cell("T10").getString() == "Năm nghìn đồng", (_formula(cell("T10")), cell("T10").getString()))
     # 2. a column: empty skipped, text skipped and counted, an occupied target needs "Ghi đè", one undo
     for address, value in (("S1", 1000), ("S3", "abc"), ("S4", 2000000), ("S5", 5)):
         cell(address).setValue(value) if isinstance(value, int) else cell(address).setString(value)
@@ -88,7 +88,7 @@ def number_words(office, doc, args):
         gui.keys(office.display, wid, "Return")
         thread.join(30)
     record("file default: the formula leaves out what the file's default reads", _formula(cell("T1")) == "=DOCTIEN(S1)"
-           and cell("T1").getString() == "Một nghìn đồng chẵn", (_formula(cell("T1")), cell("T1").getString()))
+           and cell("T1").getString() == "Một nghìn đồng", (_formula(cell("T1")), cell("T1").getString()))
     record("file default: stored as document properties", fd.read(doc) == FILE_MONEY, fd.read(doc))
     _hint(office, args, frame, controller, cell)
     _round_trip(office, doc, args, fd)

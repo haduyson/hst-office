@@ -85,9 +85,24 @@ không trùng nút "Thu phóng" (co bản in, `.uno:PrintScaleMenu`) cạnh nó 
 "Thu phóng".
 
 Bookmark: "Đánh dấu trang" ở mọi nơi (quyết định của chủ dự án 13/11/2026 15:12; thay "Liên kết lưu", "Dấu trang", "Thẻ
-đánh dấu"; "Chèn đánh dấu trang", "Đi tới đánh dấu trang"). Dấu trang của cơ sở dữ liệu (vị trí dòng) giữ nguyên. Tên quen bằng tiếng Anh ("pivot", "freeze", "vlookup", "word count", "margin") là từ khóa ẩn của Tìm
+đánh dấu"; "Chèn đánh dấu trang", "Đi tới đánh dấu trang"). Dấu trang của cơ sở dữ liệu (vị trí dòng) giữ nguyên. Tên quen bằng tiếng Anh ("pivot", "freeze", "vlookup", "word count", "margin", tên nút ribbon thông dụng như "bold",
+"align left", "page break") và cách gọi thường ngày ("in đậm", "canh giữa", "chèn ngày") là từ khóa ẩn của Tìm
 tính năng ([`FeatureSearch.xcu`](../extensions/hst-vietnamese-tools/FeatureSearch.xcu)), không hiện trên nhãn. Nhãn và trang
 hướng dẫn không ghi tên sản phẩm của hãng khác.
+
+## Nhãn trong Tìm tính năng (rà soát 2026-12-04, đã sửa)
+
+Tìm tính năng hiện nhãn `Label` của lệnh (trình đơn hiện `ContextLabel`), nên nhãn đúng trong trình đơn vẫn có thể đọc sai
+trong danh sách kết quả. Đã sửa bằng `l10n/vi-overrides.jsonl`, khóa bằng
+[`test_vi_feature_search_labels.py`](../tests/unit/test_vi_feature_search_labels.py):
+
+- Chèn hàng/cột của bảng (Writer, Sheets, Slides): hàng "phía trên"/"phía dưới", cột "bên trái"/"bên phải", như ribbon HST
+  và bảng của Word ("Chèn hàng phía trên", "Chèn cột bên trái"); thay "ở trên", "ở trước", "phía trước", "phía sau".
+- Thụt lề (Indent): "Tăng thụt lề"/"Giảm thụt lề" cả trong trình đơn; không dùng "căn lề" (căn lề là canh lề, lề trang).
+- `.uno:InsertSection`: "Phần" (trước là "Cột", trùng nghĩa với cột bảng/cột trang); `.uno:ResetAttributes` của biểu
+  đồ: "Xóa định dạng" (trước là "Xóa" trơn, trùng nút Xóa).
+- Tên lệnh của Microsoft Office tiếng Việt khác nhãn HST là từ khóa tìm: "cọ định dạng", "hiển thị đánh dấu",
+  "tự động tính tổng", "loại bỏ trùng lặp", "phương trình".
 
 ## Đợt rà soát 2026-10-30 (đã sửa)
 

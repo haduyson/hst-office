@@ -12,13 +12,16 @@ from decimal import ROUND_HALF_UP, Decimal
 from .mail_merge_word_numbers import format_number, to_number  # noqa: F401 - one place for the field code
 
 NULL_DATE = datetime.date(1899, 12, 30)
-MONTHS = {"vi": ["tháng %d" % m for m in range(1, 13)],
+# Vietnamese names as Word (the vi-VN data of Windows) and the HST Sheets number formats write them: MMMM "Tháng Giêng",
+# MMM "Thg1", dddd "Thứ Hai", ddd "T2"
+MONTHS = {"vi": ["Tháng " + name for name in ("Giêng", "Hai", "Ba", "Tư", "Năm", "Sáu", "Bảy", "Tám", "Chín", "Mười",
+                                               "Mười Một", "Mười Hai")],
           "en": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
                  "November", "December"]}
-MONTHS_SHORT = {"vi": ["thg %d" % m for m in range(1, 13)], "en": [m[:3] for m in MONTHS["en"]]}
+MONTHS_SHORT = {"vi": ["Thg%d" % m for m in range(1, 13)], "en": [m[:3] for m in MONTHS["en"]]}
 DAYS = {"vi": ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"],
         "en": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]}
-DAYS_SHORT = {"vi": ["Th 2", "Th 3", "Th 4", "Th 5", "Th 6", "Th 7", "CN"], "en": [d[:3] for d in DAYS["en"]]}
+DAYS_SHORT = {"vi": ["T2", "T3", "T4", "T5", "T6", "T7", "CN"], "en": [d[:3] for d in DAYS["en"]]}
 
 
 def to_date(value):

@@ -151,9 +151,10 @@ class FitEdits(unittest.TestCase):
         wizard, _ = _wizard(1.875, 29)
         model, d = wizard.d.model, wizard.d
         names = list(model.ElementNames)
+        alternates = {frozenset(("authority", "kinhGui"))}  # one row, never shown together (test_nd30_wizard_options)
         for name in d._single_lines:
             for other in names:
-                if other != name:
+                if other != name and frozenset((name, other)) not in alternates:
                     self.assertFalse(_overlap(model.getByName(name), model.getByName(other)), (name, other))
 
     def test_room_is_capped_by_the_control_below(self):

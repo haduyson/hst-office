@@ -1,0 +1,641 @@
+HST Office: a document tab switch keeps the ribbon and shows the new document at once (all platforms but macOS for the order).
+
+Owner report and error report #6 (02/12/2026): switching document tabs flickers; each tab seemed to bring its own
+ribbon. Every tab keeps its own task frame and top-level window (DocumentTabGroup), so every tab has a ribbon of
+its own. Measured on Linux (1.0.4, two 50-page Writer documents in one HST Writer window, gdb on the exported
+ribbon functions, the screen sampled with XGetImage): a switch builds no ribbon (SystemWindow::SetNotebookBar,
+CloseNotebookBar and makeNotebookbarTabControl are never called), but the ribbon tab changes with the document
+(A on "Chèn" -> B shows "Trang đầu" -> A "Chèn"), and the new document appears 190-990 ms (median 230 ms) after
+Ctrl+Alt+. because the frame activation (sidebar, ribbon contexts, dispatchers; about 250 ms of the main thread)
+runs before the shown window is painted on the screen; on Windows the shown tab stayed cloaked until a
+lowest-priority idle, after the idle layout of the large document (500-870 ms on HST5).
+
+- One ribbon per application of a window: DocumentTabGroup remembers, per window and module, the ribbon tab the
+  user left (framework/inc/documenttabribbon.hxx) and shows it on the next tab of that module before its window is
+  shown (carryRibbon: switch, the neighbour of a closed tab, a tab dropped on another window; a detached tab's
+  window starts with its old window's tabs). vcl: hst::ribbon::GetRibbonPage / ShowRibbonPage
+  (include/vcl/HstRibbonContext.hxx) and NotebookbarTabControlBase::HstShowPage: the page becomes current with
+  SetCurPageId (no select handlers) and is laid out at once, only when its tab is shown in the current context and
+  enabled (a contextual tab of another document's selection leaves the ribbon as it is). An HST Office window keeps
+  one ribbon tab per application (Writer -> Sheets -> Writer comes back to Writer's tab).
+- The shown tab first, the activation after: activate() paints the shown window, on Windows presents it at once
+  (uncloak after DwmFlush instead of in the lowest-priority idle), and activates its frame from a POST_PAINT idle
+  (gtk paints a shown window from its main loop at a priority above vcl's tasks), unless another tab was shown by
+  then. Closing a parked modified tab still activates it at once (its save question). macOS keeps the order it
+  had (native full screen tab groups).
+License: modified upstream files keep their license (MPL-2.0); the new test files are HST's
+(LicenseRef-HST-Proprietary).
+Test: CppunitTest_framework_hst_documenttabribbon; GUI: tests/runtime/check-ribbon-stable-tab-switch.py (Linux),
+tests/runtime/check-windows-ribbon-stable-tab-switch.py (Windows).
+---
+--- /dev/null
++++ b/framework/CppunitTest_framework_hst_documenttabribbon.mk
+@@ -0,0 +1,24 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# SPDX-License-Identifier: LicenseRef-HST-Proprietary
++#
++# This file is part of HST Office.
++#
++# HST Office: one ribbon per application of a document tab window (framework/inc/documenttabribbon.hxx).
++
++$(eval $(call gb_CppunitTest_CppunitTest,framework_hst_documenttabribbon))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,framework_hst_documenttabribbon, \
++    framework/qa/cppunit/hstdocumenttabribbon \
++))
++
++$(eval $(call gb_CppunitTest_set_include,framework_hst_documenttabribbon,\
++    -I$(SRCDIR)/framework/inc \
++    $$(INCLUDE) \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,framework_hst_documenttabribbon, \
++	sal \
++))
++
++# vim: set noet sw=4 ts=4:
+--- a/framework/Module_framework.mk
++++ b/framework/Module_framework.mk
+@@ -32,6 +32,7 @@ $(eval $(call gb_Module_add_slowcheck_targets,framework,\
+ 	CppunitTest_framework_CheckXTitle \
+     CppunitTest_framework_accelerators \
+     CppunitTest_framework_hstdocumenttabmodal \
++    CppunitTest_framework_hst_documenttabribbon \
+ ))
+ 
+ # Not sure why this is not stable on macOS.
+--- a/framework/inc/documenttabgroup.hxx
++++ b/framework/inc/documenttabgroup.hxx
+@@ -21,6 +21,8 @@
+ #include <vcl/timer.hxx>
+ #include <vcl/vclptr.hxx>
+ 
++#include <documenttabribbon.hxx>
++
+ #include <memory>
+ #include <optional>
+ #include <vector>
+@@ -209,6 +211,8 @@ private:
+         std::vector<Member> aMembers;
+         sal_uInt64 nUsed = 0; ///< when the window was used last (the newest window of a kind wins)
+         css::uno::WeakReference<css::frame::XFrame> xActive;
++        /// module key -> the ribbon tab (page id) the user left on a tab of that module in this window
++        documenttabribbon::Pages aRibbonPages;
+     };
+ 
+     DocumentTabGroup();
+@@ -249,10 +253,22 @@ private:
+     static bool groupIsFullScreen(const Group& rGroup);
+ 
+     static void copyGeometry(vcl::Window* pFrom, vcl::Window* pTo);
++    /// Windows: paint, present and uncloak the activated tab window shown cloaked (after its layout).
++    DECL_LINK(PresentIdleHdl, Timer*, void);
++    /// A tab created by the "+" of its window shows the ribbon tab that window showed (NewTabRibbonHdl).
++    void takeNewTabRibbon(const css::uno::Reference<css::frame::XFrame>& xFrame);
++    DECL_LINK(NewTabRibbonHdl, Timer*, void);
++    /// focus(xFrame) once the shown tab has been painted (FocusIdleHdl), unless another tab is shown by then.
++    void focusSoon(const css::uno::Reference<css::frame::XFrame>& xFrame);
++    /** The window shows one ribbon per application: before pTo's window is shown in place of pFrom's, the ribbon
++        tab pFrom shows is remembered for its module and pTo shows the one remembered for its own module (either
++        may be null: a closing tab is only remembered, a neighbour shown after it only shows). */
++    static void carryRibbon(Group& rGroup, const Member* pFrom, const Member* pTo);
+ 
+     DECL_LINK(WindowEventHdl, VclSimpleEvent&, void);
+     DECL_LINK(ParkPreviousHdl, void*, void);
+     DECL_LINK(ParkIdleHdl, Timer*, void);
++    DECL_LINK(FocusIdleHdl, Timer*, void);
+     DECL_LINK(DispatchHdl, void*, void);
+     DECL_LINK(CloseWindowHdl, void*, void);
+     DECL_LINK(SaveLayoutHdl, Timer*, void);
+@@ -301,6 +317,18 @@ private:
+     Timer m_aSaveLayoutTimer{ "framework DocumentTabGroup save layout" };
+     /// Hides the previous tab once everything else is done (painting and the flush to the screen included).
+     Idle m_aParkIdle{ "framework DocumentTabGroup park previous tab" };
++    /// Activates the shown tab's frame after it has been painted (focusSoon).
++    Idle m_aFocusIdle{ "framework DocumentTabGroup activate shown tab" };
++    Timer m_aFocusTimer{ "framework DocumentTabGroup activate shown tab at the latest" };
++    css::uno::WeakReference<css::frame::XFrame> m_xFocusSoon;
++    Idle m_aPresentIdle{ "framework DocumentTabGroup present cloaked tab" };
++    /// The window whose "+" was used last: the next tab shown in it takes the ribbon tab it shows.
++    sal_uInt32 m_nNewTabGroup = 0;
++    /// A new tab whose ribbon is not built yet when it is shown: retried by NewTabRibbonHdl.
++    css::uno::WeakReference<css::frame::XFrame> m_xNewTabRibbon;
++    sal_Int32 m_nNewTabRibbonTries = 0;
++    bool m_bNewTabRibbonBuilt = false;
++    Timer m_aNewTabRibbonTimer{ "framework DocumentTabGroup ribbon tab of a new tab" };
+     /// Parks a tab that could not be parked while a modal dialog ran on it, once the dialog has ended.
+     Timer m_aParkRetryTimer{ "framework DocumentTabGroup park after modal dialog" };
+     /// Windows: the tab window shown cloaked (not composed) until ParkIdleHdl has it painted and presented
+--- /dev/null
++++ b/framework/inc/documenttabribbon.hxx
+@@ -0,0 +1,39 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++
++#pragma once
++
++#include <rtl/ustring.hxx>
++
++#include <string_view>
++#include <unordered_map>
++
++// HST Office: one ribbon per application of a document tab window. Every tab keeps the ribbon of its own
++// top-level window, but switching between documents of one application keeps the ribbon tab (Home,
++// Insert...) the user chose, and in an HST Office window each application keeps its own (Writer -> Sheets ->
++// Writer comes back to Writer's tab). DocumentTabGroup::carryRibbon applies it to the windows.
++namespace framework::documenttabribbon
++{
++/// module key ("writer", "calc"...) -> ribbon page id (.ui name) the user left on a tab of that module
++using Pages = std::unordered_map<OUString, OUString>;
++
++/// The tab of rFromModule that is left shows rFromPage ("" = no ribbon there): remember it.
++inline void leave(Pages& rPages, const OUString& rFromModule, const OUString& rFromPage)
++{
++    if (!rFromModule.isEmpty() && !rFromPage.isEmpty())
++        rPages[rFromModule] = rFromPage;
++}
++
++/// The page a tab of rToModule shows when it is shown next, "" when it keeps its own.
++inline OUString enter(const Pages& rPages, const OUString& rToModule)
++{
++    const auto it = rPages.find(rToModule);
++    return it == rPages.end() ? OUString() : it->second;
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/framework/qa/cppunit/hstdocumenttabribbon.cxx
+@@ -0,0 +1,71 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++// HST Office: switching document tabs keeps the ribbon tab of each application of the window.
++
++#include <cppunit/TestAssert.h>
++#include <cppunit/TestFixture.h>
++#include <cppunit/extensions/HelperMacros.h>
++#include <cppunit/plugin/TestPlugIn.h>
++
++#include <documenttabribbon.hxx>
++
++using namespace framework::documenttabribbon;
++
++namespace
++{
++class HstDocumentTabRibbonTest : public CppUnit::TestFixture
++{
++public:
++    void testSameApplicationKeepsTheTab();
++    void testEachApplicationKeepsItsOwn();
++    void testNothingToCarry();
++
++    CPPUNIT_TEST_SUITE(HstDocumentTabRibbonTest);
++    CPPUNIT_TEST(testSameApplicationKeepsTheTab);
++    CPPUNIT_TEST(testEachApplicationKeepsItsOwn);
++    CPPUNIT_TEST(testNothingToCarry);
++    CPPUNIT_TEST_SUITE_END();
++};
++
++// Writer A on Insert -> Writer B: B shows Insert; B on Layout -> A: A shows Layout.
++void HstDocumentTabRibbonTest::testSameApplicationKeepsTheTab()
++{
++    Pages aPages;
++    leave(aPages, u"writer"_ustr, u"InsertLabel"_ustr);
++    CPPUNIT_ASSERT_EQUAL(u"InsertLabel"_ustr, enter(aPages, u"writer"_ustr));
++    leave(aPages, u"writer"_ustr, u"LayoutLabel"_ustr);
++    CPPUNIT_ASSERT_EQUAL(u"LayoutLabel"_ustr, enter(aPages, u"writer"_ustr));
++}
++
++// HST Office window: Writer on Insert -> Sheets (its own tab) -> Writer: Writer's Insert again.
++void HstDocumentTabRibbonTest::testEachApplicationKeepsItsOwn()
++{
++    Pages aPages;
++    leave(aPages, u"writer"_ustr, u"InsertLabel"_ustr);
++    CPPUNIT_ASSERT(enter(aPages, u"calc"_ustr).isEmpty()); // Sheets keeps the tab it shows
++    leave(aPages, u"calc"_ustr, u"FormulaLabel"_ustr);
++    CPPUNIT_ASSERT_EQUAL(u"InsertLabel"_ustr, enter(aPages, u"writer"_ustr));
++    CPPUNIT_ASSERT_EQUAL(u"FormulaLabel"_ustr, enter(aPages, u"calc"_ustr));
++}
++
++// The Start Center and windows without a ribbon (other UI modes) leave nothing to carry.
++void HstDocumentTabRibbonTest::testNothingToCarry()
++{
++    Pages aPages;
++    leave(aPages, u"start"_ustr, OUString());
++    leave(aPages, OUString(), u"InsertLabel"_ustr); // a frame still loading: no module yet
++    CPPUNIT_ASSERT(aPages.empty());
++    CPPUNIT_ASSERT(enter(aPages, u"writer"_ustr).isEmpty());
++}
++
++CPPUNIT_TEST_SUITE_REGISTRATION(HstDocumentTabRibbonTest);
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/framework/source/services/documenttabgroup.cxx
++++ b/framework/source/services/documenttabgroup.cxx
+@@ -56,6 +56,7 @@
+ #include <comphelper/diagnose_ex.hxx>
+ #include <comphelper/hstdurablefile.hxx>
+ #include <vcl/hst/designtokens.hxx>
++#include <vcl/HstRibbonContext.hxx>
+ #include <vcl/settings.hxx>
+ #include <vcl/svapp.hxx>
+ #include <vcl/syswin.hxx>
+@@ -523,6 +524,19 @@ DocumentTabGroup::DocumentTabGroup()
+     Application::AddEventListener(LINK(this, DocumentTabGroup, WindowEventHdl));
+     m_aSaveLayoutTimer.SetTimeout(1500);
+     m_aParkIdle.SetPriority(TaskPriority::LOWEST);
++    // after vcl's own painting (gtk then shows the picture from its main loop, before vcl's tasks)
++    m_aFocusIdle.SetPriority(TaskPriority::POST_PAINT);
++    m_aFocusIdle.SetInvokeHandler(LINK(this, DocumentTabGroup, FocusIdleHdl));
++    // ... or after 100 ms at the latest: a window that keeps repainting (an animation) would starve the idle,
++    // and a frame that is not activated does not take the next Ctrl+Alt+. in time
++    m_aFocusTimer.SetTimeout(100);
++    m_aFocusTimer.SetInvokeHandler(LINK(this, DocumentTabGroup, FocusIdleHdl));
++    // after the layout and painting an activation sets off, before the idle work of documents
++    m_aPresentIdle.SetPriority(TaskPriority::POST_PAINT);
++    m_aPresentIdle.SetInvokeHandler(LINK(this, DocumentTabGroup, PresentIdleHdl));
++    // a new document's ribbon is built while it loads: look again until it is there
++    m_aNewTabRibbonTimer.SetTimeout(50);
++    m_aNewTabRibbonTimer.SetInvokeHandler(LINK(this, DocumentTabGroup, NewTabRibbonHdl));
+     m_aParkIdle.SetInvokeHandler(LINK(this, DocumentTabGroup, ParkIdleHdl));
+     m_aParkRetryTimer.SetTimeout(500);
+     m_aParkRetryTimer.SetInvokeHandler(LINK(this, DocumentTabGroup, ParkIdleHdl));
+@@ -901,6 +915,22 @@ void DocumentTabGroup::copyGeometry(vcl::Window* pFrom, vcl::Window* pTo)
+         hst_vcl_set_window_state_in_place(pTo, aState);
+ }
+ 
++void DocumentTabGroup::carryRibbon(Group& rGroup, const Member* pFrom, const Member* pTo)
++{
++    // Every tab keeps a ribbon of its own (its window's), but the user sees one ribbon per window: switching
++    // between two documents of one application keeps the ribbon tab (Home, Insert...) the user chose, as in a
++    // single Office window; each application of an HST Office window keeps its own. The page is shown in the
++    // hidden window before it is shown, laid out, so the switch changes no part of the ribbon but the states of
++    // its controls. A page the next document does not show (a contextual tab) leaves its ribbon as it is.
++    if (pFrom && pFrom->pWindow && !pFrom->pWindow->isDisposed())
++        documenttabribbon::leave(rGroup.aRibbonPages, pFrom->aModule,
++                                 ::hst::ribbon::GetRibbonPage(*pFrom->pWindow));
++    if (!pTo || pTo == pFrom || !pTo->pWindow || pTo->pWindow->isDisposed())
++        return;
++    if (const OUString aPage = documenttabribbon::enter(rGroup.aRibbonPages, pTo->aModule); !aPage.isEmpty())
++        ::hst::ribbon::ShowRibbonPage(*pTo->pWindow, aPage);
++}
++
+ bool DocumentTabGroup::park(Member& rMember)
+ {
+     if (!rMember.pWindow || rMember.pWindow->isDisposed())
+@@ -1000,6 +1030,8 @@ void DocumentTabGroup::prepareShow(const uno::Reference<frame::XFrame>& xFrame,
+                 rMember.bParked = false;
+                 m_aToPark.push_back(pPrevious->xFrame);
+                 pGroup->xActive = xFrame;
++                if (m_nNewTabGroup == pGroup->nId)
++                    takeNewTabRibbon(xFrame);
+                 m_aParkIdle.Start();
+                 update(*pGroup);
+             }
+@@ -1118,6 +1150,8 @@ IMPL_LINK(DocumentTabGroup, WindowEventHdl, VclSimpleEvent&, rEvent, void)
+             rMember.nRestoreOrder = nRestoreOrder;
+         rMember.bParked = false;
+         pGroup->xActive = xFrame;
++        if (m_nNewTabGroup == pGroup->nId)
++            takeNewTabRibbon(xFrame);
+         if (!xPrevious.is())
+         {
+             // No active tab was known (the shown tab joined the group without a show event):
+@@ -1152,6 +1186,83 @@ IMPL_LINK(DocumentTabGroup, WindowEventHdl, VclSimpleEvent&, rEvent, void)
+ 
+ IMPL_LINK_NOARG(DocumentTabGroup, ParkIdleHdl, Timer*, void) { ParkPreviousHdl(nullptr); }
+ 
++void DocumentTabGroup::takeNewTabRibbon(const uno::Reference<frame::XFrame>& xFrame)
++{
++    m_nNewTabGroup = 0;
++    m_xNewTabRibbon = xFrame;
++    m_nNewTabRibbonTries = 60; // 3 s: a large template may take that long to show its ribbon
++    m_bNewTabRibbonBuilt = false;
++    m_aNewTabRibbonTimer.Stop();
++    NewTabRibbonHdl(nullptr);
++}
++
++IMPL_LINK_NOARG(DocumentTabGroup, NewTabRibbonHdl, Timer*, void)
++{
++    const uno::Reference<frame::XFrame> xFrame = lcl_get(m_xNewTabRibbon);
++    Group* pGroup = nullptr;
++    const Member* pMember = find(xFrame, &pGroup);
++    // only while the new tab is the shown tab of its window
++    const OUString aPage = pMember ? documenttabribbon::enter(pGroup->aRibbonPages, pMember->aModule)
++                                   : OUString();
++    if (aPage.isEmpty() || lcl_get(pGroup->xActive) != xFrame || !pMember->pWindow
++        || pMember->pWindow->isDisposed())
++    {
++        m_xNewTabRibbon.clear();
++        return;
++    }
++    // The ribbon of a new document is built while it loads, and built once more for the loaded
++    // document, on its first tab: show the remembered tab when a ribbon is there and for 2 s after.
++    const OUString aShown = ::hst::ribbon::GetRibbonPage(*pMember->pWindow);
++    if (!aShown.isEmpty())
++    {
++        if (!m_bNewTabRibbonBuilt)
++        {
++            m_bNewTabRibbonBuilt = true;
++            m_nNewTabRibbonTries = 40; // 2 s: the ribbon is built once more for the loaded document
++        }
++        if (aShown != aPage)
++            ::hst::ribbon::ShowRibbonPage(*pMember->pWindow, aPage);
++    }
++    if (--m_nNewTabRibbonTries > 0)
++        m_aNewTabRibbonTimer.Start();
++    else
++        m_xNewTabRibbon.clear();
++}
++
++IMPL_LINK_NOARG(DocumentTabGroup, PresentIdleHdl, Timer*, void)
++{
++    // HST Office (Windows): the tab shown cloaked is activated and laid out: paint it, let its picture
++    // be presented and composed, uncloak it and wait for the composition that shows it over the
++    // previous tab, which ParkIdleHdl then hides.
++    if (VclPtr<vcl::Window> pCloaked = std::move(m_pCloaked))
++    {
++        lcl_paintNow(pCloaked);
++        lcl_waitForComposition();
++        lcl_cloak(pCloaked, false);
++        lcl_waitForComposition();
++    }
++}
++
++void DocumentTabGroup::focusSoon(const uno::Reference<frame::XFrame>& xFrame)
++{
++    m_xFocusSoon = xFrame;
++    m_aFocusIdle.Start();
++    m_aFocusTimer.Start();
++}
++
++IMPL_LINK_NOARG(DocumentTabGroup, FocusIdleHdl, Timer*, void)
++{
++    // the idle or the timer, whichever comes first
++    m_aFocusIdle.Stop();
++    m_aFocusTimer.Stop();
++    const uno::Reference<frame::XFrame> xFrame = lcl_get(m_xFocusSoon);
++    m_xFocusSoon.clear();
++    Group* pGroup = nullptr;
++    // a switch after this one asked for its own tab
++    if (xFrame.is() && find(xFrame, &pGroup) && lcl_get(pGroup->xActive) == xFrame)
++        focus(xFrame);
++}
++
+ IMPL_LINK_NOARG(DocumentTabGroup, ParkPreviousHdl, void*, void)
+ {
+     // HST Office (Windows): the shown tab was cloaked until now: paint it, let its picture be
+@@ -1197,6 +1308,7 @@ void DocumentTabGroup::activate(const uno::Reference<frame::XFrame>& xFrame)
+ {
+     try
+     {
++        m_nNewTabGroup = 0; // a "+" whose document never came (Open cancelled) is over
+         Group* pGroup = nullptr;
+         Member* pTarget = find(xFrame, &pGroup);
+         if (!pTarget || !pTarget->pWindow || pTarget->pWindow->isDisposed())
+@@ -1211,7 +1323,10 @@ void DocumentTabGroup::activate(const uno::Reference<frame::XFrame>& xFrame)
+         const uno::Reference<frame::XFrame> xPrevious
+             = pPrevious ? lcl_get(pPrevious->xFrame) : uno::Reference<frame::XFrame>();
+         if (pPrevious && pPrevious->pWindow && pPrevious->pWindow->IsVisible())
++        {
+             copyGeometry(pPrevious->pWindow, pTarget->pWindow);
++            carryRibbon(*pGroup, pPrevious, pTarget);
++        }
+         pTarget->bParked = false;
+         VclPtr<vcl::Window> pTargetWindow = pTarget->pWindow;
+         const sal_uInt32 nGroup = pGroup->nId;
+@@ -1238,15 +1353,52 @@ void DocumentTabGroup::activate(const uno::Reference<frame::XFrame>& xFrame)
+             return;
+         }
+         pGroup->xActive = xFrame;
++        const bool bSwitch = xPrevious.is() && xPrevious != xFrame;
++#ifdef _WIN32
++        // Windows: a tab window shown before its frame is activated has no sidebar yet; the activation
++        // adds it and narrows the document, which the screen would show as two more pictures. Activate
++        // the frame while the window is still cloaked, and uncloak it once the layout and the painting
++        // that follow the activation are done (PresentIdleHdl), ahead of the idle work of a large
++        // document (waiting for that took up to 0.7 s on a 50-page document).
++        focus(xFrame);
++        pGroup = groupById(nGroup);
++        if (!pGroup || !find(xFrame) || lcl_get(pGroup->xActive) != xFrame)
++        {
++            // the activation switched elsewhere: never leave this window cloaked
++            if (m_pCloaked == pTargetWindow)
++            {
++                lcl_cloak(m_pCloaked, false);
++                m_pCloaked.reset();
++            }
++            return;
++        }
++        if (bSwitch)
++        {
++            // The previous tab stays under the shown one until the shown one is on the screen.
++            m_aToPark.push_back(xPrevious);
++            if (m_pCloaked == pTargetWindow)
++                m_aPresentIdle.Start();
++            m_aParkIdle.Start();
++        }
++#else
+         // The previous tab stays under the shown one until it has been painted and copied to the
+         // screen (ParkIdleHdl), so the desktop never shows through.
+-        if (xPrevious.is() && xPrevious != xFrame)
++        if (bSwitch)
+         {
+             lcl_paintNow(pTargetWindow);
+             m_aToPark.push_back(xPrevious);
+             m_aParkIdle.Start();
+         }
++#ifdef MACOSX
+         focus(xFrame);
++#else
++        // Activating the frame (sidebar, ribbon contexts, dispatchers) is the slow part of a switch: it
++        // runs once the shown tab is on the screen (gtk paints a shown window from its main loop), so
++        // the new document appears without waiting for it. The ribbon of the shown tab already shows the
++        // states of its own document.
++        focusSoon(xFrame);
++#endif
++#endif
+         if (find(xFrame, &pGroup))
+             update(*pGroup);
+     }
+@@ -1281,7 +1433,10 @@ void DocumentTabGroup::closeTab(const uno::Reference<frame::XFrame>& xFrame)
+             return;
+         // The save query is parented to the frame's window: show it first when it has one.
+         if (pMember->bParked && lcl_isModified(xFrame))
++        {
+             activate(xFrame);
++            focus(xFrame); // now: the save question below belongs to this frame
++        }
+         // .uno:CloseWin closes this view only (not other views of the document), asks to save
+         // when it is the last view, and turns the last tab into the Start Center.
+         lcl_dispatch(xFrame, u".uno:CloseWin"_ustr, u"_self"_ustr);
+@@ -1381,6 +1536,9 @@ IMPL_LINK_NOARG(DocumentTabGroup, DispatchHdl, void*, void)
+             touch(*pGroup);
+             if (uno::Reference<frame::XFrame> xActive = lcl_get(pGroup->xActive); xActive.is())
+                 xFrame = xActive;
++            // the new tab takes the ribbon tab this window shows now (takeNewTabRibbon)
++            carryRibbon(*pGroup, activeMember(*pGroup), nullptr);
++            m_nNewTabGroup = pGroup->nId;
+             lcl_dispatch(xFrame, rPending.aURL,
+                          rPending.aURL.startsWith(".uno:") ? u"_self"_ustr : u"_blank"_ustr);
+         }
+@@ -1425,6 +1583,8 @@ void DocumentTabGroup::removeMember(const uno::Reference<frame::XFrame>& xFrame,
+         if (!pMember)
+             return;
+         const bool bWasActive = lcl_get(pGroup->xActive) == xFrame;
++        if (bWasActive)
++            carryRibbon(*pGroup, pMember, nullptr); // remembered for the neighbour shown below
+         VclPtr<vcl::Window> pGeometry = pMember->pWindow;
+         size_t nIndex = pMember - pGroup->aMembers.data();
+         pMember->pBar.disposeAndClear();
+@@ -1448,6 +1608,7 @@ void DocumentTabGroup::removeMember(const uno::Reference<frame::XFrame>& xFrame,
+             Member& rNext = pGroup->aMembers[std::min(nIndex, pGroup->aMembers.size() - 1)];
+             if (pGeometry && !pGeometry->isDisposed() && pGeometry->IsVisible())
+                 copyGeometry(pGeometry, rNext.pWindow);
++            carryRibbon(*pGroup, nullptr, &rNext);
+             uno::Reference<frame::XFrame> xNext = lcl_get(rNext.xFrame);
+             rNext.bParked = false;
+             pGroup->xActive = xNext;
+@@ -1858,10 +2019,14 @@ void DocumentTabGroup::detach(const uno::Reference<frame::XFrame>& xFrame,
+         // computed before anything moves: the size the window has when not maximized
+         const OUString aState = lcl_detachedState(pSourceWindow, rTopLeft);
+         const sal_uInt32 nSource = pSource->nId;
++        carryRibbon(*pSource, pShown, nullptr); // the ribbon tab the window shows now
+         Member aMoved = takeOut(*pSource, pMember - pSource->aMembers.data());
+         // A tab of an HST Office window becomes an HST Office window, a tab of HST Writer a
+         // window of HST Writer.
+         Group& rTarget = newGroup(pSource->aKind);
++        // The new window starts with the ribbon of the window the tab was dragged out of.
++        rTarget.aRibbonPages = pSource->aRibbonPages;
++        carryRibbon(rTarget, nullptr, &aMoved);
+         aMoved.bParked = false;
+         rTarget.aMembers.push_back(aMoved);
+         rTarget.xActive = xFrame;
+@@ -1947,6 +2112,7 @@ bool DocumentTabGroup::mergeAt(const uno::Reference<frame::XFrame>& xFrame, cons
+             const sal_uInt32 nSource = pSource->nId;
+             Member aMoved = takeOut(*pSource, pMember - pSource->aMembers.data());
+             Group& rTarget = *pGroup;
++            carryRibbon(rTarget, pTarget, &aMoved); // the dropped tab shows the ribbon of the window it joins
+             const uno::Reference<frame::XFrame> xPrevious = lcl_get(rTarget.xActive);
+             VclPtr<vcl::Window> pPreviousWindow = pTarget->pWindow;
+             auto it = rTarget.aMembers.begin() + (pTarget - rTarget.aMembers.data()) + 1;
+@@ -2278,6 +2444,12 @@ void DocumentTabGroup::shutdown()
+     m_aApplyWindowModesTimer.Stop();
+     m_aParkIdle.Stop();
+     m_aParkRetryTimer.Stop();
++    m_aFocusIdle.Stop();
++    m_aFocusTimer.Stop();
++    m_aPresentIdle.Stop();
++    m_aNewTabRibbonTimer.Stop();
++    m_xNewTabRibbon.clear();
++    m_xFocusSoon.clear();
+     if (VclPtr<vcl::Window> pCloaked = std::move(m_pCloaked))
+         lcl_cloak(pCloaked, false);
+     m_aRestore.clear();
+--- a/include/vcl/HstRibbonContext.hxx
++++ b/include/vcl/HstRibbonContext.hxx
+@@ -10,6 +10,8 @@
+ 
+ #include <string_view>
+ 
++#include <rtl/ustring.hxx>
++
+ #include <vcl/dllapi.h>
+ #include <vcl/EnumContext.hxx>
+ 
+@@ -36,6 +38,16 @@ VCL_DLLPUBLIC void NoteObjectCommand(std::u16string_view aCommandPath);
+ /// Table Design...) on the Tabbed notebookbar of rWindow's frame, as a double-click on an object does in
+ /// Office. Does nothing when no contextual tab is shown or the frame has no Tabbed notebookbar.
+ VCL_DLLPUBLIC void OpenContextualTab(const vcl::Window& rWindow);
++
++/// HST Office: the id (.ui name) of the page the Tabbed notebookbar of rWindow's frame shows, "" without one.
++/// Document tabs of one application keep the ribbon tab the user chose (DocumentTabGroup carries it).
++VCL_DLLPUBLIC OUString GetRibbonPage(const vcl::Window& rWindow);
++
++/// HST Office: show the page rPage (a GetRibbonPage id) on the Tabbed notebookbar of rWindow's frame, laid out
++/// at once, so a hidden window is shown with its final ribbon. Nothing changes when rPage is the current page
++/// already, unknown, disabled, or its tab is not shown in the current context (a contextual tab of another
++/// document's selection). Returns whether rPage is the current page.
++VCL_DLLPUBLIC bool ShowRibbonPage(const vcl::Window& rWindow, std::u16string_view rPage);
+ }
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/include/vcl/tabctrl.hxx
++++ b/include/vcl/tabctrl.hxx
+@@ -217,6 +217,9 @@ public:
+     /// HST Office: whether the shown page nPageId has no tab on a narrow row (ImplPlaceTabs left it off): the menu
+     /// button's menu and the KeyTips still reach it
+     bool HstIsOffRow( sal_uInt16 nPageId ) const;
++    /// HST Office: make nPageId the current page when the current context shows its tab and it is enabled, laid
++    /// out at once (hst::ribbon::ShowRibbonPage); returns whether nPageId is the current page afterwards
++    bool HstShowPage( sal_uInt16 nPageId );
+ 
+     virtual Size        calculateRequisition() const override;
+ 
+--- a/vcl/source/control/tabctrl.cxx
++++ b/vcl/source/control/tabctrl.cxx
+@@ -2551,6 +2551,29 @@ void SetRibbonSubContext(const vcl::Window& rWindow, vcl::EnumContext::Context e
+     if (NotebookbarTabControlBase* pTabs = lcl_findTabControl(pSystemWindow->GetNotebookBar().get()))
+         pTabs->HstSetSubContext(eSub);
+ }
++
++static NotebookbarTabControlBase* lcl_ribbonTabs(const vcl::Window& rWindow)
++{
++    SystemWindow* pSystemWindow = rWindow.GetSystemWindow();
++    if (!pSystemWindow || !pSystemWindow->GetNotebookBar())
++        return nullptr; // no Tabbed notebookbar on this frame (other UI modes, LibreOfficeKit)
++    return lcl_findTabControl(pSystemWindow->GetNotebookBar().get());
++}
++
++OUString GetRibbonPage(const vcl::Window& rWindow)
++{
++    const NotebookbarTabControlBase* pTabs = lcl_ribbonTabs(rWindow);
++    return pTabs && pTabs->GetCurPageId() ? pTabs->GetPageName(pTabs->GetCurPageId()) : OUString();
++}
++
++bool ShowRibbonPage(const vcl::Window& rWindow, std::u16string_view rPage)
++{
++    NotebookbarTabControlBase* pTabs = lcl_ribbonTabs(rWindow);
++    if (!pTabs || rPage.empty())
++        return false;
++    const sal_uInt16 nPageId = pTabs->GetPageId(OUString(rPage));
++    return nPageId && pTabs->HstShowPage(nPageId);
++}
+ }
+ 
+ void NotebookbarTabControlBase::dispose()
+@@ -2643,6 +2666,21 @@ bool NotebookbarTabControlBase::HstIsOffRow( sal_uInt16 nPageId ) const
+            && !mpTabCtrlData->maItemList.front().maRect.IsEmpty(); // laid out, and this tab left off
+ }
+ 
++bool NotebookbarTabControlBase::HstShowPage( sal_uInt16 nPageId )
++{
++    if (GetCurPageId() == nPageId)
++        return true;
++    const ImplTabItem* pItem = ImplGetItem(nPageId);
++    if (!pItem || !pItem->m_bVisible || !pItem->m_bEnabled || !GetTabPage(nPageId) || HstIsDropped())
++        return false;
++    // SetCurPageId, not SelectTabPage: no select handlers run (the compact ribbon drops a page over the document on
++    // a selection), the page only becomes the current one. Resize lays it out now (the banner room first, then the
++    // page at its final width) instead of in the posted layout of the next show.
++    SetCurPageId(nPageId);
++    Resize();
++    return GetCurPageId() == nPageId;
++}
++
+ bool NotebookbarTabControlBase::ImplPlaceTabs( tools::Long nWidth )
+ {
+     nWidth -= m_nHstRowReserve; // HST Office: the compact ribbon's banner stands at the right end of the row

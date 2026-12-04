@@ -5,8 +5,8 @@
 The index of the search is built at run time from the menus, the add-on menus and the ribbon; the search words of
 extensions/hst-vietnamese-tools/FeatureSearch.xcu are matched against what users type. This test mirrors the ranking
 of hst-feature-search-ux.patch (scoreMatch in CommandPopup.cxx) and checks queries users type that used to find
-nothing: each must reach its command through the keywords alone. It also checks the 20 HST tips of the day
-(hst-tipoftheday-hst-tips.patch).
+nothing: each must reach its command through the keywords alone (test_feature_search_keywords.py: common commands,
+the bonus within one rank). It also checks the 20 HST tips of the day (hst-tipoftheday-hst-tips.patch).
 """
 import os
 import re
@@ -75,7 +75,7 @@ def strength(haystack, needle):
 
 
 def score(entry, query):
-    """scoreMatch of an entry {command, label, path, keywords, tooltip} (texts already folded)."""
+    """scoreMatch of an entry {command, label, path, keywords, tooltip} (texts already folded): rank * 100 + bonus."""
     total = LABEL_SCORE[strength(entry.get("label", ""), query)]
     kw = strength(entry.get("keywords", ""), query)
     total = max(total, 75 if kw >= 4 else 65 if kw >= 2 else 0)
@@ -86,7 +86,7 @@ def score(entry, query):
         total = 20
     if not total:
         return 0
-    return total + (0 if entry["command"].startswith(".uno:") else 8) + (5 if entry.get("keywords") else 0)
+    return total * 100 + (0 if entry["command"].startswith(".uno:") else 8) + (5 if entry.get("keywords") else 0)
 
 
 def child(root, name):
@@ -118,7 +118,7 @@ class FeatureSearchUxTest(unittest.TestCase):
         for query, command in GATE:
             with self.subTest(query=query):
                 self.assertIn(command, words)
-                self.assertGreaterEqual(score({"command": command, "keywords": words[command]}, fold(query)), 65)
+                self.assertGreaterEqual(score({"command": command, "keywords": words[command]}, fold(query)) // 100, 65)
 
     def test_word_start_ranks_before_hst_boost_and_inside_a_word(self):
         words = keywords()
@@ -138,6 +138,7 @@ class FeatureSearchUxTest(unittest.TestCase):
         commands = [e["command"] for e in ranked if score(e, "tien")]
         self.assertLess(commands.index("org.hst.office.vi:FormatVnd"), commands.index("org.hst.office.vi:UILanguageVi"))
         self.assertLess(commands.index(".uno:FreezePanesColumn"), commands.index("org.hst.office.vi:UILanguageVi"))
+        self.assertLess(commands.index("org.hst.office.vi:FormatVnd"), commands.index(".uno:FreezePanesColumn"))  # same rank
         self.assertNotIn(".uno:Gallery", commands)
         self.assertGreater(score({"command": ".uno:X", "label": "dinh dang"}, "dang"),
                            score({"command": ".uno:Y", "label": "dang ky"}, "ang"))

@@ -1,0 +1,138 @@
+HST Office: "Xuất PDF" (Export Directly as PDF) of a spreadsheet saves its selected sheets, not the whole workbook.
+
+hst-sheets-export-active-sheet.patch made the PDF filter export the selected sheets of a spreadsheet when an
+export without options comes from its window, which the store dialog was to tell with SelectionOnly. It never
+did for this command: OutputFileDialog sets SelectionOnly before the file dialog, but the file dialog of a PDF
+export (FILESAVE_AUTOEXTENSION, no selection box) clears SID_SELECTION after it runs
+(FileDialogHelper_Impl::execute: "the item should remain only if it was set by the dialog"), and a target given
+with the command (URL) skips the dialog. The PDF filter so saw no SelectionOnly and exported every sheet. The
+test of that patch stored with SelectionOnly itself, so it passed.
+- sfx2 guisaveas.cxx (FinishGUIStoreModel): for Export Directly as PDF, after the file dialog, pass
+  SelectionOnly when the view has a selection and the caller did not give SelectionOnly. A spreadsheet then
+  exports its selected sheets (one tab clicked: that sheet; Shift/Ctrl on more tabs: those sheets). Text,
+  slides and drawings ignore it in the PDF filter, so their PDF does not change; Export as PDF (the options
+  dialog), the booklet export (it passes FilterData) and soffice --convert-to do not change either.
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: CppunitTest_filter_pdf (testCalcExportDirectToPdfCommandExportsSelectedSheets,
+testCalcExportDirectToPdfCommandSingleSheet, testWriterExportDirectToPdfCommandExportsAllPages).
+---
+--- a/filter/qa/pdf.cxx
++++ b/filter/qa/pdf.cxx
+@@ -70,6 +70,7 @@
+                  const uno::Sequence<beans::PropertyValue>& rFilterData = {},
+                  bool bSelectionOnly = false);
+     std::vector<OUString> pdfPageTexts(vcl::pdf::PDFium& rPDFium);
++    void exportDirectlyAsPdf();
+ };
+ 
+ void Test::setUp()
+@@ -783,6 +784,86 @@
+     CPPUNIT_ASSERT_EQUAL(size_t(2), aTexts.size());
+     CPPUNIT_ASSERT(aTexts[0].indexOf(u"S1") >= 0);
+ }
++
++/// Runs the "Xuất PDF" command (Export Directly as PDF) of the document's window into the temp file.
++void Test::exportDirectlyAsPdf()
++{
++    dispatchCommand(mxComponent, u".uno:ExportDirectToPDF"_ustr,
++                    { comphelper::makePropertyValue(u"SynchronMode"_ustr, true),
++                      comphelper::makePropertyValue(u"URL"_ustr, maTempFile.GetURL()) });
++}
++
++CPPUNIT_TEST_FIXTURE(Test, testCalcExportDirectToPdfCommandExportsSelectedSheets)
++{
++    std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
++    if (!pPDFium)
++        return;
++
++    // Given a spreadsheet of two sheets whose second sheet alone is selected (its tab clicked):
++    loadFromURL(u"private:factory/scalc"_ustr);
++    fillTwoSheets();
++    showSheet(1);
++
++    // When running the command of the "Xuất PDF" button:
++    exportDirectlyAsPdf();
++
++    // Then only that sheet is in the PDF. Before, the command exported the whole workbook: the store
++    // dialog did not pass the view's selection on to the PDF filter.
++    std::vector<OUString> aTexts = pdfPageTexts(*pPDFium);
++    CPPUNIT_ASSERT_EQUAL(size_t(1), aTexts.size());
++    CPPUNIT_ASSERT(aTexts[0].indexOf(u"S2") >= 0);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(-1), aTexts[0].indexOf(u"S1"));
++
++    // And with both sheet tabs selected, both sheets are in the PDF.
++    dispatchCommand(mxComponent, u".uno:TableSelectAll"_ustr, {});
++    exportDirectlyAsPdf();
++    aTexts = pdfPageTexts(*pPDFium);
++    CPPUNIT_ASSERT_EQUAL(size_t(2), aTexts.size());
++    CPPUNIT_ASSERT(aTexts[0].indexOf(u"S1") >= 0);
++    CPPUNIT_ASSERT(aTexts[1].indexOf(u"S2") >= 0);
++}
++
++CPPUNIT_TEST_FIXTURE(Test, testCalcExportDirectToPdfCommandSingleSheet)
++{
++    std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
++    if (!pPDFium)
++        return;
++
++    // Given a spreadsheet of a single sheet:
++    loadFromURL(u"private:factory/scalc"_ustr);
++    uno::Reference<sheet::XSpreadsheetDocument> xDocument(mxComponent, uno::UNO_QUERY_THROW);
++    uno::Reference<container::XIndexAccess> xIndex(xDocument->getSheets(), uno::UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheet> xSheet(xIndex->getByIndex(0), uno::UNO_QUERY_THROW);
++    xSheet->getCellByPosition(0, 0)->setFormula(u"S1"_ustr);
++
++    // When running the command of the "Xuất PDF" button:
++    exportDirectlyAsPdf();
++
++    // Then that sheet is the PDF.
++    std::vector<OUString> aTexts = pdfPageTexts(*pPDFium);
++    CPPUNIT_ASSERT_EQUAL(size_t(1), aTexts.size());
++    CPPUNIT_ASSERT(aTexts[0].indexOf(u"S1") >= 0);
++}
++
++CPPUNIT_TEST_FIXTURE(Test, testWriterExportDirectToPdfCommandExportsAllPages)
++{
++    std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
++    if (!pPDFium)
++        return;
++
++    // Given a text document of three pages, the cursor on the last one:
++    loadFromURL(u"private:factory/swriter"_ustr);
++    insertNumberedPages(3);
++
++    // When running the command of the "Xuất PDF" button:
++    exportDirectlyAsPdf();
++
++    // Then the PDF still has every page: the view's selection is for spreadsheets only.
++    std::vector<OUString> aTexts = pdfPageTexts(*pPDFium);
++    CPPUNIT_ASSERT_EQUAL(size_t(3), aTexts.size());
++    CPPUNIT_ASSERT(aTexts[0].indexOf(u"P1") >= 0);
++    CPPUNIT_ASSERT(aTexts[2].indexOf(u"P3") >= 0);
++}
+ }
+ 
+ CPPUNIT_PLUGIN_IMPLEMENT();
+--- a/sfx2/source/doc/guisaveas.cxx
++++ b/sfx2/source/doc/guisaveas.cxx
+@@ -2127,6 +2127,19 @@
+             uno::Reference< uno::XInterface >(), sal_uInt32(ERRCODE_IO_ABORT));
+     comphelper::ScopeGuard aHstValuesGuard( [&aModelData] { aModelData.ClearHstValueFunctions(); } );
+ 
++    // HST: Export Directly as PDF ("Xuất PDF") exports what the view shows: pass the view's selection on to the
++    // PDF filter (SelectionOnly), which then gives a spreadsheet's selected sheets (pdffilter.cxx), as Excel's
++    // Save as PDF gives its active sheet(s). OutputFileDialog sets SelectionOnly too, but the file dialog of a
++    // PDF export has no selection box and drops it again (FileDialogHelper_Impl::execute), and a target given
++    // with the command skips that dialog. Text, slides and drawings ignore it in the PDF filter.
++    if ( ( nStoreMode & PDFDIRECTEXPORT_REQUESTED )
++         && aModelData.GetMediaDescr().find( u"SelectionOnly"_ustr ) == aModelData.GetMediaDescr().end() )
++    {
++        uno::Reference< view::XSelectionSupplier > xSel( aModelData.GetModel()->getCurrentController(), uno::UNO_QUERY );
++        if ( xSel.is() && xSel->getSelection().hasValue() )
++            aModelData.GetMediaDescr()[u"SelectionOnly"_ustr] <<= true;
++    }
++
+     // so the arguments will not change any more and can be stored to the main location
+     aArgsSequence = aModelData.GetMediaDescr().getAsConstPropertyValueList();
+ 

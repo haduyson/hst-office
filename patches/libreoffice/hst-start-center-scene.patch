@@ -1,0 +1,3142 @@
+HST Office: the Start Center drawn as a retained scene, the same way on Windows, Linux and macOS.
+
+- <vcl/hst/scene.hxx>: a small drawing engine for the surfaces HST draws by hand. A surface is a list of
+  nodes (the rectangle a node may paint into, its shadow and focus ring included, and the function
+  painting it). A paint renders only the nodes reaching into the areas the window invalidated, with
+  Skia on the CPU into a buffer of that area's size, and puts it on the window as one bitmap: the
+  window system's backend (Skia, cairo or Quartz) only copies an image. A Retina window is rendered at
+  its backing store's resolution.
+- Text: the Noto Sans Regular and Bold the installation ships (share/fonts/truetype, or the Windows
+  fonts folder the installer puts them in), shaped by HarfBuzz, so a line is laid out alike on every
+  platform; a character Noto Sans lacks comes from the platform's fallback. Cuts with "…" and line
+  breaks never split a letter from its combining marks.
+- Shadows are blurred once per radius and stretched in nine pieces; rounded rectangles, borders and
+  rings sit on the pixel grid (a 1 px border is one crisp column).
+- Every cache is bounded: shaped lines (512), shadows (16); the canvas's icons and logos are dropped
+  when it holds more than 64 sizes.
+- The canvas becomes nodes after each layout: the background, the left panel, each menu item, each
+  solution card, the heading, the search frame, each tile, the Recent card and each row, the Pinned
+  card and each item. A hover, press or focus change repaints that item alone; a hover eases in and
+  out over 120 ms (not when the system asks for reduced motion), the cards' shadow growing with it.
+- The canvas no longer asks for its frame's double buffer: it paints whole areas itself, without
+  flicker, and the document later shown in the frame paints straight onto its window.
+- Tests: crisp borders, painting only the invalidated area, Vietnamese text measuring, cutting and
+  wrapping, bounded caches.
+
+--- /dev/null
++++ b/include/vcl/hst/scene.hxx
+@@ -0,0 +1,200 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#pragma once
++
++#include <rtl/ustring.hxx>
++#include <tools/color.hxx>
++#include <tools/gen.hxx>
++#include <vcl/dllapi.h>
++
++#include <functional>
++#include <memory>
++#include <vector>
++
++class Bitmap;
++class OutputDevice;
++namespace basegfx
++{
++class B2DPolygon;
++}
++
++/* The HST scene: one drawing path for the HST surfaces drawn by hand (the Start Center first), the
++   same on Windows, Linux and macOS. A surface describes itself as nodes (a rectangle and a function
++   that paints it); a change of state repaints only the nodes it touches. The pixels are rendered
++   by Skia on the CPU into a buffer the size of the area being painted and handed to the window as
++   one bitmap, so the window system's own backend (Skia, cairo or Quartz) only copies an image.
++
++   Text uses the Noto Sans faces the installation ships, shaped by HarfBuzz: the layout of a line is
++   the same on every platform, only the glyph rasteriser is the platform's (FreeType, DirectWrite,
++   CoreText). Every cache here is bounded. */
++namespace hst::scene
++{
++/** Whether the scene can draw (Skia is part of the build and the fonts were found). */
++VCL_DLLPUBLIC bool IsAvailable();
++
++/** A text style: its size in device pixels and whether it is bold (the faces are Regular and Bold). */
++struct TextStyle
++{
++    double fSize = 15;
++    bool bBold = false;
++    bool operator==(const TextStyle&) const = default;
++};
++
++/** Metrics and measures of text, without drawing it. */
++namespace text
++{
++/** The height of a line (ascent + descent) in device pixels. */
++VCL_DLLPUBLIC double LineHeight(const TextStyle& rStyle);
++/** The distance from the top of a line to its baseline. */
++VCL_DLLPUBLIC double Ascent(const TextStyle& rStyle);
++/** The advance width of rText on one line. */
++VCL_DLLPUBLIC double Width(const OUString& rText, const TextStyle& rStyle);
++/** rText cut with "…" so that it fits fMaxWidth (rText itself when it fits). */
++VCL_DLLPUBLIC OUString Ellipsize(const OUString& rText, const TextStyle& rStyle, double fMaxWidth);
++/** rText broken into lines of at most fMaxWidth at spaces (a word longer than a line is cut with
++    "…"); with nMaxLines > 0 the last line kept ends with "…" when text is left over. */
++VCL_DLLPUBLIC std::vector<OUString> Wrap(const OUString& rText, const TextStyle& rStyle, double fMaxWidth,
++                                         int nMaxLines = 0);
++}
++
++/** An image the painter can draw (made once from a VCL bitmap, kept by the caller). */
++class VCL_DLLPUBLIC Image
++{
++public:
++    Image();
++    ~Image();
++    Image(const Image&);
++    Image& operator=(const Image&);
++    static Image FromBitmap(const Bitmap& rBitmap);
++    bool IsEmpty() const;
++    Size GetSizePixel() const;
++
++    struct Impl;
++    const Impl* GetImpl() const { return mpImpl.get(); }
++
++private:
++    std::shared_ptr<Impl> mpImpl;
++};
++
++/** A soft drop shadow below a card: blurred, offset down, in a colour of some opacity. */
++struct Shadow
++{
++    double fBlur = 8; ///< the blur radius in device pixels
++    double fOffsetY = 2;
++    Color aColor;
++    double fOpacity = 0.08;
++};
++
++/** Draws into the area being rendered. Coordinates are the surface's device pixels (doubles: a
++    rectangle's edges are pixel edges, Right()+1 and Bottom()+1 being the far ones). */
++class VCL_DLLPUBLIC Painter
++{
++public:
++    struct Impl;
++    explicit Painter(Impl& rImpl);
++
++    /** Fills rArea with a linear gradient from aFrom to aTo along fAngleDeg (0: left to right,
++        90: top to bottom; 30: from the top left down to the right). */
++    void LinearGradient(const tools::Rectangle& rArea, const Color& aFrom, const Color& aTo, double fAngleDeg);
++    /** A disc of fRadius around (fX, fY) filled with a vertical fade from aTop to aBottom. */
++    void FadedDisc(double fX, double fY, double fRadius, const Color& aTop, const Color& aBottom);
++    void StrokeCircle(double fX, double fY, double fRadius, const Color& rColor, double fWidth);
++    void FillRect(const tools::Rectangle& rRect, const Color& rColor);
++    /** A rounded rectangle on the pixel grid: the fill covers rRect's pixels; a border of fWidth lies
++        inside them, its outer edge on the edge pixels, crisp at any width. COL_TRANSPARENT skips a part. */
++    void RoundRect(const tools::Rectangle& rRect, double fRadius, const Color& rFill, const Color& rBorder,
++                   double fBorderWidth = 1.0);
++    /** The shadow of a rounded rectangle (drawn first, below it), at fStrength (0..1) of its opacity: a
++        transition fades a shadow in without blurring a new one for every frame. */
++    void DropShadow(const tools::Rectangle& rRect, double fRadius, const Shadow& rShadow, double fStrength = 1.0);
++    /** A horizontal line of one pixel between nX1 and nX2 at row nY. */
++    void HLine(tools::Long nX1, tools::Long nX2, tools::Long nY, const Color& rColor);
++    /** Lines with round caps and joins, and filled polygons (the outline glyphs). */
++    void StrokePolygon(const basegfx::B2DPolygon& rPolygon, const Color& rColor, double fWidth);
++    void FillPolygon(const basegfx::B2DPolygon& rPolygon, const Color& rColor);
++    /** rImage scaled into rDest (high quality when the sizes differ). */
++    void DrawImage(const Image& rImage, const tools::Rectangle& rDest);
++    /** One line of text starting at fX, its line box vertically centred on fCentreY, cut with "…"
++        at fMaxWidth (no limit when <= 0); returns the width drawn. bUnderline draws a 1 px line
++        under it (links under the mouse). */
++    double Text(const OUString& rText, const TextStyle& rStyle, const Color& rColor, double fX, double fCentreY,
++                double fMaxWidth = 0, bool bUnderline = false);
++    /** Text wrapped within rBox's width from its top, at most nMaxLines (0: as many as fit). */
++    void TextBlock(const OUString& rText, const TextStyle& rStyle, const Color& rColor,
++                   const tools::Rectangle& rBox, int nMaxLines = 0);
++
++    /** Everything until the matching Restore() is clipped to rClip (intersected with the current clip). */
++    void SaveClip(const tools::Rectangle& rClip);
++    /** Everything until the matching Restore() is drawn at fOpacity (0..1), composited as one layer. */
++    void SaveOpacity(const tools::Rectangle& rBounds, double fOpacity);
++    /** Everything until the matching Restore() is moved by (fDX, fDY). */
++    void SaveTranslate(double fDX, double fDY);
++    void Restore();
++
++private:
++    Impl& mrImpl;
++};
++
++/** A node of a scene: the rectangle it may paint into (its shadow and focus ring included) and the
++    function painting it. The function reads the current state of its item when it runs. */
++struct Node
++{
++    tools::Rectangle aBounds;
++    std::function<void(Painter&)> aPaint;
++};
++
++/** The nodes of a surface in painting order (backgrounds first). */
++class VCL_DLLPUBLIC Scene
++{
++public:
++    void Clear() { maNodes.clear(); }
++    void Add(const tools::Rectangle& rBounds, std::function<void(Painter&)> aPaint);
++    const std::vector<Node>& GetNodes() const { return maNodes; }
++    /** Paints the nodes that reach into rArea. */
++    void Paint(Painter& rPainter, const tools::Rectangle& rArea) const;
++
++private:
++    std::vector<Node> maNodes;
++};
++
++/** Renders the parts of a scene a window paints and puts them on the window's device. */
++namespace present
++{
++/** Renders rScene for every rectangle of rAreas (device pixels of rDev) and draws the pixels at
++    the same place. A window whose device pixels are logical points (macOS) keeps a backing store of
++    more pixels: the areas are rendered at the backing store's resolution and drawn back to their
++    logical size, so the text and the edges stay sharp. fScale > 0 sets that resolution instead. */
++VCL_DLLPUBLIC void Present(OutputDevice& rDev, const std::vector<tools::Rectangle>& rAreas, const Scene& rScene,
++                           double fScale = 0);
++}
++
++/** Smooth state changes: the eased progress of a transition, from 0 to 1. */
++namespace motion
++{
++/** The ease-out cubic of fT in [0, 1]. */
++inline double EaseOut(double fT)
++{
++    const double f = 1.0 - (fT < 0 ? 0 : fT > 1 ? 1 : fT);
++    return 1.0 - f * f * f;
++}
++/** The colour between aFrom (fT = 0) and aTo (fT = 1). */
++VCL_DLLPUBLIC Color Mix(const Color& aFrom, const Color& aTo, double fT);
++}
++
++/** For tests: the number of entries in each bounded cache (shaped runs, shadows, typefaces). */
++struct CacheSizes
++{
++    size_t nRuns = 0;
++    size_t nShadows = 0;
++};
++VCL_DLLPUBLIC CacheSizes GetCacheSizes();
++constexpr size_t MAX_CACHED_RUNS = 512;
++constexpr size_t MAX_CACHED_SHADOWS = 16;
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sfx2/qa/cppunit/hststartcenter.cxx
++++ b/sfx2/qa/cppunit/hststartcenter.cxx
+@@ -42,6 +42,7 @@
+ #include <vcl/event.hxx>
+ #include <vcl/hst/designtokens.hxx>
+ #include <vcl/hst/drawhelpers.hxx>
++#include <vcl/hst/scene.hxx>
+ #include <vcl/scheduler.hxx>
+ #include <vcl/settings.hxx>
+ #include <vcl/svapp.hxx>
+@@ -64,6 +65,18 @@
+ 
+ namespace
+ {
++/** A step of the Start Center's type scale as the scene draws it at 100 %: 12 px times the step's
++    scale, never below 12 px; semibold and bold steps are bold. */
++::hst::scene::TextStyle sceneStyle(const ::hst::design::TypeStyle& rType)
++{
++    return { std::max(12.0, 12.0 * rType.fScale), rType.eWeight >= WEIGHT_SEMIBOLD };
++}
++
++tools::Long lineHeight(const ::hst::design::TypeStyle& rType)
++{
++    return static_cast<tools::Long>(std::ceil(::hst::scene::text::LineHeight(sceneStyle(rType))));
++}
++
+ /** Records the commands the Start Center dispatches to its frame (the update check is a command of
+     the bundled extension, which the test environment does not have). */
+ class RecordingInterceptor final
+@@ -530,14 +543,14 @@
+ 
+ CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testDocumentFromTilePaintsUnbuffered)
+ {
+-    // The canvas paints through its frame's buffer. A document made from a tile replaces the Start
+-    // Center in the same frame and must not keep that buffer: Sheets' grid paints straight onto its
+-    // window, so the buffer, which holds only the background, was copied over the cells and the
+-    // grid lines, and the sheet stayed blank.
++    // The canvas renders the areas it paints itself and needs no buffer of its frame. A document
++    // made from a tile replaces the Start Center in the same frame and must not paint through one:
++    // Sheets' grid paints straight onto its window, so a buffer holding only the background was
++    // copied over the cells and the grid lines, and the sheet stayed blank.
+     for (sal_Int64 i = 0; i < 3; ++i)
+     {
+         openStartCenter();
+-        CPPUNIT_ASSERT(canvas()->SupportsDoubleBuffering());
++        CPPUNIT_ASSERT(!canvas()->SupportsDoubleBuffering());
+         press(u"Quickly Create a New Document", i);
+         VclPtr<vcl::Window> pDocument = VCLUnoHelper::GetWindow(mxFrame->getComponentWindow());
+         CPPUNIT_ASSERT(pDocument);
+@@ -616,14 +629,13 @@
+     // the heading is one line in the column whenever its text fits the column, which the
+     // Vietnamese "HASON TECH - Giải pháp chuyển đổi số" does (the column and the type grow together
+     // with the DPI, so this holds at 125 % too)
+-    ScopedVclPtrInstance<VirtualDevice> xMeasure;
+-    xMeasure->SetFont(::hst::design::MakePixelFont(pCanvas->GetSettings().GetStyleSettings(),
+-                                                      ::hst::design::type::Strong, pCanvas->GetOutDev()->GetDPIY()));
+-    const tools::Long nLine = xMeasure->GetTextHeight();
++    using ::hst::scene::text::Width;
++    const auto aStrong = sceneStyle(::hst::design::type::Strong);
++    const tools::Long nLine = lineHeight(::hst::design::type::Strong);
+     const tools::Long nColumn = aSolutionsArea.GetWidth();
+-    CPPUNIT_ASSERT_LESS(nColumn, xMeasure->GetTextWidth(u"HASON TECH - Giải pháp chuyển đổi số"_ustr));
++    CPPUNIT_ASSERT_LESS(double(nColumn), Width(u"HASON TECH - Giải pháp chuyển đổi số"_ustr, aStrong));
+     const OUString aHeading = xSolutions->getAccessibleName();
+-    const int nLines = xMeasure->GetTextWidth(aHeading) <= nColumn ? 1 : 2;
++    const int nLines = Width(aHeading, aStrong) <= nColumn ? 1 : 2;
+     tools::Long nInkTop = -1, nInkBottom = -1;
+     for (tools::Long y = aMenuArea.Bottom() + 1; y < aFirstCard.Top() - 1; ++y)
+         for (tools::Long x = aSolutionsArea.Left(); x < aSolutionsArea.Right(); ++x)
+@@ -641,12 +653,8 @@
+     // The test runs in the English UI, so these are the English short taglines (the Vietnamese ones
+     // are checked by the Vietnamese screenshots)
+     CPPUNIT_ASSERT(Application::GetSettings().GetUILanguageTag().getLanguage() != "vi");
+-    xMeasure->SetFont(::hst::design::MakePixelFont(pCanvas->GetSettings().GetStyleSettings(),
+-                                                      ::hst::design::type::CardTitle, pCanvas->GetOutDev()->GetDPIY()));
+-    const tools::Long nName = xMeasure->GetTextHeight();
+-    xMeasure->SetFont(::hst::design::MakePixelFont(pCanvas->GetSettings().GetStyleSettings(),
+-                                                      ::hst::design::type::Caption, pCanvas->GetOutDev()->GetDPIY()));
+-    const tools::Long nTwoLines = 6 + 20 + 3 + nName + 1 + 2 * xMeasure->GetTextHeight() + 6;
++    const tools::Long nName = lineHeight(::hst::design::type::CardTitle);
++    const tools::Long nTwoLines = 6 + 20 + 3 + nName + 1 + 2 * lineHeight(::hst::design::type::Caption) + 6;
+     for (sal_Int64 i = 0; i < 6; ++i)
+         CPPUNIT_ASSERT_LESSEQUAL(nTwoLines, bounds(context(xSolutions->getAccessibleChild(i))).GetHeight());
+ 
+@@ -811,6 +819,178 @@
+     CPPUNIT_ASSERT_EQUAL(aBack, xDev->GetPixel(Point(aRect.Left() + 2, nMidY)));
+ }
+ 
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCrispBorders)
++{
++    // the scene's rounded rectangles sit on the pixel grid like the ones above: a 1 px border is one
++    // column of its own colour, a fill covers exactly its pixels, a 2 px ring is two columns inside
++    namespace scene = ::hst::scene;
++    CPPUNIT_ASSERT(scene::IsAvailable());
++    const Color aBack(0xEE, 0xF2, 0xF8), aFill(COL_WHITE), aBorder(0xD9, 0xE1, 0xEB);
++    const tools::Rectangle aAll(Point(0, 0), Size(80, 60));
++    const tools::Rectangle aRect(Point(10, 10), Size(50, 30));
++    const tools::Long nMidY = aRect.Center().Y(), nMidX = aRect.Center().X();
++    ScopedVclPtrInstance<VirtualDevice> xDev;
++    xDev->SetOutputSizePixel(aAll.GetSize());
++    const auto render = [&](const Color& rFill, const Color& rBorder, double fWidth) {
++        scene::Scene aScene;
++        aScene.Add(aAll, [&](scene::Painter& rPainter) { rPainter.FillRect(aAll, aBack); });
++        aScene.Add(aRect, [&](scene::Painter& rPainter) { rPainter.RoundRect(aRect, 10, rFill, rBorder, fWidth); });
++        scene::present::Present(*xDev, { aAll }, aScene);
++    };
++
++    render(aFill, aBorder, 1.0);
++    CPPUNIT_ASSERT_EQUAL(aBack, xDev->GetPixel(Point(aRect.Left() - 1, nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aBorder, xDev->GetPixel(Point(aRect.Left(), nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aFill, xDev->GetPixel(Point(aRect.Left() + 1, nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aFill, xDev->GetPixel(Point(aRect.Right() - 1, nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aBorder, xDev->GetPixel(Point(aRect.Right(), nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aBack, xDev->GetPixel(Point(aRect.Right() + 1, nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aBack, xDev->GetPixel(Point(nMidX, aRect.Top() - 1)));
++    CPPUNIT_ASSERT_EQUAL(aBorder, xDev->GetPixel(Point(nMidX, aRect.Top())));
++    CPPUNIT_ASSERT_EQUAL(aFill, xDev->GetPixel(Point(nMidX, aRect.Top() + 1)));
++    CPPUNIT_ASSERT_EQUAL(aBorder, xDev->GetPixel(Point(nMidX, aRect.Bottom())));
++    CPPUNIT_ASSERT_EQUAL(aBack, xDev->GetPixel(Point(nMidX, aRect.Bottom() + 1)));
++    // the corner is rounded: the background shows at the rectangle's corner pixel
++    CPPUNIT_ASSERT_EQUAL(aBack, xDev->GetPixel(aRect.TopLeft()));
++
++    render(aBorder, COL_TRANSPARENT, 1.0);
++    CPPUNIT_ASSERT_EQUAL(aBack, xDev->GetPixel(Point(aRect.Left() - 1, nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aBorder, xDev->GetPixel(Point(aRect.Left(), nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aBorder, xDev->GetPixel(Point(aRect.Right(), nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aBack, xDev->GetPixel(Point(aRect.Right() + 1, nMidY)));
++
++    render(COL_TRANSPARENT, aBorder, 2.0);
++    CPPUNIT_ASSERT_EQUAL(aBack, xDev->GetPixel(Point(aRect.Left() - 1, nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aBorder, xDev->GetPixel(Point(aRect.Left(), nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aBorder, xDev->GetPixel(Point(aRect.Left() + 1, nMidY)));
++    CPPUNIT_ASSERT_EQUAL(aBack, xDev->GetPixel(Point(aRect.Left() + 2, nMidY)));
++}
++
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testScenePaintsOnlyItsArea)
++{
++    // a paint of one area renders the nodes reaching into it and leaves every other pixel alone
++    namespace scene = ::hst::scene;
++    const tools::Rectangle aAll(Point(0, 0), Size(100, 60));
++    const tools::Rectangle aLeft(Point(0, 0), Size(50, 60)), aRight(Point(50, 0), Size(50, 60));
++    int nLeftPainted = 0, nRightPainted = 0;
++    scene::Scene aScene;
++    aScene.Add(aLeft, [&](scene::Painter& rPainter) {
++        ++nLeftPainted;
++        rPainter.FillRect(aLeft, COL_LIGHTRED);
++    });
++    aScene.Add(aRight, [&](scene::Painter& rPainter) {
++        ++nRightPainted;
++        rPainter.FillRect(aRight, COL_LIGHTBLUE);
++    });
++    ScopedVclPtrInstance<VirtualDevice> xDev;
++    xDev->SetOutputSizePixel(aAll.GetSize());
++    xDev->SetBackground(Wallpaper(COL_WHITE));
++    xDev->Erase();
++    scene::present::Present(*xDev, { tools::Rectangle(Point(60, 10), Size(10, 10)) }, aScene);
++    CPPUNIT_ASSERT_EQUAL(0, nLeftPainted);
++    CPPUNIT_ASSERT_EQUAL(1, nRightPainted);
++    CPPUNIT_ASSERT_EQUAL(COL_LIGHTBLUE, xDev->GetPixel(Point(65, 15)));
++    CPPUNIT_ASSERT_EQUAL(COL_WHITE, xDev->GetPixel(Point(75, 15))); // the right node, outside the area
++    CPPUNIT_ASSERT_EQUAL(COL_WHITE, xDev->GetPixel(Point(20, 15)));
++}
++
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneText)
++{
++    namespace scene = ::hst::scene;
++    namespace text = ::hst::scene::text;
++    CPPUNIT_ASSERT(scene::IsAvailable());
++    const scene::TextStyle aBody{ 15, false }, aBold{ 15, true };
++    const OUString aVietnamese(u"Kế hoạch ngân sách năm 2027 của phòng Tài chính - Kế toán"_ustr);
++    // the shipped Noto Sans has every Vietnamese letter: the width is that of real glyphs
++    CPPUNIT_ASSERT_GREATER(200.0, text::Width(aVietnamese, aBody));
++    CPPUNIT_ASSERT_GREATER(text::Width(aVietnamese, aBody), text::Width(aVietnamese, aBold));
++    CPPUNIT_ASSERT_GREATER(15.0, text::LineHeight(aBody));
++    CPPUNIT_ASSERT_LESS(30.0, text::LineHeight(aBody));
++
++    // cut with "…" to the width; a text that fits is kept
++    const OUString aCut = text::Ellipsize(aVietnamese, aBody, 150);
++    CPPUNIT_ASSERT(aCut.endsWith(u"…"));
++    CPPUNIT_ASSERT(text::Width(aCut, aBody) <= 150.0);
++    CPPUNIT_ASSERT_EQUAL(u"Tài chính"_ustr, text::Ellipsize(u"Tài chính"_ustr, aBody, 500));
++
++    // wrapped at spaces into lines of the width; the combining marks of a decomposed "ế" stay with
++    // their letter
++    const std::vector<OUString> aLines = text::Wrap(aVietnamese, aBody, 160);
++    CPPUNIT_ASSERT_GREATER(size_t(1), aLines.size());
++    OUString aJoined;
++    for (const OUString& rLine : aLines)
++    {
++        CPPUNIT_ASSERT(text::Width(rLine, aBody) <= 160.0);
++        aJoined += (aJoined.isEmpty() ? u""_ustr : u" "_ustr) + rLine;
++    }
++    CPPUNIT_ASSERT_EQUAL(aVietnamese, aJoined);
++    const std::vector<OUString> aTwo = text::Wrap(aVietnamese, aBody, 160, 2);
++    CPPUNIT_ASSERT_EQUAL(size_t(2), aTwo.size());
++    CPPUNIT_ASSERT(aTwo[1].endsWith(u"…"));
++    // a cut never separates a letter from the combining marks of a decomposed "ế" or "ạ"
++    const OUString aDecomposed(u"Kếkếhoạchạ"_ustr);
++    for (int nWidth = 10; nWidth < 120; ++nWidth)
++    {
++        const OUString aShort = text::Ellipsize(aDecomposed, aBody, nWidth);
++        if (!aShort.endsWith(u"…"))
++            continue;
++        const sal_Unicode cFirstCut = aDecomposed[aShort.getLength() - 1];
++        CPPUNIT_ASSERT_MESSAGE(OString::number(nWidth).getStr(), cFirstCut < 0x0300 || cFirstCut > 0x036F);
++    }
++
++    // drawn: ink inside the line box, nothing outside it
++    const tools::Rectangle aAll(Point(0, 0), Size(300, 40));
++    scene::Scene aScene;
++    aScene.Add(aAll, [&](scene::Painter& rPainter) {
++        rPainter.FillRect(aAll, COL_WHITE);
++        rPainter.Text(u"Giải pháp số"_ustr, aBody, COL_BLACK, 10, 20);
++    });
++    ScopedVclPtrInstance<VirtualDevice> xDev;
++    xDev->SetOutputSizePixel(aAll.GetSize());
++    scene::present::Present(*xDev, { aAll }, aScene);
++    int nInk = 0, nStray = 0;
++    const double fHalf = text::LineHeight(aBody) / 2;
++    for (tools::Long y = 0; y < aAll.GetHeight(); ++y)
++        for (tools::Long x = 0; x < aAll.GetWidth(); ++x)
++            if (xDev->GetPixel(Point(x, y)).GetLuminance() < 0x80)
++            {
++                const bool bInside = x >= 9 && x <= 11 + text::Width(u"Giải pháp số"_ustr, aBody)
++                                     && y >= 20 - fHalf - 1 && y <= 20 + fHalf + 1;
++                ++(bInside ? nInk : nStray);
++            }
++    CPPUNIT_ASSERT_GREATER(60, nInk);
++    CPPUNIT_ASSERT_EQUAL(0, nStray);
++}
++
++CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testSceneCachesBounded)
++{
++    // a window resized through many sizes shapes many texts and blurs many shadows: the caches keep
++    // a bounded number of them
++    namespace scene = ::hst::scene;
++    for (int i = 0; i < 3 * int(scene::MAX_CACHED_RUNS); ++i)
++        scene::text::Width(OUString::number(i), { 12.0 + (i % 7), (i % 2) == 1 });
++    CPPUNIT_ASSERT_LESSEQUAL(scene::MAX_CACHED_RUNS, scene::GetCacheSizes().nRuns);
++    CPPUNIT_ASSERT_GREATER(size_t(0), scene::GetCacheSizes().nRuns);
++
++    const tools::Rectangle aAll(Point(0, 0), Size(120, 120));
++    scene::Scene aScene;
++    aScene.Add(aAll, [&](scene::Painter& rPainter) {
++        rPainter.FillRect(aAll, COL_WHITE);
++        for (int i = 0; i < 3 * int(scene::MAX_CACHED_SHADOWS); ++i)
++            rPainter.DropShadow(tools::Rectangle(Point(20, 20), Size(60, 40)), 2 + i * 0.5,
++                                { 8, 2, Color(0x1B3A66), 0.1 });
++    });
++    ScopedVclPtrInstance<VirtualDevice> xDev;
++    xDev->SetOutputSizePixel(aAll.GetSize());
++    scene::present::Present(*xDev, { aAll }, aScene);
++    CPPUNIT_ASSERT_LESSEQUAL(scene::MAX_CACHED_SHADOWS, scene::GetCacheSizes().nShadows);
++    CPPUNIT_ASSERT_GREATER(size_t(0), scene::GetCacheSizes().nShadows);
++    // the shadow shows below the card, faint
++    const Color aBelow = xDev->GetPixel(Point(50, 62));
++    CPPUNIT_ASSERT(aBelow != COL_WHITE);
++    CPPUNIT_ASSERT_GREATER(sal_uInt8(0xA0), aBelow.GetLuminance());
++}
++
+ CPPUNIT_TEST_FIXTURE(HstStartCenterTest, testKeyboard)
+ {
+     // the whole Start Center works from the keyboard: arrows, Home/End within a region, Tab from
+--- a/sfx2/source/startcenter/hststartcentercanvas.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvas.cxx
+@@ -18,13 +18,16 @@
+ 
+ #include <sal/log.hxx>
+ #include <sfx2/app.hxx>
++#include <tools/time.hxx>
+ #include <vcl/commandevent.hxx>
+ #include <vcl/event.hxx>
+ #include <vcl/help.hxx>
++#include <vcl/image.hxx>
+ #include <vcl/ptrstyle.hxx>
+ #include <vcl/settings.hxx>
+ 
+ #include <algorithm>
++#include <cmath>
+ 
+ namespace sfx2::hst::startcenter
+ {
+@@ -45,6 +48,16 @@
+ constexpr double MIN_FIT = 0.6;
+ /** Halving steps of the search for the largest fitting share (it ends within 0.4 % of it). */
+ constexpr int FIT_STEPS = 7;
++/** The unit of the type scale in logical pixels: the scene's text is the same size on every platform
++    (the application font of the HST look at 100 %, 9 pt). The smallest step is still readable. */
++constexpr double TYPE_UNIT = 12;
++constexpr double TYPE_MIN = 12;
++/** How long a hover eases in or out, in milliseconds. */
++constexpr sal_uInt64 HOVER_MS = 120;
++/** The icon caches are emptied when they hold more than this (a resized window renders new sizes). */
++constexpr size_t MAX_ICONS = 64;
++
++std::pair<int, int> transitionKey(const Hit& rHit) { return { static_cast<int>(rHit.ePart), rHit.nIndex }; }
+ 
+ bool isItem(Part ePart)
+ {
+@@ -68,10 +81,12 @@
+ HstStartCenterCanvas::HstStartCenterCanvas(vcl::Window* pParent, CanvasListener& rListener)
+     : Control(pParent, WB_TABSTOP | WB_CLIPCHILDREN)
+     , mrListener(rListener)
++    , maAnimationTimer("sfx2::hst::startcenter HstStartCenterCanvas maAnimationTimer")
+ {
+     SetBackground(); // every pixel is painted
+-    RequestDoubleBuffering(true);
+     UpdatePalette();
++    maAnimationTimer.SetTimeout(16);
++    maAnimationTimer.SetInvokeHandler(LINK(this, HstStartCenterCanvas, AnimationTick));
+ }
+ 
+ HstStartCenterCanvas::~HstStartCenterCanvas() { disposeOnce(); }
+@@ -83,19 +98,12 @@
+         mxAccessible->CanvasDisposed();
+         mxAccessible.clear();
+     }
++    maAnimationTimer.Stop();
++    maTransitions.clear();
++    maScene.Clear();
+     maIcons.clear();
++    maStockIcons.clear();
+     mxSearchWindow.reset();
+-    // The double buffering asked for in the constructor belongs to the whole frame, not to the canvas,
+-    // and the frame stays when a document replaces the Start Center in it. Left on, it is copied over
+-    // what a window paints straight onto itself instead of into its render context: Sheets' grid, with
+-    // its cells, grid lines and cell cursor, stayed blank. Give it back and repaint the frame, in case
+-    // the document painted before the Start Center went away.
+-    if (SupportsDoubleBuffering())
+-    {
+-        RequestDoubleBuffering(false);
+-        if (vcl::Window* pFrame = GetFrameWindow(); pFrame && !pFrame->isDisposed())
+-            pFrame->Invalidate(InvalidateFlags::Children);
+-    }
+     Control::dispose();
+ }
+ 
+@@ -120,11 +128,11 @@
+     if (nWidth == mnLogoShownWidth)
+         return;
+     mnLogoShownWidth = nWidth;
+-    maLogo[0] = maLogo[1] = Bitmap();
++    maLogo[0] = maLogo[1] = ::hst::scene::Image();
+     mbLogoLoaded[0] = mbLogoLoaded[1] = false;
+ }
+ 
+-const Bitmap& HstStartCenterCanvas::Logo(bool bDark)
++const ::hst::scene::Image& HstStartCenterCanvas::Logo(bool bDark)
+ {
+     // only the artwork of the theme shown is rendered (an SVG costs start-up time); the other one
+     // follows when the theme changes
+@@ -132,14 +140,14 @@
+     if (!mbLogoLoaded[i])
+     {
+         mbLogoLoaded[i] = true;
+-        if (!SfxApplication::loadBrandSvg(bDark ? u"shell/logo-sc_inverted" : u"shell/logo-sc", maLogo[i],
+-                                          mnLogoShownWidth))
+-        {
+-            if (bDark)
+-                maLogo[1] = Logo(false);
+-            else
+-                SAL_WARN("sfx.startcenter", "no Start Center logo");
+-        }
++        Bitmap aLogo;
++        if (SfxApplication::loadBrandSvg(bDark ? u"shell/logo-sc_inverted" : u"shell/logo-sc", aLogo,
++                                         mnLogoShownWidth))
++            maLogo[i] = ::hst::scene::Image::FromBitmap(aLogo);
++        else if (bDark)
++            maLogo[1] = Logo(false);
++        else
++            SAL_WARN("sfx.startcenter", "no Start Center logo");
+     }
+     return maLogo[i];
+ }
+@@ -170,82 +178,137 @@
+     Invalidate(aField);
+ }
+ 
+-void HstStartCenterCanvas::UseFont(vcl::RenderContext& rDev, const ::hst::design::TypeStyle& rType) const
++::hst::scene::TextStyle HstStartCenterCanvas::Style(const ::hst::design::TypeStyle& rType) const
+ {
+-    // the type scale is in points, converted to the device's pixels without rounding to whole points;
+-    // a window too small for the design's sizes takes the share of them the fit found
+-    vcl::Font aFont = ::hst::design::MakePixelFont(GetSettings().GetStyleSettings(), rType, GetOutDev()->GetDPIY());
+-    if (mfFont < 1.0)
+-        aFont.SetFontSize(Size(0, std::max<tools::Long>(1, static_cast<tools::Long>(aFont.GetFontSize().Height() * mfFont + 0.5))));
+-    rDev.SetFont(aFont);
++    // the type scale's steps in logical pixels at the window's scale; a window too small for the
++    // design's sizes takes the share of them the fit found
++    const double fSize = std::max(TYPE_MIN, TYPE_UNIT * rType.fScale) * mfBaseScale * mfFont;
++    return { fSize, rType.eWeight >= WEIGHT_SEMIBOLD };
++}
++
++double HstStartCenterCanvas::HoverProgress(const Hit& rHit) const
++{
++    const Hit aItem = itemOf(rHit);
++    auto it = maTransitions.find(transitionKey(aItem));
++    if (it == maTransitions.end())
++        return maHover.ePart != Part::None && itemOf(maHover) == aItem ? 1.0 : 0.0;
++    const Transition& rT = it->second;
++    const double fT
++        = std::min(1.0, static_cast<double>(tools::Time::GetSystemTicks() - rT.nStart) / HOVER_MS);
++    return rT.fFrom + (rT.fTo - rT.fFrom) * ::hst::scene::motion::EaseOut(fT);
++}
++
++void HstStartCenterCanvas::AnimateHover(const Hit& rHit, bool bOn)
++{
++    const Hit aItem = itemOf(rHit);
++    if (aItem.ePart == Part::None)
++        return;
++    if (MiscSettings::GetUseReducedAnimation())
++    {
++        maTransitions.erase(transitionKey(aItem));
++        InvalidateItem(aItem);
++        return;
++    }
++    // a transition reversed half way starts from where it is
++    const double fNow = maTransitions.count(transitionKey(aItem)) ? HoverProgress(aItem) : (bOn ? 0.0 : 1.0);
++    maTransitions[transitionKey(aItem)] = { fNow, bOn ? 1.0 : 0.0, tools::Time::GetSystemTicks() };
++    InvalidateItem(aItem);
++    if (!maAnimationTimer.IsActive())
++        maAnimationTimer.Start();
++}
++
++IMPL_LINK_NOARG(HstStartCenterCanvas, AnimationTick, Timer*, void)
++{
++    const sal_uInt64 nNow = tools::Time::GetSystemTicks();
++    for (auto it = maTransitions.begin(); it != maTransitions.end();)
++    {
++        const Hit aItem{ static_cast<Part>(it->first.first), it->first.second };
++        InvalidateItem(aItem);
++        if (nNow - it->second.nStart >= HOVER_MS)
++            it = maTransitions.erase(it); // finished: the state itself gives the final look
++        else
++            ++it;
++    }
++    if (!maTransitions.empty())
++        maAnimationTimer.Start();
+ }
+ 
+ void HstStartCenterCanvas::UpdatePalette()
+ {
+     maPalette = ::hst::design::GetPalette(GetSettings().GetStyleSettings());
++    mbSceneValid = false;
+ }
+ 
+-const Bitmap& HstStartCenterCanvas::Icon(int nKind, tools::Long nSize)
++const ::hst::scene::Image& HstStartCenterCanvas::Icon(int nKind, tools::Long nSize)
+ {
+     auto aKey = std::make_pair(nKind, nSize);
+     auto it = maIcons.find(aKey);
+     if (it == maIcons.end())
+-        it = maIcons.emplace(aKey, RenderAppIcon(static_cast<AppIcon>(nKind), nSize)).first;
++    {
++        if (maIcons.size() >= MAX_ICONS)
++            maIcons.clear();
++        it = maIcons.emplace(aKey, ::hst::scene::Image::FromBitmap(RenderAppIcon(static_cast<AppIcon>(nKind), nSize)))
++                 .first;
++    }
+     return it->second;
+ }
+ 
+-const Bitmap& HstStartCenterCanvas::SolutionLogo(int nIndex, tools::Long nSize)
++const ::hst::scene::Image& HstStartCenterCanvas::SolutionLogo(int nIndex, tools::Long nSize)
+ {
+     // the logos share the cache with the application icons, after all of their kinds
+     constexpr int LOGO_KINDS = 1000;
+     auto aKey = std::make_pair(LOGO_KINDS + nIndex, nSize);
+     auto it = maIcons.find(aKey);
+     if (it == maIcons.end())
+-        it = maIcons.emplace(aKey, RenderSolutionLogo(nIndex, nSize)).first;
++    {
++        if (maIcons.size() >= MAX_ICONS)
++            maIcons.clear();
++        it = maIcons.emplace(aKey, ::hst::scene::Image::FromBitmap(RenderSolutionLogo(nIndex, nSize))).first;
++    }
++    return it->second;
++}
++
++const ::hst::scene::Image& HstStartCenterCanvas::StockIcon(const OUString& rName)
++{
++    auto it = maStockIcons.find(rName);
++    if (it == maStockIcons.end())
++    {
++        if (maStockIcons.size() >= MAX_ICONS)
++            maStockIcons.clear();
++        it = maStockIcons.emplace(rName, ::hst::scene::Image::FromBitmap(::Image(StockImage::Yes, rName).GetBitmap()))
++                 .first;
++    }
+     return it->second;
+ }
+ 
+ LayoutInput HstStartCenterCanvas::MeasureInput(double fScale)
+ {
+-    OutputDevice& rDev = *GetOutDev();
+-    auto aPop = rDev.ScopedPush(vcl::PushFlags::FONT);
++    namespace text = ::hst::scene::text;
++    const auto height = [this](const design::TypeStyle& rType) {
++        return static_cast<tools::Long>(std::ceil(text::LineHeight(Style(rType))));
++    };
+     LayoutInput aIn;
+     aIn.aSize = GetOutputSizePixel();
+     aIn.fScale = fScale;
+-    UseFont(rDev, design::type::Body);
+-    aIn.nBody = rDev.GetTextHeight();
+-    UseFont(rDev, design::type::Nav);
+-    aIn.nNav = rDev.GetTextHeight();
+-    UseFont(rDev, design::type::Display);
+-    aIn.nWelcome = rDev.GetTextHeight();
+-    UseFont(rDev, design::type::Title);
+-    aIn.nTitle = rDev.GetTextHeight();
+-    UseFont(rDev, design::type::Row);
+-    aIn.nRow = rDev.GetTextHeight();
+-    UseFont(rDev, design::type::CardTitle);
+-    aIn.nCardTitle = rDev.GetTextHeight();
+-    UseFont(rDev, design::type::Caption);
+-    aIn.nSmall = rDev.GetTextHeight();
++    aIn.nBody = height(design::type::Body);
++    aIn.nNav = height(design::type::Nav);
++    aIn.nWelcome = height(design::type::Display);
++    aIn.nTitle = height(design::type::Title);
++    aIn.nRow = height(design::type::Row);
++    aIn.nCardTitle = height(design::type::CardTitle);
++    aIn.nSmall = height(design::type::Caption);
+     // the taglines wrap within the cards: the cards are as tall as the longest needs
+     const tools::Long nTagline = SolutionTextWidth(aIn.fScale);
+     aIn.nSolutionLines = 1;
+     for (const OUString& rTagline : maTexts.aSolutionTagline)
+-    {
+-        const tools::Long nHeight
+-            = rDev.GetTextRect(tools::Rectangle(Point(0, 0), Size(nTagline, 10000)), rTagline,
+-                               DrawTextFlags::Left | DrawTextFlags::Top | DrawTextFlags::WordBreak
+-                                   | DrawTextFlags::MultiLine)
+-                  .GetHeight();
+-        aIn.nSolutionLines = std::max<int>(aIn.nSolutionLines, (nHeight + aIn.nSmall / 2) / std::max<tools::Long>(1, aIn.nSmall));
+-    }
+-    UseFont(rDev, design::type::Strong);
++        aIn.nSolutionLines = std::max<int>(
++            aIn.nSolutionLines, static_cast<int>(text::Wrap(rTagline, Style(design::type::Caption), nTagline).size()));
+     // the heading wraps within the left column (its width without the panel's padding)
+     const tools::Long nColumn = static_cast<tools::Long>((LEFT_WIDTH - 2 * LEFT_PAD) * aIn.fScale);
+     aIn.nSolutionsTitle
+-        = rDev.GetTextRect(tools::Rectangle(Point(0, 0), Size(nColumn, 10000)), maTexts.aSolutionsTitle,
+-                           DrawTextFlags::Left | DrawTextFlags::Top | DrawTextFlags::WordBreak
+-                               | DrawTextFlags::MultiLine)
+-              .GetHeight();
++        = static_cast<tools::Long>(std::max<size_t>(1, text::Wrap(maTexts.aSolutionsTitle, Style(design::type::Strong),
++                                                                  nColumn).size()))
++          * height(design::type::Strong);
+     aIn.nRecent = static_cast<int>(maModel.aRecent.size());
+     aIn.nPinned = static_cast<int>(maModel.aPinned.size());
+     aIn.nLeftScroll = mnLeftScroll;
+@@ -261,19 +324,19 @@
+     // that runs wider than the design's leaves them too little room; then the type alone shrinks.
+     if (rLayout.bCompact)
+         return 1.0;
+-    OutputDevice& rDev = *GetOutDev();
+-    auto aPop = rDev.ScopedPush(vcl::PushFlags::FONT);
++    using ::hst::scene::text::Width;
+     double fRoom = 1.0;
+     const auto fit = [&fRoom](tools::Long nRoom, tools::Long nWidth) {
+         if (nWidth > nRoom && nWidth > 0)
+             fRoom = std::min(fRoom, std::max<double>(nRoom, 1) / nWidth);
+     };
+-    UseFont(rDev, design::type::NavSelected);
++    const auto width = [](const OUString& rText, const ::hst::scene::TextStyle& rStyle) {
++        return static_cast<tools::Long>(std::ceil(Width(rText, rStyle)));
++    };
+     for (int i = 0; i < NAV_COUNT; ++i)
+-        fit(rLayout.NavText(i).GetWidth(), rDev.GetTextWidth(maTexts.aNav[i]));
+-    UseFont(rDev, design::type::CardTitle);
++        fit(rLayout.NavText(i).GetWidth(), width(maTexts.aNav[i], Style(design::type::NavSelected)));
+     for (const OUString& rName : maTexts.aSolutionName)
+-        fit(SolutionTextWidth(rLayout.fScale), rDev.GetTextWidth(rName));
++        fit(SolutionTextWidth(rLayout.fScale), width(rName, Style(design::type::CardTitle)));
+     return fRoom;
+ }
+ 
+@@ -285,19 +348,17 @@
+     if (rLayout.bCompact || rLayout.nLeftContent > aSize.Height() || rLayout.nCentreContent > aSize.Height()
+         || rLayout.aRecentCard.Right() >= aSize.Width())
+         return false;
+-    OutputDevice& rDev = *GetOutDev();
+-    auto aPop = rDev.ScopedPush(vcl::PushFlags::FONT);
+-    UseFont(rDev, design::type::Display);
+-    if (rDev.GetTextWidth(maTexts.aWelcome) > rLayout.aWelcome.GetWidth())
++    using ::hst::scene::text::Width;
++    if (Width(maTexts.aWelcome, Style(design::type::Display)) > rLayout.aWelcome.GetWidth())
+         return false;
+-    UseFont(rDev, design::type::Title);
++    const auto aTitle = Style(design::type::Title);
+     const OUString& rRecentTitle = maModel.bPinnedOnly ? maTexts.aPinnedTitle : maTexts.aRecentTitle;
+-    if (rDev.GetTextWidth(maTexts.aQuickTitle) > rLayout.aQuickTitle.GetWidth()
+-        || rDev.GetTextWidth(rRecentTitle) > rLayout.aRecentTitle.GetWidth())
++    if (Width(maTexts.aQuickTitle, aTitle) > rLayout.aQuickTitle.GetWidth()
++        || Width(rRecentTitle, aTitle) > rLayout.aRecentTitle.GetWidth())
+         return false;
+-    UseFont(rDev, design::type::Subtitle);
++    const auto aSubtitle = Style(design::type::Subtitle);
+     for (int i = 0; i < TILE_COUNT; ++i)
+-        if (rDev.GetTextWidth(maTexts.aTiles[i]) > rLayout.TileText(i).GetWidth())
++        if (Width(maTexts.aTiles[i], aSubtitle) > rLayout.TileText(i).GetWidth())
+             return false;
+     return true;
+ }
+@@ -328,6 +389,8 @@
+ void HstStartCenterCanvas::Relayout()
+ {
+     const double fBaseScale = UiScale(GetDPIScaleFactor(), GetOutDev()->GetDPIX());
++    mfBaseScale = fBaseScale;
++    mbSceneValid = false;
+     const Size aSize = GetOutputSizePixel();
+     Layout aLayout = LayoutAt(fBaseScale, 1.0);
+     if (aSize.Width() > 0 && aSize.Height() > 0 && !Fits(aLayout))
+@@ -489,7 +552,7 @@
+     tools::Rectangle aRect = maLayout.ItemRect(itemOf(rHit));
+     if (aRect.IsEmpty())
+         return;
+-    aRect.expand(maLayout.px(design::space::S)); // the focus ring, a card's shadow and its lift
++    aRect.expand(maLayout.px(ITEM_REACH)); // the focus ring, a card's shadow and its lift
+     Invalidate(aRect);
+ }
+ 
+@@ -497,9 +560,16 @@
+ {
+     if (rHit == maHover)
+         return;
+-    InvalidateItem(maHover);
++    const Hit aOld = maHover;
+     maHover = rHit;
+-    InvalidateItem(maHover);
++    // moving between the parts of one row (the name, its pin, its "⋯") keeps the row's hover
++    if (itemOf(aOld) != itemOf(rHit))
++    {
++        AnimateHover(aOld, false);
++        AnimateHover(rHit, true);
++    }
++    else
++        InvalidateItem(rHit);
+ }
+ 
+ void HstStartCenterCanvas::SetFocusItem(const Hit& rHit)
+@@ -908,6 +978,9 @@
+     {
+         UpdatePalette();
+         maIcons.clear();
++        maStockIcons.clear();
++        maLogo[0] = maLogo[1] = ::hst::scene::Image();
++        mbLogoLoaded[0] = mbLogoLoaded[1] = false;
+         Relayout();
+         Invalidate();
+     }
+--- a/sfx2/source/startcenter/hststartcentercanvas.hxx
++++ b/sfx2/source/startcenter/hststartcentercanvas.hxx
+@@ -17,6 +17,8 @@
+ #include <vcl/bitmap.hxx>
+ #include <vcl/ctrl.hxx>
+ #include <vcl/hst/designtokens.hxx>
++#include <vcl/hst/scene.hxx>
++#include <vcl/timer.hxx>
+ 
+ #include <array>
+ #include <map>
+@@ -25,6 +27,10 @@
+ namespace sfx2::hst::startcenter
+ {
+ class CanvasAccessible;
++
++/** How far an item's painting reaches out of its rectangle (its shadow, lift and focus ring), in
++    layout pixels: a node's bounds and what a change of the item's state invalidates. */
++constexpr double ITEM_REACH = 24;
+ /** The colours of the HST look (the shared design tokens). */
+ using Palette = ::hst::design::Palette;
+ 
+@@ -87,7 +93,11 @@
+    cards, the heading, the search field's frame, the tiles, the Recent table and the Pinned card.
+    It does its own hit-testing, hover, press, focus and scrolling, and describes every item to
+    assistive technology (hststartcenteraccessible.hxx). The search entry is a real child window of
+-   the Start Center window placed into its slot of the layout. */
++   the Start Center window placed into its slot of the layout.
++
++   The surface is an HST scene (<vcl/hst/scene.hxx>): after a layout every part becomes a node; a
++   change of an item's state invalidates that item only and a paint renders only the nodes in the
++   area painted. Hover and press ease in and out over a short time. */
+ class HstStartCenterCanvas final : public Control
+ {
+ public:
+@@ -109,6 +119,10 @@
+     const Layout& GetLayout() const { return maLayout; }
+     /** The share of the design's type sizes the canvas shows (below 1 in a window too small for them). */
+     double GetFontShare() const { return mfFont; }
++    /** A step of the type scale as the scene's text style at the canvas's current size. */
++    ::hst::scene::TextStyle Style(const ::hst::design::TypeStyle& rType) const;
++    /** The progress (0..1, eased) of the hover of rHit's item: 1 when it is under the mouse. */
++    double HoverProgress(const Hit& rHit) const;
+     const Palette& GetPalette() const { return maPalette; }
+     const CanvasTexts& GetTexts() const { return maTexts; }
+ 
+@@ -152,8 +166,6 @@
+     virtual rtl::Reference<comphelper::OAccessible> CreateAccessible() override;
+ 
+ private:
+-    /** Sets the font of a step of the HST type scale. */
+-    void UseFont(vcl::RenderContext& rDev, const ::hst::design::TypeStyle& rType) const;
+     void Relayout();
+     /** The input of the layout at fScale, its type at mfFont of the design's size. */
+     LayoutInput MeasureInput(double fScale);
+@@ -165,19 +177,29 @@
+     bool Fits(const Layout& rLayout);
+     void UpdateLogoWidth();
+     void UpdatePalette();
+-    const Bitmap& Icon(int nKind, tools::Long nSize);
+-    const Bitmap& Logo(bool bDark);
++    const ::hst::scene::Image& Icon(int nKind, tools::Long nSize);
++    const ::hst::scene::Image& Logo(bool bDark);
+     /** The logo of solution card nIndex at nSize pixels (cached like the icons). */
+-    const Bitmap& SolutionLogo(int nIndex, tools::Long nSize);
+-
+-    void PaintLeft(vcl::RenderContext& rDev);
+-    void PaintCentre(vcl::RenderContext& rDev);
+-    void PaintRecent(vcl::RenderContext& rDev);
+-    void PaintPinned(vcl::RenderContext& rDev);
+-    void PaintFileIcon(vcl::RenderContext& rDev, const RecentFile& rFile, const tools::Rectangle& rBox);
+-    void PaintScrollBar(vcl::RenderContext& rDev, const tools::Rectangle& rTrack, int nFirst, int nShown,
++    const ::hst::scene::Image& SolutionLogo(int nIndex, tools::Long nSize);
++    /** The icon theme's image of a file type. */
++    const ::hst::scene::Image& StockIcon(const OUString& rName);
++
++    /** The nodes of the scene from the current layout, in painting order. */
++    void BuildScene();
++    void AddLeft();
++    void AddCentre();
++    void AddRecent();
++    void AddPinned();
++    void PaintSolution(::hst::scene::Painter& rPainter, int nIndex);
++    void PaintRecentRow(::hst::scene::Painter& rPainter, int nRow, const DateTime& rNow);
++    void PaintPinnedItem(::hst::scene::Painter& rPainter, int nItem);
++    void PaintFileIcon(::hst::scene::Painter& rPainter, const RecentFile& rFile, const tools::Rectangle& rBox);
++    void PaintScrollBar(::hst::scene::Painter& rPainter, const tools::Rectangle& rTrack, int nFirst, int nShown,
+                         int nTotal);
+     bool ShowFocus(const Hit& rHit) const;
++    /** Starts the hover of rHit's item easing in (bOn) or out. */
++    void AnimateHover(const Hit& rHit, bool bOn);
++    DECL_LINK(AnimationTick, Timer*, void);
+ 
+     void SetHover(const Hit& rHit);
+     void InvalidateItem(const Hit& rHit);
+@@ -193,13 +215,29 @@
+     CanvasModel maModel;
+     Layout maLayout;
+     Palette maPalette;
+-    Bitmap maLogo[2]; ///< light, dark
++    ::hst::scene::Image maLogo[2]; ///< light, dark
+     bool mbLogoLoaded[2] = { false, false };
+     int mnLogoWidth = 0; ///< at the design's size
+     int mnLogoShownWidth = 0; ///< at the fitted size (the width the artwork is rendered at)
+     double mfFit = 1.0; ///< the share of the design's measures the layout uses (below 1 in a small window)
+     double mfFont = 1.0; ///< the share of the design's type sizes
+-    std::map<std::pair<int, tools::Long>, Bitmap> maIcons; ///< rendered application icons and solution logos
++    double mfBaseScale = 1.0; ///< the window's own scale (UiScale), the type scale's unit
++    /** Rendered application icons and solution logos by kind and size, and the icon theme's file
++        icons by name. Both are emptied when they hold too many (sizes change with the window). */
++    std::map<std::pair<int, tools::Long>, ::hst::scene::Image> maIcons;
++    std::map<OUString, ::hst::scene::Image> maStockIcons;
++
++    ::hst::scene::Scene maScene;
++    bool mbSceneValid = false;
++    /** A running hover transition of an item: from fFrom to fTo, started at nStart (ms ticks). */
++    struct Transition
++    {
++        double fFrom = 0;
++        double fTo = 0;
++        sal_uInt64 nStart = 0;
++    };
++    std::map<std::pair<int, int>, Transition> maTransitions;
++    Timer maAnimationTimer;
+ 
+     Hit maHover;
+     Hit maPressed;
+--- a/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
+@@ -5,23 +5,26 @@
+  * This file is part of HST Office.
+  */
+ 
+-// The painting of the Start Center canvas. The geometry comes from the Layout; the order is
+-// background, left panel, centre (heading, search frame, tiles), Recent table, Pinned card.
++// The painting of the Start Center canvas as an HST scene. The geometry comes from the Layout; the
++// nodes, in painting order, are the background, the left panel and its items, the centre with its
++// tiles, the Recent table and its rows, the Pinned card and its items. A node's function reads the
++// state of its item (hover, press, focus) when it paints, so a change of state repaints one item.
+ 
+ #include "hststartcentercanvas.hxx"
+ 
+ #include "../backstage/hstbackstagedata.hxx"
+ #include <startcenter/hststartcentericons.hxx>
+ 
+-#include <vcl/hst/drawhelpers.hxx>
+-
+ #include <vcl/image.hxx>
+-#include <vcl/rendercontext/AntialiasingFlags.hxx>
+ #include <vcl/settings.hxx>
++#include <vcl/window.hxx>
++
++#include <cmath>
+ 
+ namespace sfx2::hst::startcenter
+ {
+ namespace design = ::hst::design;
++namespace scene = ::hst::scene;
+ using namespace ::hst::design;
+ 
+ namespace
+@@ -36,39 +39,60 @@
+     return tools::Rectangle(Point(nX, rIn.Top() + (rIn.GetHeight() - nSize) / 2), Size(nSize, nSize));
+ }
+ 
+-/** One line of text, shortened with an ellipsis to nMaxWidth, vertically centred on nCentreY. */
+-void drawLine(vcl::RenderContext& rDev, tools::Long nX, tools::Long nCentreY, tools::Long nMaxWidth,
+-              const OUString& rText, const Color& rColor)
++tools::Rectangle inset(const tools::Rectangle& rRect, tools::Long nDX, tools::Long nDY)
+ {
+-    if (nMaxWidth <= 0 || rText.isEmpty())
+-        return;
+-    rDev.SetTextColor(rColor);
+-    rDev.DrawText(Point(nX, nCentreY - rDev.GetTextHeight() / 2), rDev.GetEllipsisString(rText, nMaxWidth));
++    return tools::Rectangle(rRect.Left() + nDX, rRect.Top() + nDY, rRect.Right() - nDX, rRect.Bottom() - nDY);
+ }
+ 
+-tools::Rectangle inset(const tools::Rectangle& rRect, tools::Long nDX, tools::Long nDY)
++tools::Rectangle grown(const tools::Rectangle& rRect, tools::Long nBy)
+ {
+-    return tools::Rectangle(rRect.Left() + nDX, rRect.Top() + nDY, rRect.Right() - nDX, rRect.Bottom() - nDY);
++    tools::Rectangle aRect(rRect);
++    aRect.expand(nBy);
++    return aRect;
++}
++
++/** rColor fully transparent: the start of a fill fading in. */
++Color clear(const Color& rColor) { return Color(ColorAlpha, 0, rColor.GetRed(), rColor.GetGreen(), rColor.GetBlue()); }
++
++/** The resting shadow of a card and the stronger one under the mouse, in layout pixels. */
++scene::Shadow restingShadow(const Palette& rPalette, double fScale)
++{
++    return { 8 * fScale, 2 * fScale, rPalette.aShadow, rPalette.bDark ? 0.30 : 0.10 };
+ }
+ 
+-void hLine(vcl::RenderContext& rDev, tools::Long nX1, tools::Long nX2, tools::Long nY, const Color& rColor)
++scene::Shadow hoverShadow(const Palette& rPalette, double fScale)
+ {
+-    rDev.SetLineColor(rColor);
+-    rDev.DrawLine(Point(nX1, nY), Point(nX2, nY));
++    return { 14 * fScale, 5 * fScale, rPalette.aShadow, rPalette.bDark ? 0.40 : 0.16 };
+ }
++
++/** The keyboard focus ring: drawn outside rRect by its gap. */
++void focusRing(scene::Painter& rPainter, const tools::Rectangle& rRect, double fRadius, const Palette& rPalette,
++               double fScale)
++{
++    const tools::Long nOut = static_cast<tools::Long>((FOCUS_RING_GAP + FOCUS_RING_WIDTH) * fScale + 0.5);
++    rPainter.RoundRect(grown(rRect, nOut), fRadius + nOut, COL_TRANSPARENT, rPalette.aAccent,
++                       FOCUS_RING_WIDTH * fScale);
+ }
+ 
+-void HstStartCenterCanvas::Paint(vcl::RenderContext& rDev, const tools::Rectangle& /*rRect*/)
++/** The background: a diagonal gradient and the large soft curve at the top right. */
++void background(scene::Painter& rPainter, const tools::Rectangle& rArea, const Palette& rPalette, double fScale)
+ {
+-    auto aPop = rDev.ScopedPush(vcl::PushFlags::ALL);
+-    rDev.SetAntialiasing(AntialiasingFlags::Enable);
+-    const tools::Rectangle aAll(Point(0, 0), GetOutputSizePixel());
+-    DrawBackground(rDev, aAll, maPalette, maLayout.fScale);
+-    PaintLeft(rDev);
+-    PaintCentre(rDev);
+-    PaintRecent(rDev);
+-    if (maLayout.bShowRight)
+-        PaintPinned(rDev);
++    rPainter.LinearGradient(rArea, rPalette.aBackTop, rPalette.aBackBottom, 60); // top left to bottom right
++    const double fW = rArea.GetWidth();
++    const double fH = rArea.GetHeight();
++    const double fX = rArea.Left() + fW * 1.08;
++    const double fY = rArea.Top() + fH * 0.92;
++    const double fR = std::max(fW * 0.52, fH * 0.82);
++    for (int nBand = 0; nBand < 2; ++nBand)
++    {
++        Color aTop = rPalette.aWave;
++        if (nBand == 1)
++            aTop.Merge(rPalette.aBackBottom, 150);
++        const double fRadius = fR * (nBand == 0 ? 1.0 : 0.94);
++        rPainter.FadedDisc(fX, fY, fRadius, aTop, rPalette.aBackBottom);
++        rPainter.StrokeCircle(fX, fY, fRadius, rPalette.aWaveLine, 1.5 * fScale);
++    }
++}
+ }
+ 
+ bool HstStartCenterCanvas::ShowFocus(const Hit& rHit) const
+@@ -76,340 +100,434 @@
+     return mbKeyboardFocus && HasFocus() && maFocus == rHit;
+ }
+ 
+-void HstStartCenterCanvas::PaintLeft(vcl::RenderContext& rDev)
++void HstStartCenterCanvas::Paint(vcl::RenderContext& rDev, const tools::Rectangle& rRect)
+ {
++    if (!mbSceneValid)
++        BuildScene();
++    // the rectangles of the area invalidated (two items far apart are two small areas, not the
++    // rectangle around both); painted into another device, the rectangle asked for
++    std::vector<tools::Rectangle> aAreas;
++    if (&rDev == GetOutDev())
++    {
++        RectangleVector aRects;
++        GetPaintRegion().GetRegionRectangles(aRects);
++        for (const tools::Rectangle& rArea : aRects)
++            if (tools::Rectangle aPart = rArea.GetIntersection(rRect); !aPart.IsEmpty())
++                aAreas.push_back(aPart);
++    }
++    if (aAreas.empty())
++        aAreas.push_back(rRect);
++    scene::present::Present(rDev, aAreas, maScene);
++}
++
++void HstStartCenterCanvas::BuildScene()
++{
++    maScene.Clear();
++    mbSceneValid = true;
+     const Layout& L = maLayout;
+-    DrawSidePanel(rDev, L.aLeft, maPalette);
+-    auto aClip = rDev.ScopedPush(vcl::PushFlags::CLIPREGION | vcl::PushFlags::FONT | vcl::PushFlags::TEXTCOLOR);
+-    rDev.IntersectClipRegion(L.aLeft);
++    const tools::Rectangle aAll(Point(0, 0), L.aSize);
++    maScene.Add(aAll, [this, aAll](scene::Painter& rPainter) {
++        background(rPainter, aAll, maPalette, maLayout.fScale);
++    });
++    AddLeft();
++    AddCentre();
++    AddRecent();
++    if (L.bShowRight)
++        AddPinned();
++}
+ 
+-    const Bitmap& rLogo = Logo(maPalette.bDark);
+-    if (!L.bCompact && !rLogo.IsEmpty())
+-    {
+-        const Size aLogo = rLogo.GetSizePixel();
+-        rDev.DrawBitmap(Point(L.aLogo.Left(), L.aLogo.Top() + (L.aLogo.GetHeight() - aLogo.Height()) / 2), rLogo);
+-    }
++void HstStartCenterCanvas::AddLeft()
++{
++    const Layout& L = maLayout;
++    const tools::Long nReach = L.px(ITEM_REACH);
++    // the panel, the logo, the separator and the heading of the HASON TECH block
++    maScene.Add(L.aLeft, [this](scene::Painter& rPainter) {
++        const Layout& rL = maLayout;
++        rPainter.LinearGradient(rL.aLeft, maPalette.aSide, maPalette.aSideBottom, 90);
++        rPainter.SaveClip(rL.aLeft);
++        const scene::Image& rLogo = Logo(maPalette.bDark);
++        if (!rL.bCompact && !rLogo.IsEmpty())
++        {
++            const Size aLogo = rLogo.GetSizePixel();
++            rPainter.DrawImage(rLogo, tools::Rectangle(Point(rL.aLogo.Left(), rL.aLogo.Top()
++                                                                    + (rL.aLogo.GetHeight() - aLogo.Height()) / 2),
++                                                       aLogo));
++        }
++        if (!rL.bCompact)
++        {
++            rPainter.HLine(rL.aSeparator.Left(), rL.aSeparator.Right(), rL.aSeparator.Top(), maPalette.aCardBorder);
++            rPainter.TextBlock(maTexts.aSolutionsTitle, Style(design::type::Strong), maPalette.aText,
++                               rL.aSolutionsTitle);
++        }
++        rPainter.Restore();
++    });
+ 
+-    // the menu: a rounded pill for the selected item, a lighter one under the mouse
++    // the menu: a rounded pill for the selected item, a lighter one fading in under the mouse
+     for (int i = 0; i < NAV_COUNT; ++i)
+     {
+-        const tools::Rectangle& rItem = L.aNav[i];
+-        const bool bSelected = i == maModel.nSelectedNav;
+-        const Hit aHit{ Part::Nav, i };
+-        if (bSelected || maHover == aHit)
+-            DrawPill(rDev, rItem, maPalette, bSelected, L.fScale);
+-        if (ShowFocus(aHit))
+-            DrawFocusRing(rDev, rItem, L.px(radius::Control), maPalette, L.fScale);
+-        const Color aInk = bSelected ? maPalette.aAccent : maPalette.aIcon;
+-        DrawGlyph(rDev, L.NavGlyph(i), NAV_GLYPHS[i], aInk);
+-        if (L.bCompact)
+-            continue;
+-        UseFont(rDev, bSelected ? design::type::NavSelected : design::type::Nav);
+-        const tools::Rectangle aText = L.NavText(i);
+-        drawLine(rDev, aText.Left(), rItem.Center().Y(), aText.GetWidth(), maTexts.aNav[i],
+-                 bSelected ? maPalette.aAccent : maPalette.aText);
++        maScene.Add(grown(L.aNav[i], nReach).GetIntersection(L.aLeft), [this, i](scene::Painter& rPainter) {
++            const Layout& rL = maLayout;
++            const tools::Rectangle& rItem = rL.aNav[i];
++            const bool bSelected = i == maModel.nSelectedNav;
++            const Hit aHit{ Part::Nav, i };
++            rPainter.SaveClip(rL.aLeft);
++            const double fRadius = radius::Control * rL.fScale;
++            if (bSelected)
++                rPainter.RoundRect(rItem, fRadius, maPalette.aPill, COL_TRANSPARENT);
++            else if (const double fHover = HoverProgress(aHit); fHover > 0)
++                rPainter.RoundRect(rItem, fRadius, scene::motion::Mix(clear(maPalette.aHover), maPalette.aHover, fHover),
++                                   COL_TRANSPARENT);
++            if (ShowFocus(aHit))
++                focusRing(rPainter, rItem, rL.px(radius::Control), maPalette, rL.fScale);
++            const Color aInk = bSelected ? maPalette.aAccent : maPalette.aIcon;
++            DrawGlyph(rPainter, rL.NavGlyph(i), NAV_GLYPHS[i], aInk);
++            if (!rL.bCompact)
++            {
++                const tools::Rectangle aText = rL.NavText(i);
++                rPainter.Text(maTexts.aNav[i], Style(bSelected ? design::type::NavSelected : design::type::Nav),
++                              bSelected ? maPalette.aAccent : maPalette.aText, aText.Left(), rItem.Center().Y(),
++                              aText.GetWidth());
++            }
++            rPainter.Restore();
++        });
+     }
+     if (L.bCompact)
+         return;
+ 
+-    hLine(rDev, L.aSeparator.Left(), L.aSeparator.Right(), L.aSeparator.Top(), maPalette.aCardBorder);
+-
+-    // the HASON TECH block: the heading, the cards, the link
+-    UseFont(rDev, design::type::Strong);
+-    rDev.SetTextColor(maPalette.aText);
+-    rDev.DrawText(L.aSolutionsTitle, maTexts.aSolutionsTitle,
+-                  DrawTextFlags::Left | DrawTextFlags::Top | DrawTextFlags::WordBreak | DrawTextFlags::MultiLine);
+     for (int i = 0; i < SOLUTION_COUNT; ++i)
+-    {
+-        // a button card: hovered it takes the accent tint and border, a stronger shadow and rises
+-        // by a pixel; pressed it is a darker tint; with the keyboard it gets the focus ring
+-        const Hit aHit{ Part::Solution, i };
+-        const bool bPressed = maPressed == aHit && maHover == aHit;
+-        const bool bHover = maHover == aHit && !bPressed;
+-        tools::Rectangle aCard = L.aSolutions[i];
+-        if (bHover)
+-            aCard.Move(0, -L.px(1));
+-        const double fRadius = radius::Card * L.fScale;
+-        DrawCardShadow(rDev, aCard, fRadius, maPalette, L.fScale);
+-        if (bHover)
+-            DrawCardShadow(rDev, aCard, fRadius, maPalette, L.fScale);
+-        DrawRoundRect(rDev, aCard, fRadius,
+-                      bPressed ? maPalette.aPressed : bHover ? maPalette.aHover : maPalette.aCard,
+-                      bPressed || bHover ? maPalette.aAccent : maPalette.aCardBorder);
+-        if (ShowFocus(aHit))
+-            DrawFocusRing(rDev, aCard, fRadius, maPalette, L.fScale);
+-
+-        // the logo at the top left, the external-link mark at the top right
+-        const tools::Long nX = aCard.Left() + L.px(SOLUTION_PAD);
+-        const tools::Long nTop = aCard.Top() + L.px(SOLUTION_PAD_TOP);
+-        const tools::Long nLogo = L.px(SOLUTION_LOGO);
+-        const Bitmap& rSolutionLogo = SolutionLogo(i, nLogo);
+-        if (maPalette.aLogoTile != COL_TRANSPARENT)
+-        {
+-            // a light rounded tile behind the logo, as the logo's own artwork expects a light ground
+-            tools::Rectangle aTile(Point(nX, nTop), Size(nLogo, nLogo));
+-            aTile.expand(L.px(space::XXS));
+-            DrawRoundRect(rDev, aTile, radius::Row * L.fScale, maPalette.aLogoTile, COL_TRANSPARENT);
+-        }
+-        if (!rSolutionLogo.IsEmpty())
+-            rDev.DrawBitmap(Point(nX, nTop), rSolutionLogo);
+-        const tools::Long nMark = L.px(icon::Caption);
+-        DrawGlyph(rDev,
+-                  tools::Rectangle(Point(aCard.Right() - L.px(SOLUTION_PAD) - nMark + 1, nTop),
+-                                   Size(nMark, nMark)),
+-                  Glyph::ExternalLink, bHover || bPressed ? maPalette.aAccent : maPalette.aMuted);
+-
+-        // the name below, then the short tagline: it wraps within the card (the layout made the
+-        // cards tall enough), never cut
+-        const tools::Long nWidth = SolutionTextWidth(L.fScale);
+-        UseFont(rDev, design::type::CardTitle);
+-        const tools::Long nNameH = rDev.GetTextHeight();
+-        const tools::Long nNameTop = nTop + nLogo + L.px(SOLUTION_NAME_GAP);
+-        drawLine(rDev, nX, nNameTop + nNameH / 2, nWidth, maTexts.aSolutionName[i], maPalette.aText);
+-        UseFont(rDev, design::type::Caption);
+-        rDev.SetTextColor(maPalette.aMuted);
+-        const tools::Long nTaglineTop = nNameTop + nNameH + L.px(1);
+-        rDev.DrawText(tools::Rectangle(Point(nX, nTaglineTop), Size(nWidth, aCard.Bottom() - nTaglineTop)),
+-                      maTexts.aSolutionTagline[i],
+-                      DrawTextFlags::Left | DrawTextFlags::Top | DrawTextFlags::WordBreak | DrawTextFlags::MultiLine);
+-    }
+-    const Hit aMore{ Part::MoreSolutions, 0 };
+-    vcl::Font aLink;
+-    UseFont(rDev, design::type::Body);
+-    if (maHover == aMore)
+-    {
+-        aLink = rDev.GetFont();
+-        aLink.SetUnderline(LINESTYLE_SINGLE);
+-        rDev.SetFont(aLink);
+-    }
+-    drawLine(rDev, L.aMore.Left() + L.px(space::XS), L.aMore.Center().Y(), L.aMore.GetWidth() - L.px(space::S),
+-             maTexts.aMore, maPalette.aAccent);
+-    if (ShowFocus(aMore))
+-        DrawFocusRing(rDev, L.aMore, L.px(radius::Row), maPalette, L.fScale);
++        maScene.Add(grown(L.aSolutions[i], nReach).GetIntersection(L.aLeft),
++                    [this, i](scene::Painter& rPainter) { PaintSolution(rPainter, i); });
++
++    maScene.Add(grown(L.aMore, nReach).GetIntersection(L.aLeft), [this](scene::Painter& rPainter) {
++        const Layout& rL = maLayout;
++        const Hit aMore{ Part::MoreSolutions, 0 };
++        rPainter.SaveClip(rL.aLeft);
++        const double fHover = HoverProgress(aMore);
++        rPainter.Text(maTexts.aMore, Style(design::type::Body),
++                      scene::motion::Mix(maPalette.aAccent, maPalette.aHeading, fHover),
++                      rL.aMore.Left() + rL.px(space::XS), rL.aMore.Center().Y(), rL.aMore.GetWidth() - rL.px(space::S),
++                      maHover == aMore);
++        if (ShowFocus(aMore))
++            focusRing(rPainter, rL.aMore, rL.px(radius::Row), maPalette, rL.fScale);
++        rPainter.Restore();
++    });
+ 
+     const tools::Rectangle aTrack = L.LeftScrollTrack();
+     if (!aTrack.IsEmpty())
+-    {
+-        // the thumb in proportion to the visible part of the column
+-        const tools::Long nContent = std::max<tools::Long>(1, L.nLeftContent);
+-        const tools::Long nThumb = std::max(L.px(space::XL), aTrack.GetHeight() * L.aLeft.GetHeight() / nContent);
+-        const tools::Long nRange = std::max<tools::Long>(1, L.nLeftContent - L.aLeft.GetHeight());
+-        const tools::Long nTop = aTrack.Top() + (aTrack.GetHeight() - nThumb) * L.nLeftScroll / nRange;
+-        DrawRoundRect(rDev, tools::Rectangle(Point(aTrack.Left(), nTop), Size(aTrack.GetWidth(), nThumb)),
+-                      aTrack.GetWidth() / 2.0, maPalette.aCardBorder, COL_TRANSPARENT);
+-    }
++        maScene.Add(aTrack, [this](scene::Painter& rPainter) {
++            // the thumb in proportion to the visible part of the column
++            const Layout& rL = maLayout;
++            const tools::Rectangle aT = rL.LeftScrollTrack();
++            const tools::Long nContent = std::max<tools::Long>(1, rL.nLeftContent);
++            const tools::Long nThumb = std::max(rL.px(space::XL), aT.GetHeight() * rL.aLeft.GetHeight() / nContent);
++            const tools::Long nRange = std::max<tools::Long>(1, rL.nLeftContent - rL.aLeft.GetHeight());
++            const tools::Long nTop = aT.Top() + (aT.GetHeight() - nThumb) * rL.nLeftScroll / nRange;
++            rPainter.RoundRect(tools::Rectangle(Point(aT.Left(), nTop), Size(aT.GetWidth(), nThumb)),
++                               aT.GetWidth() / 2.0, maPalette.aCardBorder, COL_TRANSPARENT);
++        });
+ }
+ 
+-void HstStartCenterCanvas::PaintCentre(vcl::RenderContext& rDev)
++void HstStartCenterCanvas::PaintSolution(scene::Painter& rPainter, int i)
+ {
++    // a button card: under the mouse it takes the accent tint and border, a stronger shadow and rises
++    // by a pixel, easing in; pressed it is a darker tint; with the keyboard it gets the focus ring
+     const Layout& L = maLayout;
+-    auto aPop = rDev.ScopedPush(vcl::PushFlags::FONT | vcl::PushFlags::TEXTCOLOR);
+-    UseFont(rDev, design::type::Display);
+-    drawLine(rDev, L.aWelcome.Left(), L.aWelcome.Center().Y(), L.aWelcome.GetWidth(), maTexts.aWelcome,
+-             maPalette.aHeading);
++    const Hit aHit{ Part::Solution, i };
++    const bool bPressed = maPressed == aHit && maHover == aHit;
++    const double fHover = bPressed ? 0.0 : HoverProgress(aHit);
++    rPainter.SaveClip(L.aLeft);
++    const double fRadius = radius::Card * L.fScale;
++    const tools::Rectangle& aCard = L.aSolutions[i];
++    rPainter.DropShadow(aCard, fRadius, restingShadow(maPalette, L.fScale));
++    rPainter.DropShadow(aCard, fRadius, hoverShadow(maPalette, L.fScale), fHover);
++    rPainter.SaveTranslate(0, -fHover * L.fScale);
++    const Color aFill = bPressed ? maPalette.aPressed : scene::motion::Mix(maPalette.aCard, maPalette.aHover, fHover);
++    const Color aBorder = bPressed ? maPalette.aAccent
++                                   : scene::motion::Mix(maPalette.aCardBorder, maPalette.aAccent, fHover);
++    rPainter.RoundRect(aCard, fRadius, aFill, aBorder);
++    if (ShowFocus(aHit))
++        focusRing(rPainter, aCard, fRadius, maPalette, L.fScale);
++
++    // the logo at the top left, the external-link mark at the top right
++    const tools::Long nX = aCard.Left() + L.px(SOLUTION_PAD);
++    const tools::Long nTop = aCard.Top() + L.px(SOLUTION_PAD_TOP);
++    const tools::Long nLogo = L.px(SOLUTION_LOGO);
++    if (maPalette.aLogoTile != COL_TRANSPARENT)
++    {
++        // a light rounded tile behind the logo, as the logo's own artwork expects a light ground
++        rPainter.RoundRect(grown(tools::Rectangle(Point(nX, nTop), Size(nLogo, nLogo)), L.px(space::XXS)),
++                           radius::Row * L.fScale, maPalette.aLogoTile, COL_TRANSPARENT);
++    }
++    const scene::Image& rLogo = SolutionLogo(i, nLogo);
++    if (!rLogo.IsEmpty())
++        rPainter.DrawImage(rLogo, tools::Rectangle(Point(nX, nTop), rLogo.GetSizePixel()));
++    const tools::Long nMark = L.px(icon::Caption);
++    DrawGlyph(rPainter,
++              tools::Rectangle(Point(aCard.Right() - L.px(SOLUTION_PAD) - nMark + 1, nTop), Size(nMark, nMark)),
++              Glyph::ExternalLink,
++              bPressed ? maPalette.aAccent : scene::motion::Mix(maPalette.aMuted, maPalette.aAccent, fHover));
++
++    // the name below, then the short tagline: it wraps within the card (the layout made the cards
++    // tall enough), never cut
++    const tools::Long nWidth = SolutionTextWidth(L.fScale);
++    const auto aName = Style(design::type::CardTitle);
++    const tools::Long nNameH = static_cast<tools::Long>(std::ceil(scene::text::LineHeight(aName)));
++    const tools::Long nNameTop = nTop + nLogo + L.px(SOLUTION_NAME_GAP);
++    rPainter.Text(maTexts.aSolutionName[i], aName, maPalette.aText, nX, nNameTop + nNameH / 2.0, nWidth);
++    const tools::Long nTaglineTop = nNameTop + nNameH + L.px(1);
++    rPainter.TextBlock(maTexts.aSolutionTagline[i], Style(design::type::Caption), maPalette.aMuted,
++                       tools::Rectangle(Point(nX, nTaglineTop), Size(nWidth, aCard.Bottom() - nTaglineTop + 1)));
++    rPainter.Restore();
++    rPainter.Restore();
++}
++
++void HstStartCenterCanvas::AddCentre()
++{
++    const Layout& L = maLayout;
++    const tools::Long nReach = L.px(ITEM_REACH);
++    // the heading and the section titles
++    tools::Rectangle aTexts(L.aWelcome);
++    aTexts.Union(L.aQuickTitle);
++    aTexts.Union(L.aRecentTitle);
++    maScene.Add(aTexts, [this](scene::Painter& rPainter) {
++        const Layout& rL = maLayout;
++        rPainter.Text(maTexts.aWelcome, Style(design::type::Display), maPalette.aHeading, rL.aWelcome.Left(),
++                      rL.aWelcome.Center().Y(), rL.aWelcome.GetWidth());
++        const auto aTitle = Style(design::type::Title);
++        rPainter.Text(maTexts.aQuickTitle, aTitle, maPalette.aText, rL.aQuickTitle.Left(), rL.aQuickTitle.Center().Y(),
++                      rL.aQuickTitle.GetWidth());
++        rPainter.Text(maModel.bPinnedOnly ? maTexts.aPinnedTitle : maTexts.aRecentTitle, aTitle, maPalette.aText,
++                      rL.aRecentTitle.Left(), rL.aRecentTitle.Center().Y(), rL.aRecentTitle.GetWidth());
++    });
+ 
+     // the search field's frame; the entry itself is a child window inside it
+-    DrawRoundRect(rDev, L.aSearch, L.px(radius::Control), maPalette.aCard,
+-                  mbSearchFocused ? maPalette.aAccent : maPalette.aCardBorder,
+-                  mbSearchFocused ? FIELD_FOCUS_BORDER * L.fScale : 1.0);
+-    DrawGlyph(rDev, L.aSearchIcon, Glyph::Search, maPalette.aMuted);
+-
+-    UseFont(rDev, design::type::Title);
+-    drawLine(rDev, L.aQuickTitle.Left(), L.aQuickTitle.Center().Y(), L.aQuickTitle.GetWidth(),
+-             maTexts.aQuickTitle, maPalette.aText);
++    maScene.Add(grown(L.aSearch, L.px(space::XS)), [this](scene::Painter& rPainter) {
++        const Layout& rL = maLayout;
++        rPainter.RoundRect(rL.aSearch, rL.px(radius::Control), maPalette.aCard,
++                           mbSearchFocused ? maPalette.aAccent : maPalette.aCardBorder,
++                           mbSearchFocused ? FIELD_FOCUS_BORDER * rL.fScale : 1.0);
++        DrawGlyph(rPainter, rL.aSearchIcon, Glyph::Search, maPalette.aMuted);
++    });
++
+     for (int i = 0; i < TILE_COUNT; ++i)
+     {
+-        const tools::Rectangle& rTile = L.aTiles[i];
+-        const Hit aHit{ Part::Tile, i };
+-        const bool bActive = maHover == aHit || maPressed == aHit;
+-        DrawRoundRect(rDev, rTile, L.px(radius::Card), bActive ? maPalette.aTintHover[i] : maPalette.aTint[i],
+-                      maPalette.aTintBorder[i]);
+-        if (ShowFocus(aHit))
+-            DrawFocusRing(rDev, rTile, L.px(radius::Card), maPalette, L.fScale);
+-        const tools::Rectangle aIcon = L.TileIcon(i);
+-        const Bitmap& rIcon = Icon(static_cast<int>(TILE_ICONS[i]), aIcon.GetWidth());
+-        DrawBadge(rDev, aIcon, rIcon);
+-        DrawGlyph(rDev, L.TileChevron(i), Glyph::Chevron, maPalette.aIcon);
+-        UseFont(rDev, design::type::Subtitle);
+-        const tools::Rectangle aText = L.TileText(i);
+-        drawLine(rDev, aText.Left(), rTile.Center().Y(), aText.GetWidth(), maTexts.aTiles[i], maPalette.aText);
++        maScene.Add(grown(L.aTiles[i], nReach), [this, i](scene::Painter& rPainter) {
++            const Layout& rL = maLayout;
++            const tools::Rectangle& rTile = rL.aTiles[i];
++            const Hit aHit{ Part::Tile, i };
++            const double fHover = maPressed == aHit ? 1.0 : HoverProgress(aHit);
++            const double fRadius = rL.px(radius::Card);
++            rPainter.DropShadow(rTile, fRadius, restingShadow(maPalette, rL.fScale));
++            rPainter.DropShadow(rTile, fRadius, hoverShadow(maPalette, rL.fScale), fHover);
++            rPainter.RoundRect(rTile, fRadius, scene::motion::Mix(maPalette.aTint[i], maPalette.aTintHover[i], fHover),
++                               maPalette.aTintBorder[i]);
++            if (ShowFocus(aHit))
++                focusRing(rPainter, rTile, fRadius, maPalette, rL.fScale);
++            const tools::Rectangle aIcon = rL.TileIcon(i);
++            const scene::Image& rIcon = Icon(static_cast<int>(TILE_ICONS[i]), aIcon.GetWidth());
++            if (!rIcon.IsEmpty())
++                rPainter.DrawImage(rIcon, centred(aIcon, rIcon.GetSizePixel().Width()));
++            DrawGlyph(rPainter, rL.TileChevron(i), Glyph::Chevron,
++                      scene::motion::Mix(maPalette.aIcon, maPalette.aAccent, fHover));
++            const tools::Rectangle aText = rL.TileText(i);
++            rPainter.Text(maTexts.aTiles[i], Style(design::type::Subtitle), maPalette.aText, aText.Left(),
++                          rTile.Center().Y(), aText.GetWidth());
++        });
+     }
+-
+-    UseFont(rDev, design::type::Title);
+-    drawLine(rDev, L.aRecentTitle.Left(), L.aRecentTitle.Center().Y(), L.aRecentTitle.GetWidth(),
+-             maModel.bPinnedOnly ? maTexts.aPinnedTitle : maTexts.aRecentTitle, maPalette.aText);
+ }
+ 
+-void HstStartCenterCanvas::PaintFileIcon(vcl::RenderContext& rDev, const RecentFile& rFile,
++void HstStartCenterCanvas::PaintFileIcon(scene::Painter& rPainter, const RecentFile& rFile,
+                                          const tools::Rectangle& rBox)
+ {
+     const AppIcon eIcon = AppIconForURL(rFile.aURL);
+     if (eIcon != AppIcon::None)
+     {
+-        const Bitmap& rIcon = Icon(static_cast<int>(eIcon), rBox.GetWidth());
++        const scene::Image& rIcon = Icon(static_cast<int>(eIcon), rBox.GetWidth());
+         if (!rIcon.IsEmpty())
+         {
+-            DrawBadge(rDev, rBox, rIcon);
++            rPainter.DrawImage(rIcon, centred(rBox, rIcon.GetSizePixel().Width()));
+             return;
+         }
+     }
+     // a file of no HST application: the icon theme's file type icon, at its own size
+-    const Image aImage(StockImage::Yes, rFile.aIcon);
+-    const Size aSize = aImage.GetSizePixel();
+-    rDev.DrawImage(Point(rBox.Left() + (rBox.GetWidth() - aSize.Width()) / 2,
+-                         rBox.Top() + (rBox.GetHeight() - aSize.Height()) / 2),
+-                   aImage);
++    const scene::Image& rImage = StockIcon(rFile.aIcon);
++    if (rImage.IsEmpty())
++        return;
++    const Size aSize = rImage.GetSizePixel();
++    rPainter.DrawImage(rImage, tools::Rectangle(Point(rBox.Left() + (rBox.GetWidth() - aSize.Width()) / 2,
++                                                      rBox.Top() + (rBox.GetHeight() - aSize.Height()) / 2),
++                                                aSize));
+ }
+ 
+-void HstStartCenterCanvas::PaintScrollBar(vcl::RenderContext& rDev, const tools::Rectangle& rTrack,
+-                                          int nFirst, int nShown, int nTotal)
++void HstStartCenterCanvas::PaintScrollBar(scene::Painter& rPainter, const tools::Rectangle& rTrack, int nFirst,
++                                          int nShown, int nTotal)
+ {
+     if (rTrack.IsEmpty() || nTotal <= 0)
+         return;
+     const tools::Long nThumb = std::max(maLayout.px(space::XL), rTrack.GetHeight() * nShown / nTotal);
+     const int nRange = std::max(1, nTotal - nShown);
+     const tools::Long nTop = rTrack.Top() + (rTrack.GetHeight() - nThumb) * nFirst / nRange;
+-    DrawRoundRect(rDev, tools::Rectangle(Point(rTrack.Left(), nTop), Size(rTrack.GetWidth(), nThumb)),
+-                  rTrack.GetWidth() / 2.0, maPalette.aCardBorder, COL_TRANSPARENT);
++    rPainter.RoundRect(tools::Rectangle(Point(rTrack.Left(), nTop), Size(rTrack.GetWidth(), nThumb)),
++                       rTrack.GetWidth() / 2.0, maPalette.aCardBorder, COL_TRANSPARENT);
+ }
+ 
+-void HstStartCenterCanvas::PaintRecent(vcl::RenderContext& rDev)
++void HstStartCenterCanvas::AddRecent()
+ {
+     const Layout& L = maLayout;
+-    auto aPop = rDev.ScopedPush(vcl::PushFlags::FONT | vcl::PushFlags::TEXTCOLOR | vcl::PushFlags::CLIPREGION
+-                                | vcl::PushFlags::LINECOLOR);
+-    DrawCard(rDev, L.aRecentCard, maPalette, L.fScale);
+-
+-    UseFont(rDev, design::type::Label);
+-    const tools::Long nHeaderY = L.aRecentHeader.Center().Y();
+-    drawLine(rDev, L.nColIcon, nHeaderY, L.nColOpened - L.nColIcon - L.px(space::S), maTexts.aColName, maPalette.aText);
+-    drawLine(rDev, L.nColOpened, nHeaderY, L.nColFolderIcon - L.nColOpened - L.px(space::S), maTexts.aColOpened,
+-             maPalette.aText);
+-    drawLine(rDev, L.nColFolderIcon, nHeaderY, L.nColPin - L.nColFolderIcon, maTexts.aColLocation,
+-             maPalette.aText);
+-    hLine(rDev, L.aRecentCard.Left() + 1, L.aRecentCard.Right() - 1, L.aRecentHeader.Bottom(),
+-          maPalette.aCardBorder);
+-
+-    rDev.IntersectClipRegion(L.aRecentBody);
+-    const int nRows = static_cast<int>(maModel.aRecent.size());
+-    if (nRows == 0)
+-    {
+-        UseFont(rDev, design::type::Body);
+-        rDev.SetTextColor(maPalette.aMuted);
++    const tools::Long nReach = L.px(ITEM_REACH);
++    // the card with its header
++    maScene.Add(grown(L.aRecentCard, nReach), [this](scene::Painter& rPainter) {
++        const Layout& rL = maLayout;
++        const double fRadius = radius::Card * rL.fScale;
++        rPainter.DropShadow(rL.aRecentCard, fRadius, restingShadow(maPalette, rL.fScale));
++        rPainter.RoundRect(rL.aRecentCard, fRadius, maPalette.aCard, maPalette.aCardBorder);
++        const auto aLabel = Style(design::type::Label);
++        const tools::Long nHeaderY = rL.aRecentHeader.Center().Y();
++        rPainter.Text(maTexts.aColName, aLabel, maPalette.aText, rL.nColIcon, nHeaderY,
++                      rL.nColOpened - rL.nColIcon - rL.px(space::S));
++        rPainter.Text(maTexts.aColOpened, aLabel, maPalette.aText, rL.nColOpened, nHeaderY,
++                      rL.nColFolderIcon - rL.nColOpened - rL.px(space::S));
++        rPainter.Text(maTexts.aColLocation, aLabel, maPalette.aText, rL.nColFolderIcon, nHeaderY,
++                      rL.nColPin - rL.nColFolderIcon);
++        rPainter.HLine(rL.aRecentCard.Left() + 1, rL.aRecentCard.Right() - 1, rL.aRecentHeader.Bottom(),
++                       maPalette.aCardBorder);
++        if (!maModel.aRecent.empty())
++            return;
+         OUString aText = maTexts.aRecentEmpty;
+         if (!maModel.aQuery.isEmpty() && !maModel.aFiles.empty())
+             aText = maTexts.aNoMatch.replaceFirst("%1", maModel.aQuery);
+         else if (maModel.bPinnedOnly)
+             aText = maTexts.aPinnedEmpty;
+-        tools::Rectangle aText_(L.aRecentBody);
+-        aText_.shrink(L.px(space::XL));
+-        rDev.DrawText(aText_, aText, DrawTextFlags::Left | DrawTextFlags::Top | DrawTextFlags::WordBreak
+-                                         | DrawTextFlags::MultiLine);
+-        return;
+-    }
++        rPainter.TextBlock(aText, Style(design::type::Body), maPalette.aMuted,
++                           inset(rL.aRecentBody, rL.px(space::XL), rL.px(space::XL)));
++    });
+ 
+-    const DateTime aNow(DateTime::SYSTEM);
+-    const tools::Long nIcon = L.px(icon::Row);
+-    const tools::Long nGlyph = L.px(icon::Action);
+     // whole rows only: a row cut by the card's bottom shows when the table is scrolled to it
++    const int nRows = static_cast<int>(maModel.aRecent.size());
+     const int nLast = std::min(nRows, L.nRecentFirst + L.RecentVisibleRows());
+     for (int nRow = L.nRecentFirst; nRow < nLast; ++nRow)
+-    {
+-        const RecentFile& rFile = maModel.aFiles[maModel.aRecent[nRow]];
+-        const tools::Rectangle aRow = L.RecentRow(nRow);
+-        const Hit aHit{ Part::Recent, nRow };
+-        const bool bRowHover = maHover.nIndex == nRow
+-                               && (maHover.ePart == Part::Recent || maHover.ePart == Part::RecentPin
+-                                   || maHover.ePart == Part::RecentMore);
+-        tools::Rectangle aInset(aRow);
+-        aInset = inset(aInset, L.px(space::S), L.px(space::XS));
+-        if (bRowHover)
+-            DrawRoundRect(rDev, aInset, L.px(radius::Row), maPalette.aHover, COL_TRANSPARENT);
+-        if (ShowFocus(aHit))
+-            DrawFocusRing(rDev, aInset, L.px(radius::Row), maPalette, L.fScale);
+-        if (nRow + 1 < nRows)
+-            hLine(rDev, L.nColIcon - L.px(space::XS), L.nColEnd - L.px(space::XS), aRow.Bottom(), maPalette.aSeparator);
+-
+-        const tools::Long nY = aRow.Center().Y();
+-        PaintFileIcon(rDev, rFile, centred(aRow, nIcon, L.nColIcon));
+-        UseFont(rDev, design::type::Row);
+-        drawLine(rDev, L.nColName, nY, L.nColOpened - L.nColName - L.px(space::M), rFile.aName, maPalette.aText);
+-        auto it = maModel.aTimes.find(rFile.aURL);
+-        if (it != maModel.aTimes.end())
+-            drawLine(rDev, L.nColOpened, nY, L.nColFolderIcon - L.nColOpened - L.px(space::S),
+-                     sfx2::hst::FormatRecentDate(it->second, aNow), maPalette.aMuted);
+-        DrawGlyph(rDev, centred(aRow, nGlyph, L.nColFolderIcon), Glyph::Open, maPalette.aIcon);
+-        drawLine(rDev, L.nColFolder, nY, L.nColPin - L.nColFolder - L.px(space::S), rFile.aFolder, maPalette.aText);
+-        const Hit aPin{ Part::RecentPin, nRow };
+-        DrawGlyph(rDev, centred(L.RecentPin(nRow), nGlyph), Glyph::Pinned,
+-                  rFile.bPinned || maHover == aPin ? maPalette.aAccent : maPalette.aIcon, rFile.bPinned);
+-        DrawGlyph(rDev, centred(L.RecentMore(nRow), nGlyph), Glyph::More,
+-                  maHover == Hit{ Part::RecentMore, nRow } ? maPalette.aAccent : maPalette.aIcon);
+-    }
+-    PaintScrollBar(rDev, L.RecentScrollTrack(), L.nRecentFirst, L.RecentVisibleRows(), nRows);
++        maScene.Add(L.RecentRow(nRow).GetIntersection(L.aRecentBody), [this, nRow](scene::Painter& rPainter) {
++            PaintRecentRow(rPainter, nRow, DateTime(DateTime::SYSTEM));
++        });
++
++    if (const tools::Rectangle aTrack = L.RecentScrollTrack(); !aTrack.IsEmpty())
++        maScene.Add(aTrack, [this](scene::Painter& rPainter) {
++            const Layout& rL = maLayout;
++            PaintScrollBar(rPainter, rL.RecentScrollTrack(), rL.nRecentFirst, rL.RecentVisibleRows(),
++                           static_cast<int>(maModel.aRecent.size()));
++        });
+ }
+ 
+-void HstStartCenterCanvas::PaintPinned(vcl::RenderContext& rDev)
++void HstStartCenterCanvas::PaintRecentRow(scene::Painter& rPainter, int nRow, const DateTime& rNow)
+ {
+     const Layout& L = maLayout;
+-    auto aPop = rDev.ScopedPush(vcl::PushFlags::FONT | vcl::PushFlags::TEXTCOLOR | vcl::PushFlags::CLIPREGION
+-                                | vcl::PushFlags::LINECOLOR);
+-    DrawCard(rDev, L.aPinnedCard, maPalette, L.fScale);
+-    UseFont(rDev, design::type::Title);
+-    drawLine(rDev, L.aPinnedTitle.Left(), L.aPinnedTitle.Center().Y(), L.aPinnedTitle.GetWidth(),
+-             maTexts.aPinnedTitle, maPalette.aText);
++    const int nRows = static_cast<int>(maModel.aRecent.size());
++    if (nRow >= nRows)
++        return;
++    const RecentFile& rFile = maModel.aFiles[maModel.aRecent[nRow]];
++    const tools::Rectangle aRow = L.RecentRow(nRow);
++    const Hit aHit{ Part::Recent, nRow };
++    rPainter.SaveClip(L.aRecentBody);
++    const tools::Rectangle aInset = inset(aRow, L.px(space::S), L.px(space::XS));
++    if (const double fHover = HoverProgress(aHit); fHover > 0)
++        rPainter.RoundRect(aInset, L.px(radius::Row), scene::motion::Mix(clear(maPalette.aHover), maPalette.aHover, fHover),
++                           COL_TRANSPARENT);
++    if (ShowFocus(aHit))
++        focusRing(rPainter, aInset, L.px(radius::Row), maPalette, L.fScale);
++    if (nRow + 1 < nRows)
++        rPainter.HLine(L.nColIcon - L.px(space::XS), L.nColEnd - L.px(space::XS), aRow.Bottom(), maPalette.aSeparator);
++
++    const tools::Long nY = aRow.Center().Y();
++    const tools::Long nGlyph = L.px(icon::Action);
++    PaintFileIcon(rPainter, rFile, centred(aRow, L.px(icon::Row), L.nColIcon));
++    const auto aStyle = Style(design::type::Row);
++    rPainter.Text(rFile.aName, aStyle, maPalette.aText, L.nColName, nY, L.nColOpened - L.nColName - L.px(space::M));
++    auto it = maModel.aTimes.find(rFile.aURL);
++    if (it != maModel.aTimes.end())
++        rPainter.Text(sfx2::hst::FormatRecentDate(it->second, rNow), aStyle, maPalette.aMuted, L.nColOpened, nY,
++                      L.nColFolderIcon - L.nColOpened - L.px(space::S));
++    DrawGlyph(rPainter, centred(aRow, nGlyph, L.nColFolderIcon), Glyph::Open, maPalette.aIcon);
++    rPainter.Text(rFile.aFolder, aStyle, maPalette.aText, L.nColFolder, nY, L.nColPin - L.nColFolder - L.px(space::S));
++    const Hit aPin{ Part::RecentPin, nRow };
++    DrawGlyph(rPainter, centred(L.RecentPin(nRow), nGlyph), Glyph::Pinned,
++              rFile.bPinned || maHover == aPin ? maPalette.aAccent : maPalette.aIcon, rFile.bPinned);
++    DrawGlyph(rPainter, centred(L.RecentMore(nRow), nGlyph), Glyph::More,
++              maHover == Hit{ Part::RecentMore, nRow } ? maPalette.aAccent : maPalette.aIcon);
++    rPainter.Restore();
++}
++
++void HstStartCenterCanvas::AddPinned()
++{
++    const Layout& L = maLayout;
++    const tools::Long nReach = L.px(ITEM_REACH);
++    maScene.Add(grown(L.aPinnedCard, nReach), [this](scene::Painter& rPainter) {
++        const Layout& rL = maLayout;
++        const double fRadius = radius::Card * rL.fScale;
++        rPainter.DropShadow(rL.aPinnedCard, fRadius, restingShadow(maPalette, rL.fScale));
++        rPainter.RoundRect(rL.aPinnedCard, fRadius, maPalette.aCard, maPalette.aCardBorder);
++        rPainter.Text(maTexts.aPinnedTitle, Style(design::type::Title), maPalette.aText, rL.aPinnedTitle.Left(),
++                      rL.aPinnedTitle.Center().Y(), rL.aPinnedTitle.GetWidth());
++        if (!maModel.aPinned.empty())
++            return;
++        rPainter.TextBlock(maTexts.aPinnedEmpty, Style(design::type::Body), maPalette.aMuted,
++                           inset(rL.aPinnedBody, rL.px(space::XS), rL.px(space::M)));
++    });
+ 
+-    rDev.IntersectClipRegion(L.aPinnedBody);
+     const int nItems = static_cast<int>(maModel.aPinned.size());
+-    if (nItems == 0)
+-    {
+-        UseFont(rDev, design::type::Body);
+-        rDev.SetTextColor(maPalette.aMuted);
+-        tools::Rectangle aText(L.aPinnedBody);
+-        aText = inset(aText, L.px(space::XS), L.px(space::M));
+-        rDev.DrawText(aText, maTexts.aPinnedEmpty, DrawTextFlags::Left | DrawTextFlags::Top
+-                                                       | DrawTextFlags::WordBreak | DrawTextFlags::MultiLine);
+-        return;
+-    }
+-    const tools::Long nIcon = L.px(icon::Row);
+     const int nLast = std::min(nItems, L.nPinnedFirst + L.PinnedVisibleItems()); // whole items only
+     for (int nItem = L.nPinnedFirst; nItem < nLast; ++nItem)
+-    {
+-        const RecentFile& rFile = maModel.aFiles[maModel.aPinned[nItem]];
+-        const tools::Rectangle aItem = L.PinnedItem(nItem);
+-        const Hit aHit{ Part::Pinned, nItem };
+-        hLine(rDev, aItem.Left() + L.px(space::XS), aItem.Right() - L.px(space::XS), aItem.Top(), maPalette.aSeparator);
+-        if (nItem + 1 == nItems)
+-            hLine(rDev, aItem.Left() + L.px(space::XS), aItem.Right() - L.px(space::XS), aItem.Bottom(), maPalette.aSeparator);
+-        tools::Rectangle aInset(aItem);
+-        aInset = inset(aInset, L.px(space::XXS), L.px(space::XS));
+-        if (maHover == aHit)
+-            DrawRoundRect(rDev, aInset, L.px(radius::Row), maPalette.aHover, COL_TRANSPARENT);
+-        if (ShowFocus(aHit))
+-            DrawFocusRing(rDev, aInset, L.px(radius::Row), maPalette, L.fScale);
+-
+-        UseFont(rDev, design::type::Row);
+-        const tools::Long nName = rDev.GetTextHeight();
+-        UseFont(rDev, design::type::Body);
+-        const tools::Long nSmall = rDev.GetTextHeight();
+-        const tools::Long nTop = aItem.Top() + (aItem.GetHeight() - nName - L.px(space::XS) - nSmall) / 2;
+-        // narrow margins: the names of the mockup ("Kế hoạch ngân sách 2027.xlsx") show in full
+-        const tools::Long nX = aItem.Left() + L.px(space::XS);
+-        PaintFileIcon(rDev, rFile, tools::Rectangle(Point(nX, nTop + (nName - nIcon) / 2), Size(nIcon, nIcon)));
+-        const tools::Long nTextX = nX + nIcon + L.px(space::S);
+-        const tools::Long nWidth = aItem.Right() - nTextX - L.px(space::XS);
+-        UseFont(rDev, design::type::Row);
+-        drawLine(rDev, nTextX, nTop + nName / 2, nWidth, rFile.aName, maPalette.aText);
+-        const tools::Long nLine = nTop + nName + L.px(space::XS);
+-        const tools::Long nGlyph = std::min(nSmall, L.px(icon::Caption));
+-        DrawGlyph(rDev, tools::Rectangle(Point(nTextX, nLine + (nSmall - nGlyph) / 2), Size(nGlyph, nGlyph)),
+-                  Glyph::Open, maPalette.aMuted);
+-        UseFont(rDev, design::type::Body);
+-        const tools::Long nFolderX = nTextX + nGlyph + L.px(space::S);
+-        drawLine(rDev, nFolderX, nLine + nSmall / 2, aItem.Right() - nFolderX - L.px(space::XS), rFile.aFolder,
+-                 maPalette.aMuted);
+-    }
+-    PaintScrollBar(rDev, L.PinnedScrollTrack(), L.nPinnedFirst, L.PinnedVisibleItems(), nItems);
++        maScene.Add(L.PinnedItem(nItem).GetIntersection(L.aPinnedBody),
++                    [this, nItem](scene::Painter& rPainter) { PaintPinnedItem(rPainter, nItem); });
++
++    if (const tools::Rectangle aTrack = L.PinnedScrollTrack(); !aTrack.IsEmpty())
++        maScene.Add(aTrack, [this](scene::Painter& rPainter) {
++            const Layout& rL = maLayout;
++            PaintScrollBar(rPainter, rL.PinnedScrollTrack(), rL.nPinnedFirst, rL.PinnedVisibleItems(),
++                           static_cast<int>(maModel.aPinned.size()));
++        });
++}
++
++void HstStartCenterCanvas::PaintPinnedItem(scene::Painter& rPainter, int nItem)
++{
++    const Layout& L = maLayout;
++    const int nItems = static_cast<int>(maModel.aPinned.size());
++    if (nItem >= nItems)
++        return;
++    const RecentFile& rFile = maModel.aFiles[maModel.aPinned[nItem]];
++    const tools::Rectangle aItem = L.PinnedItem(nItem);
++    const Hit aHit{ Part::Pinned, nItem };
++    rPainter.SaveClip(L.aPinnedBody);
++    rPainter.HLine(aItem.Left() + L.px(space::XS), aItem.Right() - L.px(space::XS), aItem.Top(), maPalette.aSeparator);
++    if (nItem + 1 == nItems)
++        rPainter.HLine(aItem.Left() + L.px(space::XS), aItem.Right() - L.px(space::XS), aItem.Bottom(),
++                       maPalette.aSeparator);
++    const tools::Rectangle aInset = inset(aItem, L.px(space::XXS), L.px(space::XS));
++    if (const double fHover = HoverProgress(aHit); fHover > 0)
++        rPainter.RoundRect(aInset, L.px(radius::Row), scene::motion::Mix(clear(maPalette.aHover), maPalette.aHover, fHover),
++                           COL_TRANSPARENT);
++    if (ShowFocus(aHit))
++        focusRing(rPainter, aInset, L.px(radius::Row), maPalette, L.fScale);
++
++    const auto aName = Style(design::type::Row);
++    const auto aSmall = Style(design::type::Body);
++    const tools::Long nName = static_cast<tools::Long>(std::ceil(scene::text::LineHeight(aName)));
++    const tools::Long nSmall = static_cast<tools::Long>(std::ceil(scene::text::LineHeight(aSmall)));
++    const tools::Long nIcon = L.px(icon::Row);
++    const tools::Long nTop = aItem.Top() + (aItem.GetHeight() - nName - L.px(space::XS) - nSmall) / 2;
++    // narrow margins: the names of the mockup ("Kế hoạch ngân sách 2027.xlsx") show in full
++    const tools::Long nX = aItem.Left() + L.px(space::XS);
++    PaintFileIcon(rPainter, rFile, tools::Rectangle(Point(nX, nTop + (nName - nIcon) / 2), Size(nIcon, nIcon)));
++    const tools::Long nTextX = nX + nIcon + L.px(space::S);
++    rPainter.Text(rFile.aName, aName, maPalette.aText, nTextX, nTop + nName / 2.0,
++                  aItem.Right() - nTextX - L.px(space::XS));
++    const tools::Long nLine = nTop + nName + L.px(space::XS);
++    const tools::Long nGlyph = std::min(nSmall, L.px(icon::Caption));
++    DrawGlyph(rPainter, tools::Rectangle(Point(nTextX, nLine + (nSmall - nGlyph) / 2), Size(nGlyph, nGlyph)),
++              Glyph::Open, maPalette.aMuted);
++    const tools::Long nFolderX = nTextX + nGlyph + L.px(space::S);
++    rPainter.Text(rFile.aFolder, aSmall, maPalette.aMuted, nFolderX, nLine + nSmall / 2.0,
++                  aItem.Right() - nFolderX - L.px(space::XS));
++    rPainter.Restore();
+ }
+ }
+ 
+--- a/sfx2/source/startcenter/hststartcenterpaint.cxx
++++ b/sfx2/source/startcenter/hststartcenterpaint.cxx
+@@ -9,8 +9,7 @@
+ 
+ #include <basegfx/point/b2dpoint.hxx>
+ #include <basegfx/polygon/b2dpolygon.hxx>
+-#include <com/sun/star/drawing/LineCap.hpp>
+-#include <vcl/outdev.hxx>
++#include <vcl/hst/scene.hxx>
+ 
+ #include <cmath>
+ #include <initializer_list>
+@@ -65,57 +64,60 @@
+     double mfUnit;
+ };
+ 
+-void stroke(OutputDevice& rDev, const Grid& rGrid, const basegfx::B2DPolygon& rPoly)
++/** Strokes and fills of one glyph in one colour. */
++struct Pen
+ {
+-    rDev.DrawPolyLine(rPoly, std::max(1.0, 1.5 * rGrid.unit()), basegfx::B2DLineJoin::Round,
+-                      css::drawing::LineCap_ROUND);
++    ::hst::scene::Painter& rPainter;
++    Color aColor;
++};
++
++void stroke(const Pen& rPen, const Grid& rGrid, const basegfx::B2DPolygon& rPoly)
++{
++    rPen.rPainter.StrokePolygon(rPoly, rPen.aColor, std::max(1.0, 1.5 * rGrid.unit()));
+ }
+ 
+-void fill(OutputDevice& rDev, const basegfx::B2DPolygon& rPoly, const Color& rColor)
++void fill(const Pen& rPen, const basegfx::B2DPolygon& rPoly)
+ {
+-    rDev.SetLineColor();
+-    rDev.SetFillColor(rColor);
+-    rDev.DrawPolygon(rPoly);
++    rPen.rPainter.FillPolygon(rPoly, rPen.aColor);
+ }
+ 
+ }
+ 
+-void DrawGlyph(OutputDevice& rDev, const tools::Rectangle& rBox, Glyph eGlyph, const Color& rColor,
++void DrawGlyph(::hst::scene::Painter& rPainter, const tools::Rectangle& rBox, Glyph eGlyph, const Color& rColor,
+                bool bFilled)
+ {
+     const Grid aGrid(rBox);
+-    rDev.SetLineColor(rColor);
+-    rDev.SetFillColor();
++    const Pen aPen{ rPainter, rColor };
+     switch (eGlyph)
+     {
+         case Glyph::Home:
+-            stroke(rDev, aGrid, aGrid.line({ { 2, 10 }, { 10, 3 }, { 18, 10 } }));
+-            stroke(rDev, aGrid, aGrid.line({ { 4.5, 8.5 }, { 4.5, 17 }, { 15.5, 17 }, { 15.5, 8.5 } }));
+-            stroke(rDev, aGrid, aGrid.line({ { 8.5, 17 }, { 8.5, 12 }, { 11.5, 12 }, { 11.5, 17 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 2, 10 }, { 10, 3 }, { 18, 10 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 4.5, 8.5 }, { 4.5, 17 }, { 15.5, 17 }, { 15.5, 8.5 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 8.5, 17 }, { 8.5, 12 }, { 11.5, 12 }, { 11.5, 17 } }));
+             break;
+         case Glyph::NewDocument:
+-            stroke(rDev, aGrid,
++            stroke(aPen, aGrid,
+                    aGrid.line({ { 4.5, 2 }, { 11.5, 2 }, { 15.5, 6 }, { 15.5, 18 }, { 4.5, 18 } }, true));
+-            stroke(rDev, aGrid, aGrid.line({ { 11.5, 2 }, { 11.5, 6 }, { 15.5, 6 } }));
+-            stroke(rDev, aGrid, aGrid.line({ { 10, 9 }, { 10, 15 } }));
+-            stroke(rDev, aGrid, aGrid.line({ { 7, 12 }, { 13, 12 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 11.5, 2 }, { 11.5, 6 }, { 15.5, 6 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 10, 9 }, { 10, 15 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 7, 12 }, { 13, 12 } }));
+             break;
+         case Glyph::Open:
+-            stroke(rDev, aGrid,
++            stroke(aPen, aGrid,
+                    aGrid.line({ { 2, 4.5 }, { 7.5, 4.5 }, { 9.5, 6.5 }, { 18, 6.5 }, { 18, 16 }, { 2, 16 } },
+                               true));
+-            stroke(rDev, aGrid, aGrid.line({ { 2, 9 }, { 18, 9 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 2, 9 }, { 18, 9 } }));
+             break;
+         case Glyph::Unsaved:
+             // a page with a small clock: kept documents waiting to be recovered
+-            stroke(rDev, aGrid, aGrid.line({ { 10, 18 }, { 3.5, 18 }, { 3.5, 2 }, { 10.5, 2 }, { 14.5, 6 }, { 14.5, 9 } }));
+-            stroke(rDev, aGrid, aGrid.line({ { 10.5, 2 }, { 10.5, 6 }, { 14.5, 6 } }));
+-            stroke(rDev, aGrid, aGrid.arc(14.5, 14.5, 4.5, 0, 360));
+-            stroke(rDev, aGrid, aGrid.line({ { 14.5, 12 }, { 14.5, 14.5 }, { 16.5, 15.5 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 10, 18 }, { 3.5, 18 }, { 3.5, 2 }, { 10.5, 2 }, { 14.5, 6 }, { 14.5, 9 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 10.5, 2 }, { 10.5, 6 }, { 14.5, 6 } }));
++            stroke(aPen, aGrid, aGrid.arc(14.5, 14.5, 4.5, 0, 360));
++            stroke(aPen, aGrid, aGrid.line({ { 14.5, 12 }, { 14.5, 14.5 }, { 16.5, 15.5 } }));
+             break;
+         case Glyph::Recent:
+-            stroke(rDev, aGrid, aGrid.arc(10, 10, 7.5, 0, 360));
+-            stroke(rDev, aGrid, aGrid.line({ { 10, 5.5 }, { 10, 10 }, { 13.5, 12 } }));
++            stroke(aPen, aGrid, aGrid.arc(10, 10, 7.5, 0, 360));
++            stroke(aPen, aGrid, aGrid.line({ { 10, 5.5 }, { 10, 10 }, { 13.5, 12 } }));
+             break;
+         case Glyph::Pinned:
+         {
+@@ -125,38 +127,37 @@
+                   { 7.5, 8 }, { 11, 4.5 } },
+                 true);
+             if (bFilled)
+-                fill(rDev, aPin, rColor);
+-            rDev.SetLineColor(rColor);
+-            stroke(rDev, aGrid, aPin);
+-            stroke(rDev, aGrid, aGrid.line({ { 8.5, 11.5 }, { 3, 17 } }));
++                fill(aPen, aPin);
++            stroke(aPen, aGrid, aPin);
++            stroke(aPen, aGrid, aGrid.line({ { 8.5, 11.5 }, { 3, 17 } }));
+             break;
+         }
+         case Glyph::Update:
+         {
+-            stroke(rDev, aGrid, aGrid.arc(10, 10, 7, -60, 240));
++            stroke(aPen, aGrid, aGrid.arc(10, 10, 7, -60, 240));
+             // arrow head at the start of the arc (the upper right)
+             const basegfx::B2DPoint aTip = aGrid.at(10 + 7 * std::cos(-M_PI / 3), 10 + 7 * std::sin(-M_PI / 3));
+             basegfx::B2DPolygon aHead;
+             aHead.append(basegfx::B2DPoint(aTip.getX() - 4 * aGrid.unit(), aTip.getY()));
+             aHead.append(aTip);
+             aHead.append(basegfx::B2DPoint(aTip.getX(), aTip.getY() - 4 * aGrid.unit()));
+-            stroke(rDev, aGrid, aHead);
++            stroke(aPen, aGrid, aHead);
+             break;
+         }
+         case Glyph::More:
+             for (double fX : { 4.0, 10.0, 16.0 })
+-                fill(rDev, aGrid.arc(fX, 10, 1.6, 0, 360), rColor);
++                fill(aPen, aGrid.arc(fX, 10, 1.6, 0, 360));
+             break;
+         case Glyph::Chevron:
+-            stroke(rDev, aGrid, aGrid.line({ { 8, 5 }, { 13, 10 }, { 8, 15 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 8, 5 }, { 13, 10 }, { 8, 15 } }));
+             break;
+         case Glyph::Search:
+-            stroke(rDev, aGrid, aGrid.arc(8.5, 8.5, 5.5, 0, 360));
+-            stroke(rDev, aGrid, aGrid.line({ { 12.5, 12.5 }, { 17.5, 17.5 } }));
++            stroke(aPen, aGrid, aGrid.arc(8.5, 8.5, 5.5, 0, 360));
++            stroke(aPen, aGrid, aGrid.line({ { 12.5, 12.5 }, { 17.5, 17.5 } }));
+             break;
+         case Glyph::ExternalLink:
+-            stroke(rDev, aGrid, aGrid.line({ { 6, 14 }, { 14, 6 } }));
+-            stroke(rDev, aGrid, aGrid.line({ { 7.5, 6 }, { 14, 6 }, { 14, 12.5 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 6, 14 }, { 14, 6 } }));
++            stroke(aPen, aGrid, aGrid.line({ { 7.5, 6 }, { 14, 6 }, { 14, 12.5 } }));
+             break;
+     }
+ }
+--- a/sfx2/source/startcenter/hststartcenterpaint.hxx
++++ b/sfx2/source/startcenter/hststartcenterpaint.hxx
+@@ -10,10 +10,13 @@
+ #include <tools/color.hxx>
+ #include <tools/gen.hxx>
+ 
+-class OutputDevice;
++namespace hst::scene
++{
++class Painter;
++}
+ 
+ /* HST Office Start Center: the outline glyphs of the menu and the file rows, drawn with
+-   anti-aliased vectors on a 20 x 20 grid so they look the same on every platform and at every scale.
++   anti-aliased vectors by the HST scene on a 20 x 20 grid so they look the same on every platform and at every scale.
+    The colours, measures and shapes come from the HST design tokens (<vcl/hst/designtokens.hxx>,
+    <vcl/hst/drawhelpers.hxx>). */
+ namespace sfx2::hst::startcenter
+@@ -34,7 +37,7 @@
+ };
+ 
+ /** Draws an outline glyph into the square rBox in rColor; bFilled fills the pin. */
+-void DrawGlyph(OutputDevice& rDev, const tools::Rectangle& rBox, Glyph eGlyph, const Color& rColor,
++void DrawGlyph(::hst::scene::Painter& rPainter, const tools::Rectangle& rBox, Glyph eGlyph, const Color& rColor,
+                bool bFilled = false);
+ 
+ }
+--- a/vcl/Library_vcl.mk
++++ b/vcl/Library_vcl.mk
+@@ -765,6 +765,9 @@
+         vcl/skia/salbmp \
+         vcl/skia/zone \
+         vcl/skia/gdiimpl \
++        vcl/source/hst/scene/scene-painter \
++        vcl/source/hst/scene/scene-text \
++        vcl/source/hst/scene/scene-typeface \
+     ) \
+     $(if $(filter LINUX SOLARIS %BSD,$(OS)), \
+ 	vcl/unx/generic/window/sessioninhibitor \
+--- /dev/null
++++ b/vcl/source/hst/scene/scene-internal.hxx
+@@ -0,0 +1,121 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++#pragma once
++
++#include <vcl/hst/scene.hxx>
++
++#include <SkCanvas.h>
++#include <SkData.h>
++#include <SkImage.h>
++#include <SkRefCnt.h>
++#include <SkTextBlob.h>
++#include <SkTypeface.h>
++
++#include <list>
++#include <mutex>
++#include <unordered_map>
++
++#include <hb.h>
++
++namespace hst::scene
++{
++/** A face of the shipped Noto Sans: the font file's bytes, its Skia typeface and its HarfBuzz font. */
++struct Face
++{
++    sk_sp<SkData> xData;
++    sk_sp<SkTypeface> xTypeface;
++    hb_blob_t* pBlob = nullptr;
++    hb_face_t* pHbFace = nullptr;
++    hb_font_t* pHbFont = nullptr;
++    unsigned nUnitsPerEm = 1000;
++};
++
++/** The Regular (false) or Bold (true) face; nullptr when the fonts were not found. */
++const Face* GetFace(bool bBold);
++
++/** The platform's typeface for a font file's bytes: the only platform-specific part of the scene, as
++    Skia builds each platform's font manager only (fontconfig/FreeType, DirectWrite, CoreText). */
++sk_sp<SkTypeface> MakeTypeface(const sk_sp<SkData>& rData);
++/** A system typeface for a character Noto Sans lacks (CJK, emoji...); nullptr when there is none. */
++sk_sp<SkTypeface> FallbackTypeface(sal_uInt32 nChar, bool bBold);
++
++/** A line of text shaped once: its glyph runs (one per typeface) placed from x = 0 on the baseline. */
++struct Run
++{
++    sk_sp<SkTextBlob> xBlob;
++    double fWidth = 0;
++    /** The x at which each UTF-16 index starts (size length + 1): the widths of the prefixes. */
++    std::vector<double> aPrefix;
++};
++std::shared_ptr<const Run> Shape(const OUString& rText, const TextStyle& rStyle);
++
++/** The metrics of a style (from the Regular or Bold face at its size). */
++struct Metrics
++{
++    double fAscent = 0;
++    double fDescent = 0;
++};
++Metrics GetMetrics(const TextStyle& rStyle);
++
++/** A least-recently-used cache of a bounded number of entries. */
++template <typename Key, typename Value, typename Hash = std::hash<Key>> class LruCache
++{
++public:
++    explicit LruCache(size_t nMax)
++        : mnMax(nMax)
++    {
++    }
++    const Value* Find(const Key& rKey)
++    {
++        auto it = maIndex.find(rKey);
++        if (it == maIndex.end())
++            return nullptr;
++        maOrder.splice(maOrder.begin(), maOrder, it->second);
++        return &it->second->second;
++    }
++    void Insert(const Key& rKey, Value aValue)
++    {
++        auto it = maIndex.find(rKey);
++        if (it != maIndex.end())
++        {
++            it->second->second = std::move(aValue);
++            maOrder.splice(maOrder.begin(), maOrder, it->second);
++            return;
++        }
++        maOrder.emplace_front(rKey, std::move(aValue));
++        maIndex.emplace(rKey, maOrder.begin());
++        while (maOrder.size() > mnMax)
++        {
++            maIndex.erase(maOrder.back().first);
++            maOrder.pop_back();
++        }
++    }
++    size_t Size() const { return maOrder.size(); }
++
++private:
++    size_t mnMax;
++    std::list<std::pair<Key, Value>> maOrder;
++    std::unordered_map<Key, typename std::list<std::pair<Key, Value>>::iterator, Hash> maIndex;
++};
++
++size_t ShadowCacheSize();
++size_t RunCacheSize();
++
++/** What Painter draws on. */
++struct Painter::Impl
++{
++    SkCanvas* pCanvas = nullptr;
++};
++
++struct Image::Impl
++{
++    sk_sp<SkImage> xImage;
++};
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/vcl/source/hst/scene/scene-painter.cxx
+@@ -0,0 +1,538 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++// The drawing of the HST scene with Skia on the CPU, and its presentation: every area a window
++// paints is rendered into a buffer of that size and drawn onto the window as one bitmap.
++
++#include <sal/config.h>
++
++#include "scene-internal.hxx"
++
++#include <basegfx/point/b2dpoint.hxx>
++#include <basegfx/polygon/b2dpolygon.hxx>
++#include <vcl/BitmapReadAccess.hxx>
++#include <vcl/BitmapWriteAccess.hxx>
++#include <vcl/bitmap.hxx>
++#include <vcl/outdev.hxx>
++
++#include <SkBlurTypes.h>
++#include <SkColor.h>
++#include <SkGradient.h>
++#include <SkImageInfo.h>
++#include <SkMaskFilter.h>
++#include <SkPaint.h>
++#include <SkPath.h>
++#include <SkPathBuilder.h>
++#include <SkPixmap.h>
++#include <SkRRect.h>
++#include <SkSamplingOptions.h>
++
++#include <algorithm>
++#include <cmath>
++#include <numbers>
++
++#ifdef MACOSX
++#include <salgdi.hxx>
++#endif
++
++namespace hst::scene
++{
++namespace
++{
++SkColor skColor(const Color& rColor, double fOpacity = 1.0)
++{
++    const double fAlpha = std::clamp(rColor.GetAlpha() / 255.0 * fOpacity, 0.0, 1.0);
++    return SkColorSetARGB(static_cast<U8CPU>(std::lround(fAlpha * 255)), rColor.GetRed(), rColor.GetGreen(),
++                          rColor.GetBlue());
++}
++
++/** The pixels of rRect as a Skia rectangle: its far edges are Right()+1 and Bottom()+1. */
++SkRect pixelRect(const tools::Rectangle& rRect)
++{
++    return SkRect::MakeLTRB(rRect.Left(), rRect.Top(), rRect.Right() + 1, rRect.Bottom() + 1);
++}
++
++SkRRect roundRect(const SkRect& rRect, double fRadius)
++{
++    const double fMax = std::min(rRect.width(), rRect.height()) / 2;
++    const SkScalar fR = static_cast<SkScalar>(std::clamp(fRadius, 0.0, std::max(0.0, fMax)));
++    return SkRRect::MakeRectXY(rRect, fR, fR);
++}
++
++SkPaint fillPaint(const Color& rColor)
++{
++    SkPaint aPaint;
++    aPaint.setAntiAlias(true);
++    aPaint.setColor(skColor(rColor));
++    return aPaint;
++}
++
++SkPath pathOf(const basegfx::B2DPolygon& rPolygon)
++{
++    SkPathBuilder aBuilder;
++    const sal_uInt32 nCount = rPolygon.count();
++    for (sal_uInt32 i = 0; i < nCount; ++i)
++    {
++        const basegfx::B2DPoint aPoint = rPolygon.getB2DPoint(i);
++        const SkPoint aSk = SkPoint::Make(aPoint.getX(), aPoint.getY());
++        if (i == 0)
++            aBuilder.moveTo(aSk);
++        else
++            aBuilder.lineTo(aSk);
++    }
++    if (rPolygon.isClosed())
++        aBuilder.close();
++    return aBuilder.detach();
++}
++
++/** A pre-blurred shadow of a rounded square, stretched as nine pieces to any card of that radius. */
++struct ShadowKey
++{
++    int nRadius4; ///< radius in 1/4 px
++    int nBlur4;
++    sal_uInt32 nColor;
++    int nOpacity1000;
++    bool operator==(const ShadowKey&) const = default;
++};
++
++struct ShadowKeyHash
++{
++    size_t operator()(const ShadowKey& r) const
++    {
++        return (static_cast<size_t>(r.nRadius4) * 73856093) ^ (static_cast<size_t>(r.nBlur4) * 19349663)
++               ^ (static_cast<size_t>(r.nColor) * 83492791) ^ static_cast<size_t>(r.nOpacity1000);
++    }
++};
++
++struct ShadowImage
++{
++    sk_sp<SkImage> xImage;
++    int nPad = 0; ///< how far the shadow reaches out of the shape on each side
++    int nCorner = 0; ///< the size of a corner piece measured from the shape's edge
++};
++
++std::mutex& shadowMutex()
++{
++    static std::mutex aMutex;
++    return aMutex;
++}
++
++LruCache<ShadowKey, ShadowImage, ShadowKeyHash>& shadowCache()
++{
++    static auto* pCache = new LruCache<ShadowKey, ShadowImage, ShadowKeyHash>(MAX_CACHED_SHADOWS);
++    return *pCache;
++}
++
++ShadowImage makeShadow(double fRadius, const Shadow& rShadow)
++{
++    ShadowImage aShadow;
++    const double fSigma = std::max(0.5, rShadow.fBlur / 2);
++    aShadow.nPad = static_cast<int>(std::ceil(fSigma * 3));
++    aShadow.nCorner = static_cast<int>(std::ceil(fRadius)) + 1;
++    // the shape: its corners and a 2 px straight middle that stretches
++    const int nShape = 2 * aShadow.nCorner + 2;
++    const int nSize = nShape + 2 * aShadow.nPad;
++    std::vector<uint32_t> aPixels(static_cast<size_t>(nSize) * nSize, 0);
++    const SkImageInfo aInfo = SkImageInfo::MakeN32Premul(nSize, nSize);
++    std::unique_ptr<SkCanvas> pCanvas = SkCanvas::MakeRasterDirect(aInfo, aPixels.data(), nSize * 4);
++    if (!pCanvas)
++        return aShadow;
++    SkPaint aPaint;
++    aPaint.setAntiAlias(true);
++    aPaint.setColor(skColor(rShadow.aColor, rShadow.fOpacity));
++    aPaint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, static_cast<SkScalar>(fSigma)));
++    const SkRect aShape = SkRect::MakeXYWH(aShadow.nPad, aShadow.nPad, nShape, nShape);
++    pCanvas->drawRRect(roundRect(aShape, fRadius), aPaint);
++    aShadow.xImage = SkImages::RasterFromPixmapCopy(SkPixmap(aInfo, aPixels.data(), nSize * 4));
++    return aShadow;
++}
++
++ShadowImage shadowFor(double fRadius, const Shadow& rShadow)
++{
++    const ShadowKey aKey{ static_cast<int>(std::lround(fRadius * 4)), static_cast<int>(std::lround(rShadow.fBlur * 4)),
++                          sal_uInt32(rShadow.aColor), static_cast<int>(std::lround(rShadow.fOpacity * 1000)) };
++    {
++        std::scoped_lock aGuard(shadowMutex());
++        if (const ShadowImage* pFound = shadowCache().Find(aKey))
++            return *pFound;
++    }
++    ShadowImage aShadow = makeShadow(fRadius, rShadow);
++    std::scoped_lock aGuard(shadowMutex());
++    shadowCache().Insert(aKey, aShadow);
++    return aShadow;
++}
++}
++
++size_t ShadowCacheSize()
++{
++    std::scoped_lock aGuard(shadowMutex());
++    return shadowCache().Size();
++}
++
++CacheSizes GetCacheSizes() { return { RunCacheSize(), ShadowCacheSize() }; }
++
++Color motion::Mix(const Color& aFrom, const Color& aTo, double fT)
++{
++    const double f = std::clamp(fT, 0.0, 1.0);
++    const auto mix = [f](sal_uInt8 a, sal_uInt8 b) {
++        return static_cast<sal_uInt8>(std::lround(a + (b - a) * f));
++    };
++    return Color(ColorAlpha, mix(aFrom.GetAlpha(), aTo.GetAlpha()), mix(aFrom.GetRed(), aTo.GetRed()),
++                 mix(aFrom.GetGreen(), aTo.GetGreen()), mix(aFrom.GetBlue(), aTo.GetBlue()));
++}
++
++// ---------------------------------------------------------------------------------------- Image
++
++Image::Image() = default;
++Image::~Image() = default;
++Image::Image(const Image&) = default;
++Image& Image::operator=(const Image&) = default;
++
++Image Image::FromBitmap(const Bitmap& rBitmap)
++{
++    Image aImage;
++    const Size aSize = rBitmap.GetSizePixel();
++    if (rBitmap.IsEmpty() || aSize.Width() <= 0 || aSize.Height() <= 0)
++        return aImage;
++    BitmapScopedReadAccess pRead(rBitmap);
++    if (!pRead)
++        return aImage;
++    const int nW = static_cast<int>(aSize.Width());
++    const int nH = static_cast<int>(aSize.Height());
++    std::vector<uint32_t> aPixels(static_cast<size_t>(nW) * nH);
++    for (int y = 0; y < nH; ++y)
++        for (int x = 0; x < nW; ++x)
++        {
++            const Color aColor = pRead->GetColor(y, x);
++            const unsigned nA = aColor.GetAlpha();
++            aPixels[static_cast<size_t>(y) * nW + x] = SkPreMultiplyARGB(nA, aColor.GetRed(), aColor.GetGreen(),
++                                                                         aColor.GetBlue());
++        }
++    const SkImageInfo aInfo = SkImageInfo::MakeN32Premul(nW, nH);
++    aImage.mpImpl = std::make_shared<Impl>();
++    aImage.mpImpl->xImage = SkImages::RasterFromPixmapCopy(SkPixmap(aInfo, aPixels.data(), nW * 4));
++    return aImage;
++}
++
++bool Image::IsEmpty() const { return !mpImpl || !mpImpl->xImage; }
++
++Size Image::GetSizePixel() const
++{
++    return IsEmpty() ? Size() : Size(mpImpl->xImage->width(), mpImpl->xImage->height());
++}
++
++// -------------------------------------------------------------------------------------- Painter
++
++Painter::Painter(Impl& rImpl)
++    : mrImpl(rImpl)
++{
++}
++
++void Painter::LinearGradient(const tools::Rectangle& rArea, const Color& aFrom, const Color& aTo,
++                             double fAngleDeg)
++{
++    if (rArea.IsEmpty())
++        return;
++    const SkRect aRect = pixelRect(rArea);
++    const double fRad = fAngleDeg * std::numbers::pi / 180.0;
++    const double fDX = std::cos(fRad), fDY = std::sin(fRad);
++    const double fHalf = (std::abs(aRect.width() * fDX) + std::abs(aRect.height() * fDY)) / 2;
++    const SkPoint aPoints[2]
++        = { SkPoint::Make(aRect.centerX() - fDX * fHalf, aRect.centerY() - fDY * fHalf),
++            SkPoint::Make(aRect.centerX() + fDX * fHalf, aRect.centerY() + fDY * fHalf) };
++    const SkColor4f aColors[2] = { SkColor4f::FromColor(skColor(aFrom)), SkColor4f::FromColor(skColor(aTo)) };
++    SkPaint aPaint;
++    aPaint.setShader(SkShaders::LinearGradient(
++        aPoints, SkGradient(SkGradient::Colors(SkSpan(aColors, 2), SkTileMode::kClamp), {})));
++    mrImpl.pCanvas->drawRect(aRect, aPaint);
++}
++
++void Painter::FadedDisc(double fX, double fY, double fRadius, const Color& aTop, const Color& aBottom)
++{
++    const SkPoint aPoints[2] = { SkPoint::Make(fX, fY - fRadius), SkPoint::Make(fX, fY + fRadius) };
++    const SkColor4f aColors[2] = { SkColor4f::FromColor(skColor(aTop)), SkColor4f::FromColor(skColor(aBottom)) };
++    SkPaint aPaint;
++    aPaint.setAntiAlias(true);
++    aPaint.setShader(SkShaders::LinearGradient(
++        aPoints, SkGradient(SkGradient::Colors(SkSpan(aColors, 2), SkTileMode::kClamp), {})));
++    mrImpl.pCanvas->drawCircle(fX, fY, fRadius, aPaint);
++}
++
++void Painter::StrokeCircle(double fX, double fY, double fRadius, const Color& rColor, double fWidth)
++{
++    SkPaint aPaint = fillPaint(rColor);
++    aPaint.setStyle(SkPaint::kStroke_Style);
++    aPaint.setStrokeWidth(fWidth);
++    mrImpl.pCanvas->drawCircle(fX, fY, fRadius, aPaint);
++}
++
++void Painter::FillRect(const tools::Rectangle& rRect, const Color& rColor)
++{
++    if (rRect.IsEmpty() || rColor == COL_TRANSPARENT)
++        return;
++    SkPaint aPaint = fillPaint(rColor);
++    aPaint.setAntiAlias(false);
++    mrImpl.pCanvas->drawRect(pixelRect(rRect), aPaint);
++}
++
++void Painter::RoundRect(const tools::Rectangle& rRect, double fRadius, const Color& rFill, const Color& rBorder,
++                        double fBorderWidth)
++{
++    if (rRect.IsEmpty())
++        return;
++    const SkRect aOuter = pixelRect(rRect);
++    const bool bBorder = rBorder != COL_TRANSPARENT && fBorderWidth > 0;
++    if (rFill != COL_TRANSPARENT)
++    {
++        // under a border the fill stops at the border's middle, so none of it shows outside the border
++        SkRect aFill = aOuter;
++        if (bBorder)
++            aFill.inset(fBorderWidth / 2, fBorderWidth / 2);
++        mrImpl.pCanvas->drawRRect(roundRect(aFill, fRadius - (bBorder ? fBorderWidth / 2 : 0)), fillPaint(rFill));
++    }
++    if (bBorder)
++    {
++        // the stroke's middle lies half its width inside the edge: its outer edge is the edge pixel's
++        SkRect aLine = aOuter;
++        aLine.inset(fBorderWidth / 2, fBorderWidth / 2);
++        SkPaint aPaint = fillPaint(rBorder);
++        aPaint.setStyle(SkPaint::kStroke_Style);
++        aPaint.setStrokeWidth(fBorderWidth);
++        mrImpl.pCanvas->drawRRect(roundRect(aLine, fRadius - fBorderWidth / 2), aPaint);
++    }
++}
++
++void Painter::DropShadow(const tools::Rectangle& rRect, double fRadius, const Shadow& rShadow, double fStrength)
++{
++    if (rRect.IsEmpty() || rShadow.fOpacity <= 0 || fStrength <= 0)
++        return;
++    const ShadowImage aShadow = shadowFor(fRadius, rShadow);
++    if (!aShadow.xImage)
++        return;
++    SkRect aDest = pixelRect(rRect);
++    aDest.outset(aShadow.nPad, aShadow.nPad);
++    aDest.offset(0, rShadow.fOffsetY);
++    const int nEdge = aShadow.nPad + aShadow.nCorner;
++    const SkIRect aCentre = SkIRect::MakeXYWH(nEdge, nEdge, 2, 2);
++    SkPaint aPaint;
++    aPaint.setAlphaf(static_cast<float>(std::min(1.0, fStrength)));
++    mrImpl.pCanvas->drawImageNine(aShadow.xImage.get(), aCentre, aDest, SkFilterMode::kLinear,
++                                  fStrength < 1.0 ? &aPaint : nullptr);
++}
++
++void Painter::HLine(tools::Long nX1, tools::Long nX2, tools::Long nY, const Color& rColor)
++{
++    if (nX2 < nX1)
++        return;
++    FillRect(tools::Rectangle(Point(nX1, nY), Point(nX2, nY)), rColor);
++}
++
++void Painter::StrokePolygon(const basegfx::B2DPolygon& rPolygon, const Color& rColor, double fWidth)
++{
++    if (rPolygon.count() < 2)
++        return;
++    SkPaint aPaint = fillPaint(rColor);
++    aPaint.setStyle(SkPaint::kStroke_Style);
++    aPaint.setStrokeWidth(fWidth);
++    aPaint.setStrokeCap(SkPaint::kRound_Cap);
++    aPaint.setStrokeJoin(SkPaint::kRound_Join);
++    mrImpl.pCanvas->drawPath(pathOf(rPolygon), aPaint);
++}
++
++void Painter::FillPolygon(const basegfx::B2DPolygon& rPolygon, const Color& rColor)
++{
++    if (rPolygon.count() < 3)
++        return;
++    mrImpl.pCanvas->drawPath(pathOf(rPolygon), fillPaint(rColor));
++}
++
++void Painter::DrawImage(const Image& rImage, const tools::Rectangle& rDest)
++{
++    if (rImage.IsEmpty() || rDest.IsEmpty())
++        return;
++    const sk_sp<SkImage>& xImage = rImage.GetImpl()->xImage;
++    const SkRect aDest = pixelRect(rDest);
++    const bool bSame = aDest.width() == xImage->width() && aDest.height() == xImage->height();
++    const SkSamplingOptions aSampling = bSame ? SkSamplingOptions()
++                                              : SkSamplingOptions(SkCubicResampler::Mitchell());
++    mrImpl.pCanvas->drawImageRect(xImage, aDest, aSampling);
++}
++
++double Painter::Text(const OUString& rText, const TextStyle& rStyle, const Color& rColor, double fX,
++                     double fCentreY, double fMaxWidth, bool bUnderline)
++{
++    if (rText.isEmpty())
++        return 0;
++    const OUString aText = fMaxWidth > 0 ? text::Ellipsize(rText, rStyle, fMaxWidth) : rText;
++    if (aText.isEmpty())
++        return 0;
++    const auto pRun = Shape(aText, rStyle);
++    if (!pRun->xBlob)
++        return 0;
++    const Metrics aMetrics = GetMetrics(rStyle);
++    const double fTop = fCentreY - (aMetrics.fAscent + aMetrics.fDescent) / 2;
++    // the baseline on a whole pixel: the same glyph images whatever the item's position
++    const double fBaseline = std::round(fTop + aMetrics.fAscent);
++    SkPaint aPaint;
++    aPaint.setAntiAlias(true);
++    aPaint.setColor(skColor(rColor));
++    mrImpl.pCanvas->drawTextBlob(pRun->xBlob, static_cast<SkScalar>(std::round(fX)),
++                                 static_cast<SkScalar>(fBaseline), aPaint);
++    if (bUnderline)
++    {
++        const double fY = fBaseline + std::max(1.0, std::round(aMetrics.fDescent / 3));
++        mrImpl.pCanvas->drawRect(SkRect::MakeXYWH(std::round(fX), fY, pRun->fWidth, 1), aPaint);
++    }
++    return pRun->fWidth;
++}
++
++void Painter::TextBlock(const OUString& rText, const TextStyle& rStyle, const Color& rColor,
++                        const tools::Rectangle& rBox, int nMaxLines)
++{
++    const double fLine = text::LineHeight(rStyle);
++    int nFit = static_cast<int>(std::max(1.0, std::floor((rBox.GetHeight() + 0.5) / std::max(1.0, fLine))));
++    if (nMaxLines > 0)
++        nFit = std::min(nFit, nMaxLines);
++    const std::vector<OUString> aLines = text::Wrap(rText, rStyle, rBox.GetWidth(), nFit);
++    double fY = rBox.Top() + fLine / 2;
++    for (const OUString& rLine : aLines)
++    {
++        Text(rLine, rStyle, rColor, rBox.Left(), fY);
++        fY += fLine;
++    }
++}
++
++void Painter::SaveClip(const tools::Rectangle& rClip)
++{
++    mrImpl.pCanvas->save();
++    mrImpl.pCanvas->clipRect(pixelRect(rClip));
++}
++
++void Painter::SaveOpacity(const tools::Rectangle& rBounds, double fOpacity)
++{
++    const SkRect aBounds = pixelRect(rBounds);
++    mrImpl.pCanvas->saveLayerAlphaf(&aBounds, static_cast<float>(std::clamp(fOpacity, 0.0, 1.0)));
++}
++
++void Painter::SaveTranslate(double fDX, double fDY)
++{
++    mrImpl.pCanvas->save();
++    mrImpl.pCanvas->translate(fDX, fDY);
++}
++
++void Painter::Restore() { mrImpl.pCanvas->restore(); }
++
++// ---------------------------------------------------------------------------------------- Scene
++
++void Scene::Add(const tools::Rectangle& rBounds, std::function<void(Painter&)> aPaint)
++{
++    maNodes.push_back({ rBounds, std::move(aPaint) });
++}
++
++void Scene::Paint(Painter& rPainter, const tools::Rectangle& rArea) const
++{
++    for (const Node& rNode : maNodes)
++        if (rNode.aBounds.Overlaps(rArea) && rNode.aPaint)
++            rNode.aPaint(rPainter);
++}
++
++// -------------------------------------------------------------------------------------- present
++
++namespace
++{
++/** rArea of the scene as an opaque bitmap of fScale pixels per device pixel. */
++Bitmap renderArea(const tools::Rectangle& rArea, const Scene& rScene, double fScale)
++{
++    const int nW = static_cast<int>(std::ceil(rArea.GetWidth() * fScale));
++    const int nH = static_cast<int>(std::ceil(rArea.GetHeight() * fScale));
++    if (nW <= 0 || nH <= 0)
++        return Bitmap();
++    std::vector<uint32_t> aPixels(static_cast<size_t>(nW) * nH, 0xffffffff);
++    const SkImageInfo aInfo = SkImageInfo::Make(nW, nH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
++    std::unique_ptr<SkCanvas> pCanvas = SkCanvas::MakeRasterDirect(aInfo, aPixels.data(), nW * 4);
++    if (!pCanvas)
++        return Bitmap();
++    pCanvas->scale(fScale, fScale);
++    pCanvas->translate(-rArea.Left(), -rArea.Top());
++    pCanvas->clipRect(pixelRect(rArea));
++    Painter::Impl aImpl{ pCanvas.get() };
++    Painter aPainter(aImpl);
++    rScene.Paint(aPainter, rArea);
++    pCanvas.reset();
++
++    Bitmap aBitmap(Size(nW, nH), vcl::PixelFormat::N24_BPP);
++    BitmapScopedWriteAccess pWrite(aBitmap);
++    if (!pWrite)
++        return Bitmap();
++    const ScanlineFormat eFormat = pWrite->GetScanlineFormat();
++    for (int y = 0; y < nH; ++y)
++    {
++        const sal_uInt8* pSrc = reinterpret_cast<const sal_uInt8*>(aPixels.data() + static_cast<size_t>(y) * nW);
++        Scanline pDst = pWrite->GetScanline(y);
++        if (eFormat == ScanlineFormat::N24BitTcBgr)
++        {
++            for (int x = 0; x < nW; ++x, pSrc += 4, pDst += 3)
++            {
++                pDst[0] = pSrc[0];
++                pDst[1] = pSrc[1];
++                pDst[2] = pSrc[2];
++            }
++        }
++        else if (eFormat == ScanlineFormat::N24BitTcRgb)
++        {
++            for (int x = 0; x < nW; ++x, pSrc += 4, pDst += 3)
++            {
++                pDst[0] = pSrc[2];
++                pDst[1] = pSrc[1];
++                pDst[2] = pSrc[0];
++            }
++        }
++        else
++        {
++            for (int x = 0; x < nW; ++x, pSrc += 4)
++                pWrite->SetPixelOnData(pDst, x, BitmapColor(pSrc[2], pSrc[1], pSrc[0]));
++        }
++    }
++    pWrite.reset();
++    return aBitmap;
++}
++}
++
++void present::Present(OutputDevice& rDev, const std::vector<tools::Rectangle>& rAreas, const Scene& rScene,
++                      double fScale)
++{
++    if (fScale <= 0)
++    {
++        fScale = 1.0;
++#ifdef MACOSX
++        // the windows' backing scale, through the graphics' virtual interface: the function behind it
++        // lives in the macOS backend, not in this library
++        double fSurface = 1.0;
++        if (rDev.GetOutDevType() == OUTDEV_WINDOW)
++            if (const SalGraphics* pGraphics = rDev.GetGraphics();
++                pGraphics && pGraphics->ShouldDownscaleIconsAtSurface(fSurface))
++                fScale = std::max(1.0, fSurface);
++#endif
++    }
++    const tools::Rectangle aDevice(Point(0, 0), rDev.GetOutputSizePixel());
++    for (const tools::Rectangle& rArea : rAreas)
++    {
++        tools::Rectangle aArea = rArea.GetIntersection(aDevice);
++        if (aArea.IsEmpty())
++            continue;
++        const Bitmap aBitmap = renderArea(aArea, rScene, fScale);
++        if (aBitmap.IsEmpty())
++            continue;
++        if (fScale == 1.0)
++            rDev.DrawBitmap(aArea.TopLeft(), aBitmap);
++        else
++            rDev.DrawBitmap(aArea.TopLeft(), aArea.GetSize(), aBitmap);
++    }
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/vcl/source/hst/scene/scene-text.cxx
+@@ -0,0 +1,379 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++// The text of the HST scene: the shipped Noto Sans faces, shaped by HarfBuzz into Skia text blobs.
++// Characters Noto Sans lacks take a system typeface for that character. Shaped lines are kept in a
++// bounded cache; the glyph images are in Skia's own (bounded) glyph cache.
++
++#include <sal/config.h>
++
++#include "scene-internal.hxx"
++
++#include <config_folders.h>
++#include <osl/file.hxx>
++#include <rtl/bootstrap.hxx>
++#include <rtl/character.hxx>
++#include <sal/log.hxx>
++
++#include <SkFont.h>
++#include <SkFontMetrics.h>
++
++#include <cmath>
++#include <cstdlib>
++#include <cstring>
++
++namespace hst::scene
++{
++namespace
++{
++constexpr OUString ELLIPSIS = u"…"_ustr;
++
++/** The folders the installation keeps its fonts in, then the system's (the Windows installer puts
++    the bundled fonts there). */
++std::vector<OUString> fontFolders()
++{
++    std::vector<OUString> aFolders;
++    OUString aShare = u"$BRAND_BASE_DIR/" LIBO_SHARE_FOLDER "/fonts/truetype/"_ustr;
++    rtl::Bootstrap::expandMacros(aShare);
++    aFolders.push_back(aShare);
++#ifdef _WIN32
++    if (const char* pWindir = std::getenv("WINDIR"))
++    {
++        OUString aUrl;
++        if (osl::FileBase::getFileURLFromSystemPath(
++                OUString(pWindir, strlen(pWindir), osl_getThreadTextEncoding()) + u"\\Fonts",
++                aUrl)
++            == osl::FileBase::E_None)
++            aFolders.push_back(aUrl + "/");
++    }
++#endif
++    return aFolders;
++}
++
++sk_sp<SkData> readFile(const OUString& rUrl)
++{
++    osl::File aFile(rUrl);
++    if (aFile.open(osl_File_OpenFlag_Read) != osl::FileBase::E_None)
++        return nullptr;
++    sal_uInt64 nSize = 0;
++    if (aFile.getSize(nSize) != osl::FileBase::E_None || nSize == 0 || nSize > 64 * 1024 * 1024)
++        return nullptr;
++    std::vector<char> aBytes(nSize);
++    sal_uInt64 nRead = 0;
++    if (aFile.read(aBytes.data(), nSize, nRead) != osl::FileBase::E_None || nRead != nSize)
++        return nullptr;
++    return SkData::MakeWithCopy(aBytes.data(), aBytes.size());
++}
++
++void destroyData(void* pData) { static_cast<SkData*>(pData)->unref(); }
++
++std::unique_ptr<Face> loadFace(std::u16string_view aFileName)
++{
++    for (const OUString& rFolder : fontFolders())
++    {
++        sk_sp<SkData> xData = readFile(rFolder + aFileName);
++        if (!xData)
++            continue;
++        auto pFace = std::make_unique<Face>();
++        pFace->xTypeface = MakeTypeface(xData);
++        if (!pFace->xTypeface)
++        {
++            SAL_WARN("vcl.hst", "scene: no typeface from " << rFolder << OUString(aFileName));
++            continue;
++        }
++        // HarfBuzz reads the same bytes; the blob holds a reference to them
++        xData->ref();
++        pFace->pBlob = hb_blob_create(static_cast<const char*>(xData->data()),
++                                      static_cast<unsigned>(xData->size()), HB_MEMORY_MODE_READONLY,
++                                      xData.get(), destroyData);
++        pFace->pHbFace = hb_face_create(pFace->pBlob, 0);
++        pFace->nUnitsPerEm = std::max(1u, hb_face_get_upem(pFace->pHbFace));
++        pFace->pHbFont = hb_font_create(pFace->pHbFace);
++        hb_font_set_scale(pFace->pHbFont, pFace->nUnitsPerEm, pFace->nUnitsPerEm);
++        pFace->xData = std::move(xData);
++        return pFace;
++    }
++    SAL_WARN("vcl.hst", "scene: font " << OUString(aFileName) << " not found");
++    return nullptr;
++}
++
++struct Faces
++{
++    std::unique_ptr<Face> pRegular = loadFace(u"NotoSans-Regular.ttf");
++    std::unique_ptr<Face> pBold = loadFace(u"NotoSans-Bold.ttf");
++};
++
++Faces& faces()
++{
++    // never destroyed: the faces live as long as the process (no teardown order with Skia)
++    static Faces* pFaces = new Faces;
++    return *pFaces;
++}
++
++struct RunKey
++{
++    OUString aText;
++    int nSize64; ///< the size in 1/64 px
++    bool bBold;
++    bool operator==(const RunKey&) const = default;
++};
++
++struct RunKeyHash
++{
++    size_t operator()(const RunKey& r) const
++    {
++        return r.aText.hashCode() ^ (static_cast<size_t>(r.nSize64) * 31) ^ (r.bBold ? 0x9e3779b9 : 0);
++    }
++};
++
++std::mutex& runMutex()
++{
++    static std::mutex aMutex;
++    return aMutex;
++}
++
++LruCache<RunKey, std::shared_ptr<const Run>, RunKeyHash>& runCache()
++{
++    static auto* pCache = new LruCache<RunKey, std::shared_ptr<const Run>, RunKeyHash>(MAX_CACHED_RUNS);
++    return *pCache;
++}
++
++SkFont makeFont(sk_sp<SkTypeface> xTypeface, double fSize)
++{
++    SkFont aFont(std::move(xTypeface), static_cast<SkScalar>(fSize));
++    aFont.setEdging(SkFont::Edging::kAntiAlias);
++    aFont.setSubpixel(true);
++    aFont.setHinting(SkFontHinting::kSlight);
++    aFont.setLinearMetrics(true);
++    return aFont;
++}
++
++/** A piece of a line in one typeface. */
++struct Segment
++{
++    sk_sp<SkTypeface> xTypeface;
++    std::vector<SkGlyphID> aGlyphs;
++    std::vector<SkScalar> aX;
++};
++
++std::shared_ptr<const Run> shapeUncached(const OUString& rText, const TextStyle& rStyle)
++{
++    auto pRun = std::make_shared<Run>();
++    const sal_Int32 nLen = rText.getLength();
++    pRun->aPrefix.assign(nLen + 1, 0.0);
++    const Face* pFace = GetFace(rStyle.bBold);
++    if (!pFace || nLen == 0)
++        return pRun;
++
++    hb_buffer_t* pBuffer = hb_buffer_create();
++    hb_buffer_add_utf16(pBuffer, reinterpret_cast<const uint16_t*>(rText.getStr()), nLen, 0, nLen);
++    hb_buffer_guess_segment_properties(pBuffer);
++    // the shapes of a line laid out left to right; right-to-left names keep their logical order
++    hb_buffer_set_direction(pBuffer, HB_DIRECTION_LTR);
++    hb_shape(pFace->pHbFont, pBuffer, nullptr, 0);
++    unsigned nGlyphs = 0;
++    const hb_glyph_info_t* pInfo = hb_buffer_get_glyph_infos(pBuffer, &nGlyphs);
++    const hb_glyph_position_t* pPos = hb_buffer_get_glyph_positions(pBuffer, &nGlyphs);
++    const double fUnit = rStyle.fSize / pFace->nUnitsPerEm;
++
++    std::vector<Segment> aSegments;
++    // the advance of each cluster start, to measure prefixes
++    std::vector<double> aClusterX(nLen + 1, -1.0);
++    double fX = 0;
++    for (unsigned i = 0; i < nGlyphs; ++i)
++    {
++        const sal_Int32 nCluster = static_cast<sal_Int32>(pInfo[i].cluster);
++        if (nCluster >= 0 && nCluster <= nLen && aClusterX[nCluster] < 0)
++            aClusterX[nCluster] = fX;
++        sk_sp<SkTypeface> xTypeface = pFace->xTypeface;
++        SkGlyphID nGlyph = static_cast<SkGlyphID>(pInfo[i].codepoint);
++        double fAdvance = pPos[i].x_advance * fUnit;
++        double fOffset = pPos[i].x_offset * fUnit;
++        if (nGlyph == 0 && nCluster < nLen)
++        {
++            // Noto Sans lacks the character: a system typeface draws it with its own advance
++            sal_Int32 nIndex = nCluster;
++            const sal_uInt32 nChar = rText.iterateCodePoints(&nIndex);
++            if (sk_sp<SkTypeface> xFallback = FallbackTypeface(nChar, rStyle.bBold))
++            {
++                const SkFont aFont = makeFont(xFallback, rStyle.fSize);
++                const SkGlyphID nFallback = aFont.unicharToGlyph(static_cast<SkUnichar>(nChar));
++                if (nFallback != 0)
++                {
++                    xTypeface = std::move(xFallback);
++                    nGlyph = nFallback;
++                    fAdvance = aFont.getWidth(nFallback);
++                    fOffset = 0;
++                }
++            }
++        }
++        if (aSegments.empty() || aSegments.back().xTypeface != xTypeface)
++            aSegments.push_back({ xTypeface, {}, {} });
++        aSegments.back().aGlyphs.push_back(nGlyph);
++        aSegments.back().aX.push_back(static_cast<SkScalar>(fX + fOffset));
++        fX += fAdvance;
++    }
++    hb_buffer_destroy(pBuffer);
++    pRun->fWidth = fX;
++    aClusterX[nLen] = fX;
++    // indexes inside a cluster (a base and its marks, a surrogate pair) start where the cluster does
++    double fLast = 0;
++    for (sal_Int32 i = 0; i <= nLen; ++i)
++    {
++        if (aClusterX[i] >= 0)
++            fLast = aClusterX[i];
++        pRun->aPrefix[i] = fLast;
++    }
++
++    SkTextBlobBuilder aBuilder;
++    for (const Segment& rSegment : aSegments)
++    {
++        const SkFont aFont = makeFont(rSegment.xTypeface, rStyle.fSize);
++        const int nCount = static_cast<int>(rSegment.aGlyphs.size());
++        const auto& rBuffer = aBuilder.allocRunPosH(aFont, nCount, 0);
++        std::copy(rSegment.aGlyphs.begin(), rSegment.aGlyphs.end(), rBuffer.glyphs);
++        std::copy(rSegment.aX.begin(), rSegment.aX.end(), rBuffer.pos);
++    }
++    pRun->xBlob = aBuilder.make();
++    return pRun;
++}
++
++/** Whether nIndex may end a cut line: not inside a surrogate pair or before a combining mark. */
++bool isBreakable(const OUString& rText, sal_Int32 nIndex)
++{
++    if (nIndex <= 0 || nIndex >= rText.getLength())
++        return true;
++    const sal_Unicode c = rText[nIndex];
++    if (rtl::isLowSurrogate(c))
++        return false;
++    return !(c >= 0x0300 && c <= 0x036F); // combining diacritics (Vietnamese in decomposed form)
++}
++}
++
++const Face* GetFace(bool bBold)
++{
++    Faces& rFaces = faces();
++    if (bBold && rFaces.pBold)
++        return rFaces.pBold.get();
++    return rFaces.pRegular ? rFaces.pRegular.get() : rFaces.pBold.get();
++}
++
++bool IsAvailable() { return GetFace(false) != nullptr; }
++
++std::shared_ptr<const Run> Shape(const OUString& rText, const TextStyle& rStyle)
++{
++    const RunKey aKey{ rText, static_cast<int>(std::lround(rStyle.fSize * 64)), rStyle.bBold };
++    {
++        std::scoped_lock aGuard(runMutex());
++        if (const auto* pFound = runCache().Find(aKey))
++            return *pFound;
++    }
++    std::shared_ptr<const Run> pRun = shapeUncached(rText, rStyle);
++    std::scoped_lock aGuard(runMutex());
++    runCache().Insert(aKey, pRun);
++    return pRun;
++}
++
++size_t RunCacheSize()
++{
++    std::scoped_lock aGuard(runMutex());
++    return runCache().Size();
++}
++
++Metrics GetMetrics(const TextStyle& rStyle)
++{
++    Metrics aMetrics;
++    const Face* pFace = GetFace(rStyle.bBold);
++    if (!pFace)
++    {
++        aMetrics.fAscent = rStyle.fSize * 0.8;
++        aMetrics.fDescent = rStyle.fSize * 0.25;
++        return aMetrics;
++    }
++    SkFontMetrics aSk;
++    makeFont(pFace->xTypeface, rStyle.fSize).getMetrics(&aSk);
++    aMetrics.fAscent = -aSk.fAscent;
++    aMetrics.fDescent = aSk.fDescent;
++    return aMetrics;
++}
++
++namespace text
++{
++double LineHeight(const TextStyle& rStyle)
++{
++    const Metrics aMetrics = GetMetrics(rStyle);
++    return std::ceil(aMetrics.fAscent + aMetrics.fDescent);
++}
++
++double Ascent(const TextStyle& rStyle) { return GetMetrics(rStyle).fAscent; }
++
++double Width(const OUString& rText, const TextStyle& rStyle) { return Shape(rText, rStyle)->fWidth; }
++
++OUString Ellipsize(const OUString& rText, const TextStyle& rStyle, double fMaxWidth)
++{
++    const auto pRun = Shape(rText, rStyle);
++    if (pRun->fWidth <= fMaxWidth + 0.01)
++        return rText;
++    const double fRoom = fMaxWidth - Width(ELLIPSIS, rStyle);
++    if (fRoom <= 0)
++        return OUString();
++    // the longest prefix that fits with the ellipsis, ending where a cut is allowed
++    sal_Int32 nEnd = rText.getLength();
++    while (nEnd > 0 && (pRun->aPrefix[nEnd] > fRoom || !isBreakable(rText, nEnd)))
++        --nEnd;
++    OUString aPrefix = rText.copy(0, nEnd);
++    // no space before the ellipsis
++    while (aPrefix.endsWith(" "))
++        aPrefix = aPrefix.copy(0, aPrefix.getLength() - 1);
++    return aPrefix.isEmpty() ? OUString() : aPrefix + ELLIPSIS;
++}
++
++std::vector<OUString> Wrap(const OUString& rText, const TextStyle& rStyle, double fMaxWidth, int nMaxLines)
++{
++    std::vector<OUString> aLines;
++    std::vector<OUString> aWords;
++    for (sal_Int32 nIndex = 0; nIndex >= 0;)
++    {
++        OUString aWord = rText.getToken(0, ' ', nIndex);
++        if (!aWord.isEmpty())
++            aWords.push_back(aWord);
++    }
++    OUString aLine;
++    size_t nWord = 0;
++    for (; nWord < aWords.size(); ++nWord)
++    {
++        const OUString aTry = aLine.isEmpty() ? aWords[nWord] : aLine + " " + aWords[nWord];
++        if (Width(aTry, rStyle) <= fMaxWidth || aLine.isEmpty())
++        {
++            aLine = aTry;
++            continue;
++        }
++        if (nMaxLines > 0 && static_cast<int>(aLines.size()) + 1 == nMaxLines)
++            break;
++        aLines.push_back(Ellipsize(aLine, rStyle, fMaxWidth));
++        aLine = aWords[nWord];
++    }
++    if (!aLine.isEmpty())
++    {
++        if (nWord < aWords.size())
++        {
++            // text is left over: the last line kept says so
++            OUString aRest = aLine;
++            for (size_t i = nWord; i < aWords.size(); ++i)
++                aRest += " " + aWords[i];
++            aLine = Ellipsize(aRest, rStyle, fMaxWidth);
++        }
++        else
++            aLine = Ellipsize(aLine, rStyle, fMaxWidth);
++        aLines.push_back(aLine);
++    }
++    return aLines;
++}
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/vcl/source/hst/scene/scene-typeface.cxx
+@@ -0,0 +1,77 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * This file is part of HST Office.
++ */
++
++// The one platform-specific part of the HST scene: Skia typefaces from font files. Skia builds the
++// font manager of each platform only (fontconfig with FreeType on Linux, DirectWrite on Windows,
++// CoreText on macOS), so the typeface of the shipped Noto Sans and the fallback for characters it
++// lacks come from that platform's manager. Shaping, layout and drawing are shared.
++
++#include <sal/config.h>
++
++#include "scene-internal.hxx"
++
++#include <SkFontMgr.h>
++#include <SkFontStyle.h>
++
++#if defined(_WIN32)
++// the header declares functions taking a LOGFONT
++#include <prewin.h>
++#include <postwin.h>
++#include <SkTypeface_win.h>
++#elif defined(MACOSX)
++// CoreText's headers (MacTypes.h) declare a Point and a Size of their own: renamed while they are read
++#include <premac.h>
++#include <SkFontMgr_mac_ct.h>
++#include <postmac.h>
++#else
++#include <SkFontMgr_fontconfig.h>
++#include <SkFontScanner_FreeType.h>
++#include <fontconfig/fontconfig.h>
++#endif
++
++namespace hst::scene
++{
++namespace
++{
++sk_sp<SkFontMgr> makeManager()
++{
++#if defined(_WIN32)
++    return SkFontMgr_New_DirectWrite();
++#elif defined(MACOSX)
++    return SkFontMgr_New_CoreText(nullptr);
++#else
++    // the configuration VCL already loaded, not a second scan of the system's fonts
++    return SkFontMgr_New_FontConfig(FcConfigReference(nullptr), SkFontScanner_Make_FreeType());
++#endif
++}
++
++const sk_sp<SkFontMgr>& manager()
++{
++    static sk_sp<SkFontMgr>* pManager = new sk_sp<SkFontMgr>(makeManager());
++    return *pManager;
++}
++}
++
++sk_sp<SkTypeface> MakeTypeface(const sk_sp<SkData>& rData)
++{
++    const sk_sp<SkFontMgr>& xManager = manager();
++    if (!xManager || !rData)
++        return nullptr;
++    return xManager->makeFromData(rData);
++}
++
++sk_sp<SkTypeface> FallbackTypeface(sal_uInt32 nChar, bool bBold)
++{
++    const sk_sp<SkFontMgr>& xManager = manager();
++    if (!xManager)
++        return nullptr;
++    const SkFontStyle aStyle = bBold ? SkFontStyle::Bold() : SkFontStyle::Normal();
++    return xManager->matchFamilyStyleCharacter(nullptr, aStyle, nullptr, 0, static_cast<SkUnichar>(nChar));
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */

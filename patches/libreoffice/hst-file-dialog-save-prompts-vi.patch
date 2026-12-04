@@ -1,0 +1,215 @@
+HST Office: the replace question and the read-only refusal of the Windows Save As dialog in the UI language.
+
+Saving over an existing file showed "Confirm Save As" / "... already exists. Do you want to replace it?" with Yes and
+No, and for a file with the read-only attribute "This file is set to read-only. Try again with a different file
+name.", in English on an English Windows: the system dialog writes them in the language of Windows.
+
+- fpicker VistaFilePickerEventHandler.cxx (OnOverwrite): Windows asks this handler before its own replace question
+  and before its read-only check (that check runs whatever the dialog's options). The handler asks "Xác nhận Lưu
+  thành" with the office's own text (STR_SVT_ALREADYEXISTOVERWRITE), buttons "Có" / "Không" renamed by a CBT hook
+  (MessageBoxW draws them in the language of Windows), No by default; on Yes, a file with the read-only attribute is
+  refused with the office's text, titled as the dialog. No and the refusal keep the dialog open for another name
+  (FDEOR_REFUSE), as Windows did; Yes on a writable file replaces it (FDEOR_ACCEPT). An item that is not a file
+  system path is left to Windows (FDEOR_DEFAULT). A new name and the open and folder dialogs are unchanged.
+- include/fpicker/strings.hrc, vi fpicker messages.po: the new texts.
+
+License: the upstream files remain under their original license (MPL-2.0).
+Test: tests/unit/test_file_dialog_save_prompts_patch.py; on Windows: Save As over an existing file (No, then Yes),
+over a file with the read-only attribute, and to a new name.
+---
+--- a/fpicker/source/win32/VistaFilePickerEventHandler.cxx
++++ b/fpicker/source/win32/VistaFilePickerEventHandler.cxx
+@@ -30,8 +30,13 @@
+ #include <com/sun/star/ui/dialogs/CommonFilePickerElementIds.hpp>
+ #include <com/sun/star/ui/dialogs/ExtendedFilePickerElementIds.hpp>
+ 
++#include <fpicker/fpsofficeResMgr.hxx>
++#include <fpicker/strings.hrc>
++#include <o3tl/char16_t2wchar_t.hxx>
+ #include <osl/file.hxx>
+ 
++#include "WinImplHelper.hxx"
++
+ 
+ // namespace directives
+ 
+@@ -96,6 +101,80 @@ ULONG STDMETHODCALLTYPE VistaFilePickerEventHandler::Release()
+ }
+ 
+ 
++namespace
++{
++/** HST Office: the Yes and No buttons of a message box in the UI language of the office. MessageBoxW draws them in
++    the language of Windows; a CBT hook on this thread renames them before the box is shown. */
++struct HstYesNoTexts
++{
++    OUString aYes;
++    OUString aNo;
++};
++thread_local const HstYesNoTexts* g_pHstYesNoTexts = nullptr;
++thread_local HHOOK g_hHstYesNoHook = nullptr;
++
++LRESULT CALLBACK lcl_hstYesNoHook(int nCode, WPARAM wParam, LPARAM lParam)
++{
++    if (nCode == HCBT_ACTIVATE && g_pHstYesNoTexts)
++    {
++        HWND hBox = reinterpret_cast<HWND>(wParam);
++        wchar_t aClass[16] = {};
++        // only the message box (dialog class #32770) that has the Yes button, once
++        if (GetClassNameW(hBox, aClass, SAL_N_ELEMENTS(aClass)) && wcscmp(aClass, L"#32770") == 0
++            && GetDlgItem(hBox, IDYES))
++        {
++            SetDlgItemTextW(hBox, IDYES, o3tl::toW(g_pHstYesNoTexts->aYes.getStr()));
++            SetDlgItemTextW(hBox, IDNO, o3tl::toW(g_pHstYesNoTexts->aNo.getStr()));
++            g_pHstYesNoTexts = nullptr;
++        }
++    }
++    return CallNextHookEx(g_hHstYesNoHook, nCode, wParam, lParam);
++}
++
++/// a Yes/No question whose default is No, as the "Confirm Save As" box of Windows; true for Yes
++bool lcl_hstAskYesNo(HWND hOwner, const OUString& rTitle, const OUString& rText)
++{
++    const HstYesNoTexts aTexts{ SOfficeToWindowsLabel(FpsResId(STR_HST_FILEDLG_YES)),
++                                SOfficeToWindowsLabel(FpsResId(STR_HST_FILEDLG_NO)) };
++    g_pHstYesNoTexts = &aTexts;
++    // without the hook the box still asks, with the buttons of Windows
++    g_hHstYesNoHook = SetWindowsHookExW(WH_CBT, lcl_hstYesNoHook, nullptr, GetCurrentThreadId());
++    const int nRet = MessageBoxW(hOwner, o3tl::toW(rText.getStr()), o3tl::toW(rTitle.getStr()),
++                                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2);
++    if (g_hHstYesNoHook)
++        UnhookWindowsHookEx(g_hHstYesNoHook);
++    g_hHstYesNoHook = nullptr;
++    g_pHstYesNoTexts = nullptr;
++    return nRet == IDYES;
++}
++
++/// the file system path of a shell item; empty if it is not a file
++OUString lcl_hstFileSystemPath(IShellItem* pItem)
++{
++    OUString aPath;
++    PWSTR pPath = nullptr;
++    if (pItem && SUCCEEDED(pItem->GetDisplayName(SIGDN_FILESYSPATH, &pPath)) && pPath)
++    {
++        aPath = OUString(o3tl::toU(pPath));
++        CoTaskMemFree(pPath);
++    }
++    return aPath;
++}
++
++HWND lcl_hstDialogWindow(IFileDialog* pDialog)
++{
++    HWND hWnd = nullptr;
++    IOleWindow* pWindow = nullptr;
++    if (SUCCEEDED(pDialog->QueryInterface(IID_PPV_ARGS(&pWindow))) && pWindow)
++    {
++        if (FAILED(pWindow->GetWindow(&hWnd)))
++            hWnd = nullptr;
++        pWindow->Release();
++    }
++    return hWnd;
++}
++}
++
+ STDMETHODIMP VistaFilePickerEventHandler::OnFileOk(IFileDialog* /*pDialog*/)
+ {
+     return E_NOTIMPL;
+@@ -150,11 +229,45 @@ STDMETHODIMP VistaFilePickerEventHandler::OnTypeChange(IFileDialog* pDialog)
+ }
+ 
+ 
+-STDMETHODIMP VistaFilePickerEventHandler::OnOverwrite(IFileDialog*            /*pDialog*/  ,
+-                                                      IShellItem*             /*pItem*/    ,
+-                                                      FDE_OVERWRITE_RESPONSE* /*pResponse*/)
++/** HST Office: the save dialog's replace question and its refusal of a read-only file, in the UI language of the
++    office. Windows wrote both in its own language ("Confirm Save As", "This file is set to read-only. Try again with
++    a different file name."). Windows asks this handler before either, so the same order and outcome are kept here:
++    No, or Yes on a read-only file, keeps the dialog open for another name. Windows checks the read-only attribute
++    whatever the dialog's options, so the refusal must happen here, before Windows would show its own. */
++STDMETHODIMP VistaFilePickerEventHandler::OnOverwrite(IFileDialog*            pDialog  ,
++                                                      IShellItem*             pItem    ,
++                                                      FDE_OVERWRITE_RESPONSE* pResponse)
+ {
+-    return E_NOTIMPL;
++    if (!pResponse)
++        return E_POINTER;
++    *pResponse = FDEOR_DEFAULT; // Windows asks itself when the item is not a file
++    const OUString aPath = lcl_hstFileSystemPath(pItem);
++    if (aPath.isEmpty() || !pDialog)
++        return S_OK;
++
++    const HWND hDialog = lcl_hstDialogWindow(pDialog);
++    const OUString aName = aPath.copy(aPath.lastIndexOf('\\') + 1);
++    if (!lcl_hstAskYesNo(hDialog, FpsResId(STR_HST_FILEDLG_CONFIRM_SAVE_AS),
++                         FpsResId(STR_SVT_ALREADYEXISTOVERWRITE).replaceAll("$filename$", aName)))
++    {
++        *pResponse = FDEOR_REFUSE;
++        return S_OK;
++    }
++
++    const DWORD nAttributes = GetFileAttributesW(o3tl::toW(aPath.getStr()));
++    if (nAttributes != INVALID_FILE_ATTRIBUTES && (nAttributes & FILE_ATTRIBUTE_READONLY))
++    {
++        // titled as the dialog ("Save As", "Export"...), as Windows did
++        wchar_t aTitle[256] = {};
++        if (!hDialog || !GetWindowTextW(hDialog, aTitle, SAL_N_ELEMENTS(aTitle)))
++            wcscpy_s(aTitle, o3tl::toW(FpsResId(STR_HST_FILEDLG_SAVE_AS).getStr()));
++        const OUString aText = FpsResId(STR_HST_FILEDLG_READ_ONLY).replaceAll("$filename$", aName);
++        MessageBoxW(hDialog, o3tl::toW(aText.getStr()), aTitle, MB_OK | MB_ICONWARNING);
++        *pResponse = FDEOR_REFUSE;
++        return S_OK;
++    }
++    *pResponse = FDEOR_ACCEPT;
++    return S_OK;
+ }
+ 
+ 
+--- a/include/fpicker/strings.hrc
++++ b/include/fpicker/strings.hrc
+@@ -43,6 +43,10 @@
+ #define STR_HST_FILEDLG_FILE_NAME                   NC_("STR_HST_FILEDLG_FILE_NAME", "File ~name:")
+ #define STR_HST_FILEDLG_SELECT_FOLDER               NC_("STR_HST_FILEDLG_SELECT_FOLDER", "~Select Folder")
+ #define STR_HST_FILEDLG_FOLDER                      NC_("STR_HST_FILEDLG_FOLDER", "~Folder:")
++#define STR_HST_FILEDLG_CONFIRM_SAVE_AS             NC_("STR_HST_FILEDLG_CONFIRM_SAVE_AS", "Confirm Save As")
++#define STR_HST_FILEDLG_READ_ONLY                   NC_("STR_HST_FILEDLG_READ_ONLY", "$filename$\nThis file is set to read-only.\nTry again with a different file name.")
++#define STR_HST_FILEDLG_YES                         NC_("STR_HST_FILEDLG_YES", "~Yes")
++#define STR_HST_FILEDLG_NO                          NC_("STR_HST_FILEDLG_NO", "~No")
+ 
+ #define STR_FILESAVE_AUTOEXTENSION                  NC_("STR_FILESAVE_AUTOEXTENSION", "Automatically adds the file extension to the end of the file name that corresponds to the selected file type.")
+ #define STR_FILESAVE_SAVEWITHPASSWORD               NC_("STR_FILESAVE_SAVEWITHPASSWORD", "Protects the file with a password that must be entered before a user can open the file.")
+--- a/translations/source/vi/fpicker/messages.po
++++ b/translations/source/vi/fpicker/messages.po
+@@ -676,3 +676,33 @@ msgstr "~Chọn thư mục"
+ msgctxt "STR_HST_FILEDLG_FOLDER"
+ msgid "~Folder:"
+ msgstr "~Thư mục:"
++
++#. hstFd05
++#: include/fpicker/strings.hrc
++msgctxt "STR_HST_FILEDLG_CONFIRM_SAVE_AS"
++msgid "Confirm Save As"
++msgstr "Xác nhận Lưu thành"
++
++#. hstFd06
++#: include/fpicker/strings.hrc
++msgctxt "STR_HST_FILEDLG_READ_ONLY"
++msgid ""
++"$filename$\n"
++"This file is set to read-only.\n"
++"Try again with a different file name."
++msgstr ""
++"$filename$\n"
++"Tệp tin này đang đặt ở chế độ chỉ đọc.\n"
++"Hãy thử lại với tên tệp tin khác."
++
++#. hstFd07
++#: include/fpicker/strings.hrc
++msgctxt "STR_HST_FILEDLG_YES"
++msgid "~Yes"
++msgstr "~Có"
++
++#. hstFd08
++#: include/fpicker/strings.hrc
++msgctxt "STR_HST_FILEDLG_NO"
++msgid "~No"
++msgstr "~Không"

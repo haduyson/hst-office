@@ -1,31 +1,29 @@
 # SPDX-License-Identifier: LicenseRef-HST-Proprietary
 # Copyright (C) 2026 HASON TECH
-"""VND() and USD(): the number-words functions Vietnamese Excel users know from add-ins, with the arguments and the
-reading those add-ins document publicly (tutorials and the authors' own posts; no add-in code was used). Pure Python,
-built on number_words / number_words_en.
+"""VND() and USD(): the number-words functions Vietnamese Excel users know from add-ins. Pure Python, built on
+number_words / number_words_en.
 
-Two argument layouts are accepted, told apart by the arguments themselves:
-  - add-in workbook layout:  VND(number; [add_unit]; [charset]; [unit]; [sub_unit])   USD(number; [add_unit])
-      add_unit TRUE appends the unit ("đồng" / "dollar") and reads two decimals as the sub-unit ("xu" / "cent");
-      without it only the number is read, decimals as "phẩy" and a two-digit number ("Chín phẩy năm mươi").
-  - XLL layout (a text third argument for VND, a text second argument for USD, or a sixth argument for VND):
-      VND(amount; [charset]; [unit]; [sub_unit]; [sub_unit_factor]; [grouping])
-      USD(amount; [unit]; [sub_unit]; [sub_unit_factor]; [grouping])
-      the unit is always read; sub_unit_factor turns the fraction into sub-units (default 1 = hundredths:
-      12,5 with "hào" and 10 reads "năm hào"); grouping TRUE puts ", " after each triệu/ngàn/tỷ group.
-The charset argument (TCVN3, VNI, Unicode) is accepted and ignored: the result is always Unicode.
+VND reads whole đồng only, exactly like DOCTIEN(number) of the same document (its default unit and reading options):
+"Một nghìn hai trăm ba mươi bốn đồng", never a sub-unit ("xu"), the amount rounded half up to whole đồng.
+calc_functions.py routes every VND call through DOCTIEN; the arguments after the amount that the add-ins accept
+(add_unit, charset, unit, sub_unit, sub_unit_factor, grouping) are still accepted, so add-in formulas keep
+calculating, and are ignored.
 
-Reading: "ngàn" and "lẻ" as both add-ins print by default, "mốt", "lăm", "bốn", "không trăm" inside a number,
-"tỷ", "Âm" for negatives, a capital first letter, no final period and no "chẵn". At most 15 integer digits.
+USD keeps the arguments and the reading the add-ins document publicly (tutorials and the authors' own posts; no add-in
+code was used). Two argument layouts are accepted, told apart by the arguments themselves:
+  - add-in workbook layout:  USD(number; [add_unit])
+      add_unit TRUE appends the unit ("dollar") and reads two decimals as the sub-unit ("cent"); without it only the
+      number is read.
+  - XLL layout (a text second argument): USD(amount; [unit]; [sub_unit]; [sub_unit_factor]; [grouping])
+      the unit is always read; sub_unit_factor turns the fraction into sub-units (default 1 = hundredths); grouping
+      TRUE puts ", " after each million/thousand/... group.
+At most 15 integer digits.
 """
 from decimal import ROUND_HALF_UP, Decimal
 
 from . import number_words as nw
 from . import number_words_en as en
 
-READING = nw.Options(thousand="ngàn", odd="lẻ", four="bốn")
-VND_UNIT, VND_SUB_UNIT = "đồng", "xu"
-SCALES = ("triệu", "ngàn", "tỷ")
 
 
 def _missing(value):
@@ -84,53 +82,6 @@ def _split_money(amount, factor):
     if whole >= 10 ** nw.MAX_DIGITS:
         raise nw.NumberWordsError("too-many-digits", str(whole))
     return bool(negative and (whole or sub)), whole, sub
-
-
-def _vi_words(number, grouping=False):
-    words = nw.integer_words(number, READING)
-    if not grouping:
-        return words
-    out = []
-    for index, word in enumerate(words):
-        following = words[index + 1] if index + 1 < len(words) else None
-        out.append(word + "," if word in SCALES and following and following not in SCALES else word)
-    return out
-
-
-def _vi_fraction(digits):
-    """Two decimals read as a two-digit number: "50" (from ,5) "năm mươi", "04" "không bốn"."""
-    value = int(digits.ljust(2, "0")[:2])
-    return ["không", nw.DIGITS[value]] if value < 10 else nw.integer_words(value, READING)
-
-
-def _vi_number(amount):
-    negative, whole, cents = _split_money(amount, 100)
-    words = (["âm"] if negative else []) + nw.integer_words(whole, READING)
-    if cents:
-        words += ["phẩy"] + _vi_fraction("%02d" % cents)
-    return nw.capitalise(" ".join(words))
-
-
-def _vi_money(amount, unit, sub_unit, factor=100, grouping=False):
-    if not sub_unit:
-        amount, factor = amount.quantize(Decimal(1), rounding=ROUND_HALF_UP), 100
-    negative, whole, sub = _split_money(amount, factor)
-    words = ["âm"] if negative else []
-    if whole or not sub:
-        words += _vi_words(whole, grouping) + ([unit] if unit else [])
-    if sub:
-        words += _vi_words(sub, grouping) + ([sub_unit] if sub_unit else [])
-    return nw.capitalise(" ".join(words))
-
-
-def vnd(number, arg2=None, arg3=None, arg4=None, arg5=None, arg6=None):
-    """VND() in either layout (see the module doc)."""
-    amount = _amount(number)
-    if isinstance(arg3, str) and arg3 != "" or not _missing(arg6):
-        return _vi_money(amount, _text(arg3, VND_UNIT), _text(arg4, VND_SUB_UNIT), _factor(arg5), _flag(arg6))
-    if not _flag(arg2):
-        return _vi_number(amount)
-    return _vi_money(amount, _text(arg4, VND_UNIT), _text(arg5, VND_SUB_UNIT))
 
 
 def _en_money(amount, unit, sub_unit, factor=100):

@@ -27,29 +27,33 @@ VND, USD = PROGRAMMATIC + "VND", PROGRAMMATIC + "USD"
 class Rewrite(unittest.TestCase):
     def test_addin_workbook_external_names(self):
         cases = {
+            # VND calls are only renamed: the HST VND reads whole đồng whatever its arguments
             "=%s#VND(A1)" % VNTOOLS: "=%s(A1)" % VND,
             "=%s#VND(A1;TRUE())" % VNTOOLS: "=%s(A1;TRUE())" % VND,
+            "=%s#VND(A1;)" % VNTOOLS: "=%s(A1;)" % VND,
             "=%s#USD(A1;TRUE())" % VNTOOLS: "=%s(A1;TRUE())" % USD,
             '=%s#VND(F10;TRUE();1;"đồng";"xu")' % VNTOOLS: '=%s(F10;TRUE();1;"đồng";"xu")' % VND,
             "=LEN(%s#vnd(A1))&%s#Usd(B1)" % (VNTOOLS, VNTOOLS): "=LEN(%s(A1))&%s(B1)" % (VND, USD),
             "='file:///D:/Tools/UFUNCTIONS.XLA'#VND(A1)": "=%s(A1)" % VND,
             "='C:\\Program Files\\BluesOfts\\AccHelper\\AccHelper.xll'#USD(A1;\"VND\")": "=%s(A1;\"VND\")" % USD,
             "=%s#VND (A1)" % VNTOOLS: "=%s (A1)" % VND,
-            "='file:///C:/Users/a/AppData/Roaming/Microsoft/AddIns/AccHelperEx.xla'#VND(A1;3)": "=%s(A1;3)" % VND,
+            "='file:///C:/Users/a/AppData/Roaming/Microsoft/AddIns/AccHelperEx.xla'#VND(A1;3)":
+                "=%s(A1;3)" % VND,
         }
         for formula, expected in cases.items():
             self.assertEqual(rewrite(formula), expected, formula)
 
     def test_xll_prefix_and_xll_files(self):
-        # the XLL add-in always reads the unit: its one-argument calls get TRUE()
+        # the XLL add-in's USD(number) reads the unit: it gets TRUE(); VND calls are only renamed
+        xll = ")"
         cases = {
-            "=_xll.VND(A1)": "=%s(A1;TRUE())" % VND,
-            "=_XLL.usd(A1)&_xll.VND(2;3)": "=%s(A1;TRUE())&%s(2;3)" % (USD, VND),
-            "=IF(A1>0;_xll.VND(A1);\"\")": "=IF(A1>0;%s(A1;TRUE());\"\")" % VND,
-            "=_xll.USD(SUM(A1;B1))&_xll.VND(\"a)\")": "=%s(SUM(A1;B1);TRUE())&%s(\"a)\";TRUE())" % (USD, VND),
-            "=_xll.VND(_xll.USD(A1))": "=%s(%s(A1;TRUE());TRUE())" % (VND, USD),
+            "=_xll.VND(A1)": "=%s(A1" % VND + xll,
+            "=_XLL.usd(A1)&_xll.VND(2;3)": '=%s(A1;TRUE())&%s(2;3)' % (USD, VND),
+            "=IF(A1>0;_xll.VND(A1);\"\")": "=IF(A1>0;%s(A1" % VND + xll + ";\"\")",
+            "=_xll.USD(SUM(A1;B1))&_xll.VND(\"a)\")": "=%s(SUM(A1;B1);TRUE())&%s(\"a)\"" % (USD, VND) + xll,
+            "=_xll.VND(_xll.USD(A1))": "=%s(%s(A1;TRUE())" % (VND, USD) + xll,
             "=_xll.VND(A1;;;;;TRUE())": "=%s(A1;;;;;TRUE())" % VND,
-            "='file:///C:/a/AccHelper.xll'#VND(A1)": "=%s(A1;TRUE())" % VND,
+            "='file:///C:/a/AccHelper.xll'#VND(A1)": "=%s(A1" % VND + xll,
             "=_xll.VND()": "=%s()" % VND,
         }
         for formula, expected in cases.items():

@@ -13,6 +13,7 @@ Screenshots (Start Center, Template Manager, File panel "Mới" of each applicat
 person opens them. Exit 1 when a check fails.
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -30,6 +31,16 @@ GONE = ("officorr/Modern_business_letter_sans_serif.ott", "officorr/Modern_busin
 STAY = ("styles/Default.ott", "styles/Modern.ott", "styles/Simple.ott")
 HST_GROUPS = {"HST — Văn bản hành chính": 37, "HST — Văn bản quy phạm pháp luật": 2, "HST — Văn bản của Đảng": 22,
               "HST — Biểu mẫu văn thư": 12, "HST — Bảng tính": 6, "HST — Trình chiếu": 5}
+
+
+def _official_groups():
+    """The BHXH form groups of templates/catalog.json with the number of forms each one lists."""
+    with open(os.path.join(ROOT, "templates", "catalog.json"), encoding="utf-8") as handle:
+        catalog = json.load(handle)
+    return {g["title"]: sum(e["group"] == g["folder"] for e in catalog["official"]) for g in catalog["officialGroups"]}
+
+
+HST_GROUPS.update(_official_groups())
 APPS = (("swriter", "Writer"), ("scalc", "Sheets"), ("simpress", "Slides"))
 
 

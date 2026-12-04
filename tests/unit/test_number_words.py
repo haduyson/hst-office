@@ -75,23 +75,23 @@ class ReadNumber(unittest.TestCase):
 
 class ReadMoney(unittest.TestCase):
     def test_vnd(self):
-        self.assertEqual(nw.read_money(10000000), "Mười triệu đồng chẵn")
-        self.assertEqual(nw.read_money(1000001), "Một triệu không trăm lẻ một đồng chẵn")
-        self.assertEqual(nw.read_money(0), "Không đồng chẵn")
-        self.assertEqual(nw.read_money(-10), "Âm mười đồng chẵn")
+        self.assertEqual(nw.read_money(10000000), "Mười triệu đồng")
+        self.assertEqual(nw.read_money(1000001), "Một triệu không trăm lẻ một đồng")
+        self.assertEqual(nw.read_money(0), "Không đồng")
+        self.assertEqual(nw.read_money(-10), "Âm mười đồng")
 
     def test_vnd_default_reads_whole_dong(self):
         # no "xu" part by default: the amount is rounded half up (away from zero) to the nearest đồng
-        self.assertEqual(nw.read_money(1000.4), "Một nghìn đồng chẵn")
-        self.assertEqual(nw.read_money(1000.5), "Một nghìn không trăm lẻ một đồng chẵn")
-        self.assertEqual(nw.read_money(1500.75), "Một nghìn năm trăm lẻ một đồng chẵn")
-        self.assertEqual(nw.read_money(0.5), "Một đồng chẵn")
-        self.assertEqual(nw.read_money(0.4), "Không đồng chẵn")
-        self.assertEqual(nw.read_money(-0.4), "Không đồng chẵn")
-        self.assertEqual(nw.read_money(-0.5), "Âm một đồng chẵn")
-        self.assertEqual(nw.read_money(-1000.5), "Âm một nghìn không trăm lẻ một đồng chẵn")
-        self.assertEqual(nw.read_money(2.5), "Ba đồng chẵn")  # half up, not to the even đồng
-        self.assertEqual(nw.read_money("1.250.000,5"), "Một triệu hai trăm năm mươi nghìn không trăm lẻ một đồng chẵn")
+        self.assertEqual(nw.read_money(1000.4), "Một nghìn đồng")
+        self.assertEqual(nw.read_money(1000.5), "Một nghìn không trăm lẻ một đồng")
+        self.assertEqual(nw.read_money(1500.75), "Một nghìn năm trăm lẻ một đồng")
+        self.assertEqual(nw.read_money(0.5), "Một đồng")
+        self.assertEqual(nw.read_money(0.4), "Không đồng")
+        self.assertEqual(nw.read_money(-0.4), "Không đồng")
+        self.assertEqual(nw.read_money(-0.5), "Âm một đồng")
+        self.assertEqual(nw.read_money(-1000.5), "Âm một nghìn không trăm lẻ một đồng")
+        self.assertEqual(nw.read_money(2.5), "Ba đồng")  # half up, not to the even đồng
+        self.assertEqual(nw.read_money("1.250.000,5"), "Một triệu hai trăm năm mươi nghìn không trăm lẻ một đồng")
         self.assertEqual(nw.read_money(1000.5, "đồng"), nw.read_money(1000.5))  # sub-unit left out: still whole đồng
 
     def test_explicit_xu(self):
@@ -103,8 +103,8 @@ class ReadMoney(unittest.TestCase):
 
     def test_units(self):
         self.assertEqual(nw.read_money(12.5, "đô la", "xu"), "Mười hai đô la năm mươi xu")
-        self.assertEqual(nw.read_money(1500.5, "đồng", ""), "Một nghìn năm trăm lẻ một đồng chẵn")
-        self.assertEqual(nw.read_money(7, "", ""), "Bảy chẵn")
+        self.assertEqual(nw.read_money(1500.5, "đồng", ""), "Một nghìn năm trăm lẻ một đồng")
+        self.assertEqual(nw.read_money(7, "", ""), "Bảy")
 
     def test_english_money(self):
         en = opts("en")
@@ -155,12 +155,12 @@ class DialogChoice(unittest.TestCase):
         self.assertEqual(T.PRESETS, (("đồng", ""), ("dollar", "cent")))
         unit, sub = T.PRESETS[0]
         self.assertEqual(formula(self.choice(True, unit, sub), "A1"), "=DOCTIEN(A1)")
-        self.assertEqual(words(1000.5, self.choice(True, unit, sub)), "Một nghìn không trăm lẻ một đồng chẵn")
+        self.assertEqual(words(1000.5, self.choice(True, unit, sub)), "Một nghìn không trăm lẻ một đồng")
         self.assertEqual(words(1000.5, self.choice(True, *T.PRESETS[1], "en")), "One thousand dollars and fifty cents")
 
     def test_words_and_errors(self):
         self.assertEqual(words(105.0, self.choice()), "Một trăm lẻ năm")
-        self.assertEqual(words("1.000.000", self.choice(True)), "Một triệu đồng chẵn")
+        self.assertEqual(words("1.000.000", self.choice(True)), "Một triệu đồng")
         with self.assertRaises(nw.NumberWordsError) as caught:
             words(None, self.choice())
         self.assertIn("Không đọc được số", error_text(caught.exception))

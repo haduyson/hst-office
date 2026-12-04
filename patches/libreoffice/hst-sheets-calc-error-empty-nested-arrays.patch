@@ -1,0 +1,241 @@
+HST Office: #CALC! where the leading spreadsheet application gives it for the other empty arrays and for nested
+arrays of the LAMBDA helpers.
+
+hst-sheets-excel-parity.patch gave #CALC! for an empty FILTER, SEQUENCE(0) and GROUPBY/PIVOTBY without rows. The
+vendor's other #CALC! cases (empty arrays, nested arrays) still gave LibreOffice's errors:
+- interpr1.cxx: DROP of every row or column (was #VALUE!), TAKE of 0 rows or columns, TOCOL/TOROW that ignore
+  every value, UNIQUE(..., TRUE) without a value that occurs exactly once (were #N/A).
+- interpr5.cxx: BYCOL, BYROW, MAKEARRAY, MAP and SCAN whose function returns an array of more than one value:
+  one #CALC! for the formula (was an array of #VALUE!).
+Same scope as the first #CALC! values (sc::hst::ExcelResults: new documents, .xlsx/.xls, .ods saved by HST
+Sheets); an .ods without the HST mark keeps LibreOffice's errors. Not changed: a LAMBDA that is not called shows λ
+and can be called from another cell (LibreOffice's design, kept by hst-sheets-lambda-functions.patch); the vendor
+gives #CALC! there.
+
+License: the upstream files remain under their original license (MPL-2.0); the HST test file keeps
+LicenseRef-HST-Proprietary.
+Test: CppunitTest_sc_hst_excel_parity (testCalcErrorEmptyAndNestedArrays);
+tests/unit/test_sheets_calc_error_patch.py.
+---
+--- a/sc/qa/unit/uicalc/hstexcelparity.cxx
++++ b/sc/qa/unit/uicalc/hstexcelparity.cxx
+@@ -9,7 +9,8 @@
+ // text is needed ("a"&TRUE, CONCAT, TEXTJOIN, LEFT, LEN, UPPER, TEXT, SUBSTITUTE, EXACT) in new
+ // documents, .xlsx files and .ods files saved by HST Sheets, while older .ods files keep their
+ // results; MROUND of a number and a multiple of different signs is #NUM!; #CALC! for an empty
+-// array result; FILTERXML numbers; a text number as an argument of SUM; ISOMITTED through LAMBDA.
++// array result and for nested arrays of the LAMBDA helpers; FILTERXML numbers; a text number as
++// an argument of SUM; ISOMITTED through LAMBDA.
+ 
+ #include "../helper/qahelper.hxx"
+ 
+@@ -298,6 +299,57 @@ CPPUNIT_TEST_FIXTURE(ScHstExcelParityTest, testIsOmittedIsLogical)
+     CPPUNIT_ASSERT_EQUAL(u"FALSE"_ustr, str("A2"));
+ }
+ 
++CPPUNIT_TEST_FIXTURE(ScHstExcelParityTest, testCalcErrorEmptyAndNestedArrays)
++{
++    // The vendor's #CALC! for an empty array (DROP of every row, TAKE of 0 rows, TOCOL that
++    // ignores every value, UNIQUE without a value that occurs exactly once) and for a LAMBDA
++    // helper whose function returns an array (BYROW, BYCOL, MAP, MAKEARRAY, SCAN).
++    createScDoc();
++    for (int i = 0; i < 5; ++i)
++        getScDoc()->SetValue(ScAddress(0, i, 0), i + 1.0);
++    getScDoc()->SetString(pos("B1"), u"=1/0"_ustr);
++    getScDoc()->SetString(pos("B2"), u"=1/0"_ustr);
++    getScDoc()->SetValue(pos("C1"), 7.0);
++    getScDoc()->SetValue(pos("C2"), 7.0);
++    const std::pair<const char*, const char16_t*> aCalc[] = {
++        { "E1", u"=DROP(A1:A5,5)" },
++        { "F1", u"=TAKE(A1:A5,0)" },
++        { "G1", u"=TOCOL(B1:B2,2)" },
++        { "H1", u"=UNIQUE(C1:C2,,TRUE)" },
++        { "I1", u"=BYROW(A1:A2,LAMBDA(r,SEQUENCE(1,2)))" },
++        { "J1", u"=BYCOL(A1:A2,LAMBDA(c,SEQUENCE(2)))" },
++        { "K1", u"=MAP(A1:A2,LAMBDA(v,SEQUENCE(2)))" },
++        { "L1", u"=MAKEARRAY(2,2,LAMBDA(r,c,SEQUENCE(2)))" },
++        { "M1", u"=SCAN(0,A1:A2,LAMBDA(a,v,SEQUENCE(2)))" },
++    };
++    for (const auto& [pCell, pFormula] : aCalc)
++        insertStringToCell(OUString::createFromAscii(pCell), pFormula);
++    for (const auto& [pCell, pFormula] : aCalc)
++        CPPUNIT_ASSERT_EQUAL_MESSAGE(pCell, u"#CALC!"_ustr, str(pCell));
++
++    // The same functions with a result are unchanged.
++    insertStringToCell(u"E10"_ustr, u"=DROP(A1:A5,4)");
++    CPPUNIT_ASSERT_EQUAL(5.0, val("E10"));
++    insertStringToCell(u"F10"_ustr, u"=TAKE(A1:A5,1)");
++    CPPUNIT_ASSERT_EQUAL(1.0, val("F10"));
++    insertStringToCell(u"I10"_ustr, u"=BYROW(A1:A2,LAMBDA(r,r*2))");
++    CPPUNIT_ASSERT_EQUAL(2.0, val("I10"));
++    CPPUNIT_ASSERT_EQUAL(4.0, val("I11"));
++    insertStringToCell(u"K10"_ustr, u"=MAP(A1:A2,LAMBDA(v,v+1))");
++    CPPUNIT_ASSERT_EQUAL(3.0, val("K11"));
++    insertStringToCell(u"N1"_ustr, u"=ERROR.TYPE(TAKE(A1:A5,0))");
++    CPPUNIT_ASSERT_EQUAL(14.0, val("N1"));
++
++    // An .ods without the HST mark keeps LibreOffice's errors.
++    getScDoc()->SetHstLogicalTextMode(sc::hst::LogicalTextMode::LegacyOds);
++    recalc();
++    CPPUNIT_ASSERT_EQUAL(u"#VALUE!"_ustr, str("E1"));
++    CPPUNIT_ASSERT_EQUAL(u"#N/A"_ustr, str("F1"));
++    CPPUNIT_ASSERT_EQUAL(u"#N/A"_ustr, str("G1"));
++    CPPUNIT_ASSERT_EQUAL(u"#N/A"_ustr, str("H1"));
++    CPPUNIT_ASSERT_EQUAL(u"#VALUE!"_ustr, str("I1"));
++}
++
+ CPPUNIT_PLUGIN_IMPLEMENT();
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/source/core/tool/interpr1.cxx
++++ b/sc/source/core/tool/interpr1.cxx
+@@ -9004,7 +9004,8 @@ void ScInterpreter::ScTakeOrDrop(bool bTake)
+         }
+         else if (!bTake)
+         {
+-            PushIllegalArgument();
++            // HST: dropping every row or column leaves an empty array, #CALC!
++            PushError(sc::hst::EmptyResultError(mrDoc, FormulaError::IllegalArgument));
+             return;
+         }
+     }
+@@ -9032,7 +9033,8 @@ void ScInterpreter::ScTakeOrDrop(bool bTake)
+         }
+         else if (!bTake)
+         {
+-            PushIllegalArgument();
++            // HST: dropping every row or column leaves an empty array, #CALC!
++            PushError(sc::hst::EmptyResultError(mrDoc, FormulaError::IllegalArgument));
+             return;
+         }
+     }
+@@ -9048,7 +9050,7 @@ void ScInterpreter::ScTakeOrDrop(bool bTake)
+     // No result
+     if (aResPos.size() == 0)
+     {
+-        PushNA();
++        PushError(sc::hst::EmptyResultError(mrDoc, FormulaError::NotAvailable)); // HST: TAKE(..., 0): #CALC!
+         return;
+     }
+ 
+@@ -9889,7 +9891,7 @@ void ScInterpreter::ScToColOrRow(bool bCol)
+     // No result
+     if (aResPos.size() == 0)
+     {
+-        PushNA();
++        PushError(sc::hst::EmptyResultError(mrDoc, FormulaError::NotAvailable)); // HST: every value ignored: #CALC!
+         return;
+     }
+     SCSIZE nColumns = bCol? 1 : aResPos.size();
+@@ -10011,7 +10013,7 @@ void ScInterpreter::ScUnique()
+     // No result
+     if (aResPos.size() == 0)
+     {
+-        PushNA();
++        PushError(sc::hst::EmptyResultError(mrDoc, FormulaError::NotAvailable)); // HST: no value occurs exactly once: #CALC!
+         return;
+     }
+ 
+--- a/sc/source/core/tool/interpr5.cxx
++++ b/sc/source/core/tool/interpr5.cxx
+@@ -1265,6 +1265,28 @@ void ScInterpreter::PutCellIntoMatrix(const ScAddress& rAdr, const ScMatrixRef&
+         xMatrix->PutDouble(aCell.getValue(), nCol, nRow);
+ }
+ 
++namespace
++{
++/// HST: whether a LAMBDA result for one element of BYCOL, BYROW, MAKEARRAY, MAP or SCAN is itself an
++/// array of more than one value. The leading spreadsheet application has no nested arrays and gives
++/// #CALC! for the whole formula; elsewhere each such element stays #VALUE!.
++bool lcl_HstNestedArrayResult(const ScDocument& rDoc, const FormulaToken* pToken)
++{
++    if (!pToken || !sc::hst::ExcelResults(rDoc))
++        return false;
++    const ScMatrix* pMat = nullptr;
++    if (pToken->GetType() == svMatrix)
++        pMat = static_cast<const ScMatrixToken*>(pToken)->GetMatrix();
++    else if (pToken->GetType() == svMatrixCell)
++        pMat = static_cast<const ScMatrixCellResultToken*>(pToken)->GetMatrix();
++    if (!pMat)
++        return false;
++    SCSIZE nCols = 0, nRows = 0;
++    pMat->GetDimensions(nCols, nRows);
++    return nCols != 1 || nRows != 1;
++}
++}
++
+ void ScInterpreter::PutMatrixValue(FormulaConstTokenRef pToken, ScMatrixRef xMatrix, SCSIZE nCol, SCSIZE nRow)
+ {
+     switch (pToken->GetType())
+@@ -1457,7 +1479,13 @@ void ScInterpreter::ScByCol()
+                 xArgMat->PutError(FormulaError::IllegalArgument, 0, nRow);
+         }
+         ScCall(pCallable, aArgs);
+-        PutMatrixValue(PopToken(), xResMat, nCol, 0);
++        FormulaConstTokenRef xResult = PopToken();
++        if (lcl_HstNestedArrayResult(mrDoc, xResult.get()))
++        {
++            PushError(FormulaError::Calculation); // HST: nested arrays, #CALC!
++            return;
++        }
++        PutMatrixValue(xResult, xResMat, nCol, 0);
+         // The result of this column is stored, so clear any error it produced
+         // and let the next column compute from a clean state.
+         nGlobalError = FormulaError::NONE;
+@@ -1519,7 +1547,13 @@ void ScInterpreter::ScByRow()
+                 xArgMat->PutError(FormulaError::IllegalArgument, nCol, 0);
+         }
+         ScCall(pCallable, aArgs);
+-        PutMatrixValue(PopToken(), xResMat, 0, nRow);
++        FormulaConstTokenRef xResult = PopToken();
++        if (lcl_HstNestedArrayResult(mrDoc, xResult.get()))
++        {
++            PushError(FormulaError::Calculation); // HST: nested arrays, #CALC!
++            return;
++        }
++        PutMatrixValue(xResult, xResMat, 0, nRow);
+         // The result of this row is stored, so clear any error it produced and
+         // let the next row compute from a clean state.
+         nGlobalError = FormulaError::NONE;
+@@ -1583,7 +1617,13 @@ void ScInterpreter::ScMakeArray()
+             aArguments[0] = pRowToken;
+             aArguments[1] = pColToken;
+             ScCall(pCallable, aArguments);
+-            PutMatrixValue(PopToken(), xResMat, nCol, nRow);
++            FormulaConstTokenRef xResult = PopToken();
++            if (lcl_HstNestedArrayResult(mrDoc, xResult.get()))
++            {
++                PushError(FormulaError::Calculation); // HST: nested arrays, #CALC!
++                return;
++            }
++            PutMatrixValue(xResult, xResMat, nCol, nRow);
+             // The result of this cell is stored, so clear any error it produced
+             // and let the next cell compute from a clean state.
+             nGlobalError = FormulaError::NONE;
+@@ -1660,7 +1700,13 @@ void ScInterpreter::ScMap()
+                     aArgs[nMat] = new formula::FormulaErrorToken(FormulaError::IllegalParameter);
+             }
+             ScCall(pCallable, aArgs);
+-            PutMatrixValue(PopToken(), xResMat, nCol, nRow);
++            FormulaConstTokenRef xResult = PopToken();
++            if (lcl_HstNestedArrayResult(mrDoc, xResult.get()))
++            {
++                PushError(FormulaError::Calculation); // HST: nested arrays, #CALC!
++                return;
++            }
++            PutMatrixValue(xResult, xResMat, nCol, nRow);
+             // The result of this cell is stored, so clear any error it produced
+             // and let the next cell compute from a clean state.
+             nGlobalError = FormulaError::NONE;
+@@ -1776,6 +1822,11 @@ void ScInterpreter::ScScan()
+ 
+             ScCall(pCallable, aArgs);
+             aArgs[0] = PopToken();
++            if (lcl_HstNestedArrayResult(mrDoc, aArgs[0].get()))
++            {
++                PushError(FormulaError::Calculation); // HST: nested arrays, #CALC!
++                return;
++            }
+             PutMatrixValue(aArgs[0], xResMat, nCol, nRow);
+         }
+     }

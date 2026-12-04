@@ -1,0 +1,194 @@
+HST Office: Writer scrolls by copying pixels only when the move is a whole number of pixels
+
+User report #52 (HST Writer 1.0.4, Windows 11, 150 % display scale): scrolling leaves text "dragged
+into afterimages on some lines". Writer scrolls the edit window with Window::Scroll: the pixels on
+screen are copied by llround(move * scale) and only the strip that comes into view is painted.
+vcl places a logic point at llround((point + origin) * scale), so the copied pixels match a fresh
+paint only when move * scale is a whole number. SwView::SetVisArea aligns the view to 8 pixels,
+which keeps that true at 100 % zoom (96 DPI: 15 twips a pixel, 144 DPI: 10), but not at 110 %,
+"page width" or a 175 % display scale: part of the copied text then sits a pixel off the text
+painted beside it, and stays so until something repaints it. Measured on HST5 (Windows 11, 150 %,
+Skia raster, DXGI frames compared with a forced repaint after scrolling): 1.0.4 at zoom 110 %
+left whole lines one pixel off (bands of 30-53 pixel rows); at 100 % never.
+
+SwViewShell::SmoothScroll (the plain scroll path) still calls Window::Scroll, so child windows
+move as before, and paints the scrolled area again when the move is not a whole number of pixels
+(sw::hst::IsWholePixelShift, sw/source/core/inc/hstscrollpixels.hxx). At 100 % nothing changes.
+Test: CppunitTest_sw_core_view, HstScrollWholePixelsTest.
+
+License: the upstream files remain under their original license (MPL-2.0); the new files are HST's
+(LicenseRef-HST-Proprietary).
+--- a/sw/CppunitTest_sw_core_view.mk
++++ b/sw/CppunitTest_sw_core_view.mk
+@@ -17,10 +17,12 @@
+     sw/qa/core/view/view \
+     sw/qa/core/hst/olepreviewpaint \
+     sw/qa/core/hst/objectboundarypaint \
++    sw/qa/core/hst/scrollwholepixels \
+ ))
+ 
+ $(eval $(call gb_CppunitTest_use_libraries,sw_core_view, \
+     cppu \
++    basegfx \
+     comphelper \
+     cppuhelper \
+     sal \
+--- /dev/null
++++ b/sw/qa/core/hst/scrollwholepixels.cxx
+@@ -0,0 +1,81 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * Part of HST Office. This file is HST's own work and is not covered by the MPL.
++ */
++
++#include <swmodeltestbase.hxx>
++
++#include <basegfx/matrix/b2dhommatrix.hxx>
++#include <sfx2/zoomitem.hxx>
++
++#include <docsh.hxx>
++#include <edtwin.hxx>
++#include <hstscrollpixels.hxx>
++#include <view.hxx>
++
++namespace
++{
++/// Writer copies the pixels on screen when it scrolls only when the move is a whole number of pixels.
++class HstScrollWholePixelsTest : public SwModelTestBase
++{
++public:
++    HstScrollWholePixelsTest()
++        : SwModelTestBase(u"/sw/qa/core/hst/data/"_ustr)
++    {
++    }
++};
++
++basegfx::B2DHomMatrix scale(double fPixelsPerTwip)
++{
++    basegfx::B2DHomMatrix aMatrix;
++    aMatrix.set(0, 0, fPixelsPerTwip);
++    aMatrix.set(1, 1, fPixelsPerTwip);
++    return aMatrix;
++}
++
++/// The vertical move between two view positions the way SwView::SetVisArea aligns them: on whole
++/// multiples of 8 pixels, converted back to twips.
++tools::Long alignedMove(const OutputDevice& rDev, tools::Long nFromPixel, tools::Long nToPixel)
++{
++    return rDev.PixelToLogic(Point(0, nFromPixel)).Y() - rDev.PixelToLogic(Point(0, nToPixel)).Y();
++}
++}
++
++CPPUNIT_TEST_FIXTURE(HstScrollWholePixelsTest, testWholePixelShift)
++{
++    // 100 % zoom: 96 DPI is 15 twips a pixel, 144 DPI (150 % display scale) 10: an aligned move of
++    // 8 pixels is a whole number of pixels, the copy is exact.
++    CPPUNIT_ASSERT(sw::hst::IsWholePixelShift(scale(96.0 / 1440.0), 0, 120));
++    CPPUNIT_ASSERT(sw::hst::IsWholePixelShift(scale(144.0 / 1440.0), 0, -80));
++    CPPUNIT_ASSERT(sw::hst::IsWholePixelShift(scale(144.0 / 1440.0), 0, 0));
++    // 110 % zoom at 144 DPI: 8 pixels are 72.7 twips, the move rounds to 73 twips = 8.03 pixels.
++    CPPUNIT_ASSERT(!sw::hst::IsWholePixelShift(scale(144.0 * 1.1 / 1440.0), 0, 73));
++    // 175 % display scale (168 DPI) at 100 % zoom: 8 pixels are 68.6 twips.
++    CPPUNIT_ASSERT(!sw::hst::IsWholePixelShift(scale(168.0 / 1440.0), 0, 69));
++    // A horizontal part counts as well.
++    CPPUNIT_ASSERT(!sw::hst::IsWholePixelShift(scale(144.0 * 1.1 / 1440.0), 73, 0));
++}
++
++CPPUNIT_TEST_FIXTURE(HstScrollWholePixelsTest, testEditWindowZoom)
++{
++    // Given a Writer document in its edit window:
++    createSwDoc();
++    SwView* pView = getSwDocShell()->GetView();
++    CPPUNIT_ASSERT(pView);
++    const OutputDevice& rDev = *pView->GetEditWin().GetOutDev();
++
++    // At 100 % an aligned scroll moves by whole pixels, so Writer may copy the pixels on screen:
++    pView->SetZoom(SvxZoomType::PERCENT, 100);
++    CPPUNIT_ASSERT(sw::hst::IsWholePixelShift(rDev.GetViewTransformation(), 0,
++                                              alignedMove(rDev, 40, 16)));
++
++    // At 110 % the same scroll is not a whole number of pixels: copied lines would sit a pixel off
++    // the lines painted beside them (#52), so the scrolled area is painted again instead.
++    pView->SetZoom(SvxZoomType::PERCENT, 110);
++    CPPUNIT_ASSERT(!sw::hst::IsWholePixelShift(rDev.GetViewTransformation(), 0,
++                                               alignedMove(rDev, 40, 16)));
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab cinoptions=b1,g0,N-s cinkeys+=0=break: */
+--- /dev/null
++++ b/sw/source/core/inc/hstscrollpixels.hxx
+@@ -0,0 +1,42 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ *
++ * Part of HST Office. This file is HST's own work and is not covered by the MPL.
++ */
++
++#pragma once
++
++#include <basegfx/matrix/b2dhommatrix.hxx>
++#include <tools/long.hxx>
++
++#include <cmath>
++
++namespace sw::hst
++{
++/** Whether moving the view by (nDX, nDY) logic units moves every painted point by the same whole
++    number of pixels, so that the pixels already on screen can be copied (Window::Scroll) instead of
++    painted again.
++
++    vcl maps a logic coordinate to the pixel llround((n + origin) * fScale). A copy moves what is on
++    screen by llround(nD * fScale) pixels, while a fresh paint of the same content after the move
++    lands on llround(n * fScale + nD * fScale). The two agree for every n only when nD * fScale is a
++    whole number. That holds at 100 % zoom on the usual screen resolutions (96 DPI: 15 twips a pixel,
++    144 DPI: 10), but not at 110 % or "page width", nor at 175 % (168 DPI): there part of the copied
++    text sits a pixel off the text painted next to it.
++
++    rViewTransform is the window's OutputDevice::GetViewTransformation(): its scale is DPI * map
++    scale, the factor vcl rounds with. */
++inline bool IsWholePixelShift(const basegfx::B2DHomMatrix& rViewTransform, tools::Long nDX,
++                              tools::Long nDY)
++{
++    // Far below a pixel and far above the error of the double product (|nD| < 1e8 twips).
++    constexpr double fTolerance = 1e-6;
++    auto whole = [](double fPixels) {
++        return std::abs(fPixels - std::round(fPixels)) < fTolerance;
++    };
++    return whole(nDX * rViewTransform.get(0, 0)) && whole(nDY * rViewTransform.get(1, 1));
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab cinoptions=b1,g0,N-s cinkeys+=0=break: */
+--- a/sw/source/core/view/viewsh.cxx
++++ b/sw/source/core/view/viewsh.cxx
+@@ -78,6 +78,7 @@
+ #include <vcl/weld/Dialog.hxx>
+ #include <svx/sdrpaintwindow.hxx>
+ #include <svx/sdrpagewindow.hxx>
++#include <hstscrollpixels.hxx>
+ #include <svx/svdpagv.hxx>
+ #include <comphelper/lok.hxx>
+ #include <sfx2/lokhelper.hxx>
+@@ -1722,6 +1723,19 @@
+         GetWin()->Scroll( lXDiff, lYDiff, *pRect, ScrollFlags::Children);
+     else
+         GetWin()->Scroll( lXDiff, lYDiff, ScrollFlags::Children);
++    // HST Office: Scroll() copies the pixels on screen and paints only the strip that comes into
++    // view. When the move is not a whole number of pixels at this zoom and resolution (110 %, page
++    // width, 175 % display scale...), part of the copied text lands a pixel off the text painted
++    // next to it: lines look torn or doubled while scrolling until something repaints them (user
++    // report #52, measured on Windows at 150 % with zoom 110 %). Paint the scrolled area again then;
++    // the window has not taken the new origin yet, so the old logic rectangle is the area on screen.
++    if (!sw::hst::IsWholePixelShift(GetWin()->GetOutDev()->GetViewTransformation(), lXDiff, lYDiff))
++    {
++        if ( pRect )
++            GetWin()->Invalidate( *pRect );
++        else
++            GetWin()->Invalidate();
++    }
+     return false;
+ }
+ 

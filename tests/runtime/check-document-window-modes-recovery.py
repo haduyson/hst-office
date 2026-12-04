@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 import time
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hst_gui  # noqa: E402
@@ -44,6 +45,33 @@ def documents(office):
             result[doc.getCurrentController().getFrame().Title] = \
                 doc.getSheets().getByIndex(0).getCellByPosition(0, 0).getString()
     return result
+
+
+def stored_copies(out, expected):
+    """Titles of the documents AutoRecovery holds a copy of with their edited text, `expected`: title -> text
+    (backup/hst-recovery-index.txt: one "entry" line per document, tab separated: entry, id, state, original URL, copy
+    URL, template, filter, module, title). A new document can have an older copy without the edits: it is changed
+    when it opens, and its first copy comes 30 s later, before the edits of this check."""
+    backup = os.path.join(out, "profile", "user", "backup")
+    try:
+        with open(os.path.join(backup, "hst-recovery-index.txt"), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return []
+    titles = []
+    for line in lines:
+        fields = line.split("\t")
+        if fields[0] != "entry" or len(fields) < 9 or not fields[4].startswith("file://"):
+            continue
+        text = next((value for title, value in expected.items() if title.split(" — ")[0] == fields[8]), None)
+        try:
+            with zipfile.ZipFile(fields[4][len("file://"):]) as copy:
+                content = copy.read("content.xml").decode("utf-8")
+        except (OSError, KeyError, zipfile.BadZipFile):
+            continue  # not written yet, or being replaced
+        if text and text in content:
+            titles.append(fields[8])
+    return titles
 
 
 def press_first_button(office):
@@ -74,23 +102,25 @@ def run(args):
         open_twice(c, office, "Writer", "--writer")
         open_twice(c, office, "Calc", "--calc")
         c.wait(lambda: len(c.frames()) == 5)
+        edited = time.time()
         for number, doc in enumerate(office.desktop().getComponents()):
             if hasattr(doc, "getText"):
                 doc.getText().setString(f"Văn bản chưa lưu {number}")
             elif hasattr(doc, "getSheets"):
                 doc.getSheets().getByIndex(0).getCellByPosition(0, 0).setString(f"Bảng chưa lưu {number}")
         before = documents(office)
+        # the list of mapped windows can still change for a moment after the fifth frame exists: wait for it
         c.check("before the crash: two HST Writer windows and one HST Sheets window with two tabs",
-                len(c.windows()) == 4 and len(before) == 4, repr(c.windows()))
+                c.wait(lambda: len(c.windows()) == 4, 10) and len(before) == 4, repr(c.windows()))
         office.set_config(MISC, "DocumentTabsCalc", False)  # not applied to the open windows
         office.set_config("/org.openoffice.Office.Recovery/AutoSave", "TimeIntervall", 1)
-        time.sleep(75)  # adaptive autorecovery skips documents changed less than one interval ago
-        from com.sun.star.util import URL
-        recovery = office.ctx.getValueByName("/singletons/com.sun.star.frame.theAutoRecovery")
-        url = URL()
-        url.Complete = "vnd.sun.star.autorecovery:/doAutoSave"
-        recovery.dispatch(office.service("com.sun.star.util.URLTransformer").parseStrict(url)[1], ())
-        time.sleep(10)
+        # Crash only once AutoSave has stored every document since the edits: AutoRecovery stores a changed
+        # document when it has been changed for an interval and the user is idle, one after the other, so a fixed
+        # wait crashed it before the last documents were stored on a busy machine (and
+        # "vnd.sun.star.autorecovery:/doAutoSave" is no job AutoRecovery knows: it does nothing).
+        stored = c.wait(lambda: len(stored_copies(args.out, before)) == len(before), 240)
+        c.check("AutoSave stored every edited document before the crash", stored,
+                "%s %.0f s after the edits" % (stored_copies(args.out, before), time.time() - edited))
         c.shot("10-before-crash.png")
         os.kill(office.pid, signal.SIGKILL)
         time.sleep(3)

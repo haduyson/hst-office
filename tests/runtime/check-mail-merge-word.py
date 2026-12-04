@@ -24,40 +24,10 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mail_merge_word_pages as pages, mail_merge_word_samples as samples  # noqa: E401,E402
+from mail_merge_word_uno import columns, connect  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 IF_COLUMN = 'IF { MERGEFIELD Giới_tính } = "Nam" "Ông" "Bà"'
-
-
-def connect(port, timeout=180):
-    import uno
-    local = uno.getComponentContext()
-    deadline = time.time() + timeout
-    time.sleep(6)
-    while True:
-        try:
-            resolver = local.ServiceManager.createInstanceWithContext("com.sun.star.bridge.UnoUrlResolver", local)
-            ctx = resolver.resolve(f"uno:socket,host=127.0.0.1,port={port};urp;StarOffice.ComponentContext")
-            ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx).getComponents()
-            return ctx
-        except Exception:  # NoConnectException until soffice listens; a disposed bridge while it restarts
-            if time.time() > deadline:
-                raise
-            time.sleep(2)
-
-
-def columns(doc, tries=20):
-    for _ in range(tries):  # {column: data source}; read again while the reconnect job replaces the fields
-        found, enum = {}, doc.TextFields.createEnumeration()
-        try:
-            while enum.hasMoreElements():
-                field = enum.nextElement()
-                if field.supportsService("com.sun.star.text.TextField.Database"):
-                    found[field.TextFieldMaster.DataColumnName] = field.TextFieldMaster.DataBaseName
-            return found
-        except Exception:  # noqa: BLE001 - UnknownPropertyException for a field being replaced
-            time.sleep(0.5)
-    return found
 
 
 def pdf_text(path):
@@ -73,7 +43,7 @@ def run_checks(ctx, out, expect, list_kind, keep):
     prop = lambda name, value: PropertyValue(Name=name, Value=value)  # noqa: E731
     desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
     letter_dir = os.path.join(out, "thu")
-    source = "C:\\Users\\vanthu\\Documents\\Tron thu\\" + (samples.CSV if list_kind == "csv" else samples.XLSX)
+    source = "C:\\Tron thu\\" + (samples.CSV if list_kind == "csv" else samples.XLSX)
     letter = samples.write_all(letter_dir, source, keep)
     wanted_list = os.path.join(letter_dir, os.path.basename(source.replace("\\", "/")))
 

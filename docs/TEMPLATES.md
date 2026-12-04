@@ -1,6 +1,7 @@
 # Mẫu tiếng Việt của HST Office
 
-Bộ mẫu gồm **68 Writer `.ott`, 11 Sheets `.ots`, 5 Slides `.otp`** (84 mẫu). Nguồn nội dung
+Bộ mẫu gồm **68 Writer `.ott`, 11 Sheets `.ots`, 5 Slides `.otp`** (84 mẫu HST), cộng **33 biểu mẫu BHXH** do cơ quan
+nhà nước ban hành (9 `.ott`, 24 `.ots`, xem [Biểu mẫu BHXH](#biểu-mẫu-bhxh-quyết-định-366qđ-bhxh)). Nguồn nội dung
 là JSON; bộ sinh dùng Python standard library (`zipfile` và XML), không chạy
 LibreOffice, không tải tài nguyên và không nhúng phông chữ. Nội dung mẫu có giấy
 phép **CC BY 4.0**, ghi nhận HST Office; mã bộ sinh và kiểm tra là mã độc quyền của HASON TECH
@@ -17,6 +18,7 @@ phép **CC BY 4.0**, ghi nhận HST Office; mã bộ sinh và kiểm tra là mã
 | Sheets: sổ văn thư (5) | Sổ đăng ký văn bản đi, đến; sổ gửi bưu điện; sổ sử dụng bản lưu; sổ theo dõi giải quyết; mỗi tệp có trang bìa và trang sổ theo Phụ lục IV |
 | Sheets | Chấm công, Bảng lương, Dự toán, Thu chi, Thống kê, Danh sách |
 | Slides | Họp cơ quan, Báo cáo đơn vị, Giảng dạy, Hội nghị, Báo cáo doanh nghiệp |
+| Writer, Sheets: Biểu mẫu BHXH (33) | Quyết định 366/QĐ-BHXH: 8 biểu mẫu Văn bản và văn bản đôn đốc 01-ĐĐ, 24 biểu mẫu Bảng tính |
 
 Mỗi hồ sơ quy tắc là một tệp riêng: [nd30.json](../data/vietnamese/nd30.json), [qppl.json](../data/vietnamese/qppl.json) (lề trên, dưới, phải 15–20, trái 30–35; số có năm; chức vụ và số trang cỡ 13), [dang.json](../data/vietnamese/dang.json) (lề cố định, giãn dòng 20 pt, tiêu đề “ĐẢNG CỘNG SẢN VIỆT NAM”, dấu sao, 5 gạch nối, số “Số 05-QĐ/TU”). `nd30.validate_margins` kiểm theo hồ sơ của loại văn bản. Loại văn bản và chỗ giữ chỗ ở [document-types.json](../data/vietnamese/document-types.json) và `data/vietnamese/skeletons-*.json`.
 
@@ -200,6 +202,67 @@ Liberation Serif; chưa thể xác nhận kết xuất đúng phông NĐ30. Cầ
 host cho phép LibreOffice IPC và sau đó trên HST 26.8.1.1. Kết quả LibreOffice
 không chứng minh tương thích với Microsoft Office.
 
+## Biểu mẫu BHXH (Quyết định 366/QĐ-BHXH)
+
+Quyết định 366/QĐ-BHXH ngày 29/4/2026 của BHXH Việt Nam kèm 57 tệp (32 DOCX, 24 XLSX, 1 XLS). Gói mẫu chỉ gồm **33 mẫu để
+điền**: 32 biểu mẫu (8 Văn bản, 24 Bảng tính) và văn bản đôn đốc Mẫu 01-ĐĐ (công văn có chỗ trống: số, ngày, đơn vị, số
+tiền, số ngày). 23 “Hướng dẫn lập” và Phụ lục danh mục biểu mẫu là tài liệu tra cứu, không phải mẫu để điền (chủ dự án
+2026-12-04): chúng có `"loai_khoi_goi": true` kèm lý do trong bảng phân loại, bước nhập bỏ qua, để sau này làm mục hướng
+dẫn riêng. Khác mẫu HST, các mẫu
+**không sinh từ JSON**: [import-bhxh-forms.py](../scripts/templates/import-bhxh-forms.py) mở từng tệp gốc bằng chính HST
+Office (headless) và lưu thành `.ott` (Văn bản) hoặc `.ots` (Bảng tính), nên phông, lề, bảng, ô gộp, vùng in và công thức
+giữ như bản ban hành. Kết quả nằm trong `templates/bhxh/` (đã commit), kèm bảng phân loại
+[phan-loai-bhxh.json](../templates/bhxh/phan-loai-bhxh.json) (ký hiệu mẫu là khóa; số thứ tự trong tên tệp gốc không
+trùng STT của danh mục). Bộ sinh chép nguyên byte vào thư mục nhóm và ghi SHA-256 vào `manifest.json` (mục `official`);
+không cần LibreOffice khi sinh hay kiểm. Chỉ chạy lại bước nhập khi cơ quan ban hành lại biểu mẫu:
+
+```bash
+<instdir>/program/python scripts/templates/import-bhxh-forms.py --zip bieumauBHXH.zip \
+  --classification templates/bhxh/phan-loai-bhxh.json --soffice <instdir>/program/soffice --work /tmp/bhxh
+```
+
+Khi nhập, chỉ những thay đổi sau được thực hiện, mỗi tệp ghi lại trong `import-report.json`: xóa trang tính ẩn (bảng nháp
+của người soạn, như 27 trang ẩn của B16-TS và trang “Sheet1” của D15-TS, B10-TS), xóa tên vùng không công thức nào dùng
+(hàng trăm tên trỏ tới tệp trên máy người soạn hoặc `#REF!`), bỏ 80 công thức của B09-TS mà tệp gốc đã lỗi `#REF!` (để ô
+trống, giữ định dạng; các ô này nằm ngoài vùng in), xóa ghi chú và chú thích nếu có; trong Văn bản, bỏ liên kết tới trang không thuộc `*.gov.vn` (giữ chữ) và
+các dấu trang `tvpllink_*` sót lại khi người soạn chép văn bản luật từ một trang thương mại (Mẫu 01-ĐĐ, TK3-TS). Văn bản
+cũng bỏ các đoạn trống nằm ngay trước một đoạn bắt đầu trang mới: chúng không in gì, chỉ tràn sang trang sau khi trang
+trên đã đầy. TK1-TS gốc kết thúc trang 1 bằng bảng, rồi một đoạn trống và đoạn chỉ chứa ngắt trang của Word; Word xếp vừa
+trang 1 (4 trang), HST xếp bảng cao hơn một chút nên hai đoạn này thành trang 2 trắng (5 trang). Bỏ chúng không đổi chữ
+nào; trình kiểm từ chối Văn bản có đoạn trống ngay trước ngắt trang. Chiều cao hàng của bảng tính được
+cố định đúng như tệp gốc hiển thị (hàng “tự động” của Excel bị LibreOffice tính lại khi mở ODF, làm bảng B01-TS,
+B06-TS, C69-HD co lại); hàng không tự giãn khi gõ dài, chỉnh bằng Định dạng → Hàng → Chiều cao tối ưu. Các trang tính
+ban hành không có đầu trang, chân trang (tệp gốc không có `&A`, không có số trang) và giữ đúng như vậy; kiểu trang
+“Default” mà LibreOffice tự thêm khi nhập (đầu trang tên trang tính, chân trang “Trang N”, áp cho mọi trang tính người
+dùng thêm vào) được tắt đầu trang và chân trang như bảng tính mới của HST Sheets, nên PDF và bản in không hiện tên trang
+tính; trình kiểm từ chối mẫu Bảng tính có kiểu trang “Default” in đầu/chân trang hoặc trang tính in tên trang tính. [official.py](../scripts/templates/official.py) đóng gói lại:
+ngôn ngữ của chữ Latinh là tiếng Việt (vi-VN) ở mọi chỗ có đặt ngôn ngữ, kể cả kiểu đoạn/ô mặc định (tệp gốc mang tiếng
+Anh, Bồ Đào Nha (Bra-xin) ở TK1-TS, Afrikaans, Hà Lan, Thụy Điển hoặc “không ngôn ngữ” nên kiểm chính tả gạch đỏ chữ
+Việt; ngôn ngữ châu Á và CTL không áp cho chữ Việt nên giữ nguyên; trình kiểm từ chối ngôn ngữ khác), siêu dữ liệu mới (tiêu đề “`<Ký hiệu> – <tên chính thức>`”, người tạo “Bảo hiểm xã hội Việt Nam”, `Nguồn`, `Ký hiệu`,
+`License`), bỏ tên người tạo/sửa, công ty, máy in, cấu hình giao diện; ảnh thu nhỏ do HST Office kết xuất từ chính tệp.
+
+Danh mục khai báo ở `catalog.json`: `officialGroups` (thư mục, ứng dụng, tên nhóm) và `official` (mỗi mẫu: `group`,
+`basis` = nguồn, `keywords`, `license`). Chia nhóm theo cột `ung_dung` (Bảng tính vào HST Sheets, Văn bản vào Writer),
+rồi theo `nhom_doi_tuong` (Mẫu 01-ĐĐ vào nhóm đơn vị, người tham gia của Văn bản):
+
+| Nhóm (Trình quản lý mẫu) | Ứng dụng | Số mẫu |
+|---|---|---|
+| Biểu mẫu BHXH — Đơn vị, người tham gia | Văn bản | 6 |
+| Biểu mẫu BHXH — Nội bộ | Văn bản | 3 |
+| Biểu mẫu BHXH — Bảng tính đơn vị, người tham gia | Bảng tính | 5 |
+| Biểu mẫu BHXH — Bảng tính nội bộ | Bảng tính | 19 |
+
+**Giấy phép, ghi nhận:** nội dung là văn bản hành chính do BHXH Việt Nam ban hành, **không thuộc phần CC BY 4.0** của
+HST và không phải tác phẩm của HASON TECH. Mỗi mẫu ghi `license: LicenseRef-VN-Official-Document` và nguồn trong
+catalog, manifest và thuộc tính tài liệu. Theo Điều 15 Luật Sở hữu trí tuệ, văn bản hành chính không thuộc đối tượng
+bảo hộ quyền tác giả; chủ dự án đã xác nhận việc đóng gói (2026-12-04). HST chỉ chuyển định dạng, không sửa nội dung
+nghiệp vụ, không chứng nhận hiệu lực. Nguồn ghi là Quyết định 366/QĐ-BHXH ngày 29/4/2026; số liệu minh họa và nhãn của
+bản ban hành (như “Mẫu B16a-UQ” và các số 3, 1, 6 trong B16-TS) được giữ nguyên.
+
+Bộ kiểm tra (`check_official_archive`) từ chối macro, script, phông nhúng, tệp lạ trong ZIP, liên kết tới tệp khác
+(`table:table-source`, DDE, đường dẫn `file:`/ổ đĩa), công thức gọi WEBSERVICE/DDE/HYPERLINK hoặc lỗi `#REF!`, ảnh liên
+kết ngoài, liên kết tới trang không thuộc `*.gov.vn`, và siêu dữ liệu có tên người (`dc:creator`, người in, mẫu gốc).
+
 ## Phát hành trong sản phẩm
 
 Bộ mẫu đi kèm extension `hst-vietnamese-tools` (mọi hệ điều hành, không cần sửa bộ cài):
@@ -208,7 +271,7 @@ tệp vào `template/hst-van-ban/`, `template/hst-bang-tinh/`, `template/hst-tri
 của gói, cùng `template/groupuinames.xml` (tên nhóm hiển thị "HST — Văn bản hành chính",
 "HST — Bảng tính", "HST — Trình chiếu"). `Paths.xcu` của extension thêm `%origin%/template`
 vào đường dẫn mẫu, nên Trình quản lý mẫu (Trang bắt đầu → Mẫu, Tệp tin → Mẫu) liệt kê
-đủ các nhóm, thêm `template/hst-qppl/` ("HST — Văn bản quy phạm pháp luật"), `template/hst-dang/` ("HST — Văn bản của Đảng"), `template/hst-van-thu/` ("HST — Biểu mẫu văn thư").
+đủ các nhóm, thêm `template/hst-qppl/` ("HST — Văn bản quy phạm pháp luật"), `template/hst-dang/` ("HST — Văn bản của Đảng"), `template/hst-van-thu/` ("HST — Biểu mẫu văn thư"). Các nhóm Biểu mẫu BHXH nằm ở `template/hst-bhxh-*/`, tên lấy từ `officialGroups` của catalog.
 Kiểm tra khi chạy: `tests/runtime/check-template-manager.py`.
 
 ## Tìm mẫu
@@ -216,5 +279,10 @@ Kiểm tra khi chạy: `tests/runtime/check-template-manager.py`.
 Trình hướng dẫn **HST → Văn bản hành chính**: ô *Loại văn bản* là ô tìm nhanh, lọc ngay khi gõ, không cần dấu (`cong van`, `gm`, `ttr`, `qd`), chia nhóm Hành chính, Quy phạm pháp luật, Đảng, Biểu mẫu văn thư; mũi tên lên xuống, Enter, Esc. Cách so khớp như **Tìm tính năng**: `nd30_search.fold` làm giống `foldForSearch` trong `hst-feature-search.patch`. Sổ văn thư mở thành bảng tính mới. **Tìm tính năng** chỉ liệt kê lệnh, nên mọi loại văn bản được thêm vào từ khóa của lệnh này trong `FeatureSearch.xcu`.
 
 Kiểm tra: `tests/unit/test_nd30_search.py`, `tests/runtime/check-nd30-search.py`.
+
+Ô tìm của **Trình quản lý mẫu** so khớp tên mẫu và, từ `hst-template-search-group-name.patch`, cả tên nhóm: gõ `BHXH`
+ra đủ 33 biểu mẫu BHXH; ký hiệu chính (`TK1-TS`, `D02-LT`, không phải ký hiệu từng trang như `C21a-TS`) hoặc chữ trong
+tên chính thức (`bảo hiểm xã hội`, `tờ khai`) tìm được các mẫu có chữ đó trong tên. Phép so khớp phân biệt dấu tiếng Việt (chỉ hạ chữ hoa ASCII). **Tìm tính năng** có từ khóa
+`biểu mẫu`, `BHXH`, `bảo hiểm xã hội` cho lệnh Mẫu tài liệu (`.uno:TemplateManager`).
 
 Trang **Mới** của Tệp tin chỉ có ba ô mẫu và lưới `TemplateLocalView`, chưa có ô tìm. Nếu cần, thêm một ô nhập phía trên lưới và gọi `filterItems` như Trình quản lý mẫu; đây là thay đổi C++ và `.ui`, chưa làm.

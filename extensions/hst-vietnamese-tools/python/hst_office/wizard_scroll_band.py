@@ -65,6 +65,7 @@ def max_height(dialog):
 class ScrollBand:
     def __init__(self, dialog, names, top, height):
         self.d, self.names, self.top, self.height, self.offset = dialog, list(names), top, height, 0
+        self.hidden = set()  # rows the form does not use now (the wizard's type): never shown, wherever they scroll
         model = dialog.model
         self.base = {n: model.getByName(n).PositionY for n in self.names}
         bottom = max(self.base[n] + model.getByName(n).Height for n in self.names)
@@ -95,7 +96,8 @@ class ScrollBand:
         for name in self.names:
             item = model.getByName(name)
             item.PositionY = self.base[name] - self.offset
-            item.EnableVisible = self.top <= item.PositionY and item.PositionY + item.Height <= self.top + self.height
+            item.EnableVisible = (name not in self.hidden and self.top <= item.PositionY
+                                  and item.PositionY + item.Height <= self.top + self.height)
 
     def scroll_to(self, offset, from_bar=False):
         offset = max(0, min(self.span, int(offset)))

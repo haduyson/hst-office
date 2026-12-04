@@ -45,7 +45,7 @@ COMMAND_ITEMS = {
 }
 # item name -> a label that only its page shows
 PAGE_ITEMS = {"Mới": "Quản lý mẫu", "Mở": "Duyệt", "Thông tin": "Thuộc tính", "Lưu thành": "Duyệt", "Trang chủ": "Tạo mới",
-              "In": "Thêm tùy chọn", "Xuất": "Xuất PDF ngay"}
+              "In": "Thêm tùy chọn", "Xuất": "Tùy chọn xuất PDF…"}
 APPS = (("swriter", "Writer", ".docx", "MS Word 2007 XML"),
         ("scalc", "Sheets", ".xlsx", "Calc MS Excel 2007 XML"),
         ("simpress", "Slides", ".pptx", "Impress MS PowerPoint 2007 XML"))

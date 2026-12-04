@@ -26,7 +26,7 @@ nhưng lệnh HST làm khác một chút), **thiếu** (HST chưa có lệnh tư
 
 ## Mẹo phím (KeyTips)
 
-Alt rồi thả: chữ trên thẻ; chữ của thẻ, rồi chữ của lệnh; Esc lùi một bước; Alt+chữ mở thẳng thẻ (`hst-ribbon-keytips.patch`). Chữ của thẻ lấy từ trang phím tắt vi-vn của Microsoft: Word F H N G P S M R W L, Excel F H N P M A R W, PowerPoint F H N G K A S R W. Chữ của lệnh: bảng trong `sfx2/source/notebookbar/HstKeyTipTable.hxx`, lệnh ngoài bảng được gán chữ còn trống khi mở thẻ, nên có thể khác Office.
+Alt rồi thả: chữ trên thẻ; chữ của thẻ, rồi chữ của lệnh; Esc lùi một bước; Alt+chữ mở thẳng thẻ (`hst-ribbon-keytips.patch`). Chữ của thẻ lấy từ trang phím tắt vi-vn của Microsoft: Word F H N G P S M R W L, Excel F H N P M A R W (thêm L cho thẻ Nhà phát triển của HST Sheets khi bật ở Tùy chọn ▸ HST Office ▸ Ribbon), PowerPoint F H N G K A S R W. Chữ của lệnh: bảng trong `sfx2/source/notebookbar/HstKeyTipTable.hxx`, lệnh ngoài bảng được gán chữ còn trống khi mở thẻ, nên có thể khác Office.
 
 Từ 1.0.2 (chủ dự án 14/11/2026: "Phím Alt của thẻ hiệu ứng nên để giống như MS Office"):
 
@@ -71,6 +71,7 @@ Từ 1.0.2 (chủ dự án 14/11/2026: "Phím Alt của thẻ hiệu ứng nên 
 | Bỏ thụt lề | Ctrl+Shift+M | Cmd+Shift+M | Chế độ sửa (toàn cục) | Giảm thụt lề | đổi | **Chế độ sửa** còn ở menu Sửa và Tệp tin ▸ Thông tin; nút **Chỉ đọc** ở thẻ Xem (KeyTip Alt, W, F) |
 | Thụt lề treo | Ctrl+T | Cmd+T | macOS Cmd+T = Kiểu dáng | Thụt lề treo | đổi | **Kiểu dáng** (macOS) vẫn có F11 |
 | Đánh dấu trích dẫn (Mark Citation, mục lục trích dẫn pháp lý) | Alt+Shift+I | Cmd+Option+Shift+I | không có | Chèn lại trích dẫn | khác | HST: gõ `[3` hoặc `[3, tr. 15` rồi nhấn phím để trích lại nguồn số 3 (không có ô đánh dấu trích dẫn pháp lý); macOS Option+Shift+I |
+| Mở menu của nút tác vụ (nút "Tùy chọn tự sửa" cạnh danh sách vừa tự tạo) | Alt+Shift+F10 | — | không có | Menu tùy chọn tự sửa (`.uno:HstAutoCorrectOptionsMenu`, `hst-autocorrect-options-keyboard.patch`, 1.0.5) | đổi | Chỉ có tác dụng khi nút đang hiện; ↑/↓ chọn, Enter chạy, Esc đóng, đóng menu thì con trỏ về văn bản. Phím trước đó trống; Shift+F10 vẫn là menu ngữ cảnh; macOS Option+Shift+F10 |
 
 ## HST Sheets ↔ Excel
 

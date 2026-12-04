@@ -209,6 +209,9 @@ class IntegrationTest(unittest.TestCase):
             self.assertIn(f"{self.ship.FRAME_DIR}/{size}/tabclose.svg", links)
 
 
+@unittest.skipUnless(shutil.which("rsvg-convert") and (LO_TREE / "icon-themes/colibre_svg").is_dir()
+                     and (LO_TREE / "icon-themes/colibre_dark_svg").is_dir(),
+                     "needs rsvg-convert and the Colibre themes of the pristine tree (HST_LO_TREE)")
 class CalibrationTest(unittest.TestCase):
     def test_glyphs_match_their_colibre_neighbours(self):
         import hst_icon_frame_compare as compare

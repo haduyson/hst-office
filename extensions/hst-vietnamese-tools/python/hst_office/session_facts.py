@@ -5,6 +5,7 @@
 session_heartbeat stores in the marker the last time the office answered ("beat") and the app keys of the open
 documents, the active one and how many were modified or still loading; diag_crash.previous_session passes them on
 with the hang event Windows recorded, if any. Lines carry app names and counts only, never document names.
+hang_watch adds what a frozen main thread was doing ("unresponsive"), already filtered when it was captured.
 """
 import time
 
@@ -51,3 +52,31 @@ def last_app(previous):
         return active
     apps = set(previous.get("apps") or [])
     return apps.pop() if len(apps) == 1 else ""
+
+
+HANG_BYTES = 10000  # of diagnostics.crash's 16 KiB: the captures (hang_capture) fit in it, the other facts come first
+HANG_LINE = 300
+
+
+def hang_facts(previous):
+    """Lines about the last time the main thread stopped answering (hang_watch's record in the marker; pure).
+    The capture lines were filtered when they were taken; here they are only bounded again."""
+    record = previous.get("unresponsive")
+    if not isinstance(record, dict) or not isinstance(record.get("captures"), list):
+        return []
+    since = record.get("since") if isinstance(record.get("since"), (int, float)) else 0
+    started = previous.get("started") or since
+    after = record.get("answered_after")
+    head = "Main thread stopped answering: %s (%d s after the start); %s" % (
+        _clock(since), max(0, since - started),
+        "answered again after %d s" % after if isinstance(after, (int, float)) else "not answering at the last capture")
+    lines, used = [head], len(head.encode("utf-8")) + 1
+    for capture in record["captures"][:2]:
+        lines_taken = capture.get("lines") if isinstance(capture, dict) else None
+        for line in lines_taken if isinstance(lines_taken, list) else []:
+            line = str(line)[:HANG_LINE]
+            used += len(line.encode("utf-8")) + 1
+            if used > HANG_BYTES:
+                return lines + ["[… cut]"]
+            lines.append(line)
+    return lines
