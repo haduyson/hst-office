@@ -60,7 +60,7 @@ user32.GetDlgCtrlID.argtypes = (wintypes.HWND,)
 user32.GetParent.argtypes = (wintypes.HWND,)
 user32.GetParent.restype = wintypes.HWND
 user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
-WM_SETTEXT, WM_GETTEXT, WM_GETTEXTLENGTH, WM_COMMAND = 0x000C, 0x000D, 0x000E, 0x0111
+WM_GETTEXT, WM_GETTEXTLENGTH, WM_COMMAND, WM_CHAR, EM_SETSEL = 0x000D, 0x000E, 0x0111, 0x0102, 0x00B1
 CB_GETCOUNT, CB_GETLBTEXT, CB_GETLBTEXTLEN = 0x0146, 0x0148, 0x0149
 IDOK, ID_FILE_NAME, ID_FILE_TYPE, ID_NAME_EDIT = 1, 0x47C, 0x470, 1001
 
@@ -249,7 +249,12 @@ class Run:
         if not edit:
             raise AssertionError("no file name field in the save dialog")
         self.check.note("save dialog: proposed file name", text_of(edit))
-        user32.SendMessageW(edit, WM_SETTEXT, 0, ctypes.cast(ctypes.c_wchar_p(name), ctypes.c_void_p))
+        # typed into the field: the dialog takes the name from what is typed (WM_SETTEXT alone was ignored);
+        # the characters go to this field's own window, not to whatever has the focus
+        user32.SendMessageW(edit, EM_SETSEL, 0, ctypes.c_void_p(0xFFFFFFFF))  # all (-1 as an int)
+        user32.SendMessageW(edit, WM_CHAR, 0x08, None)  # Backspace clears the selected proposal
+        for char in name:
+            user32.SendMessageW(edit, WM_CHAR, ord(char), None)
         time.sleep(0.5)
         self.check.note("save dialog: file name field", text_of(edit))
         user32.PostMessageW(dialog, WM_COMMAND, IDOK, 0)  # the Save button (IDOK), as Enter in the field
