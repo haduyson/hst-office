@@ -52,9 +52,19 @@ class WriterInlinePictureCursor(unittest.TestCase):
         self.assertIn("(nModifier & KEY_MOD2) ? HstInlinePictureExit::None", code)
         self.assertIn("GetHdlList().GetFocusHdl()", code)
 
+    def test_click_outside_the_picture_places_the_cursor(self):
+        code = after(PATCH, EDTWIN)
+        click = code.split("bool lcl_hstClickBesideInlinePicture(")[1].split("return true;")[0]
+        self.assertIn("aPicture.Contains(rDocPos))\n        return false;", click)
+        self.assertIn("rDocPos.Y() > aPicture.Bottom() || rDocPos.X() > aPicture.Center().X()", click)
+        # before the old "select the object under the cursor" branch, which stays for every other case
+        self.assertLess(code.index("&& lcl_hstClickBesideInlinePicture(rSh, aDocPos))"),
+                        code.index("else if ( ( nSelType & SelectionType::Ole ||"))
+
     def test_cppunit_covers_the_reported_case(self):
         test = added(PATCH, TEST)
-        for name in ("testPictureAloneInParagraph", "testCursorKeysLeavePicture", "testFloatingPictureKeepsItsKeys"):
+        for name in ("testPictureAloneInParagraph", "testCursorKeysLeavePicture", "testClickBelowWidePicture",
+                     "testFloatingPictureKeepsItsKeys"):
             self.assertIn(f"CPPUNIT_TEST_FIXTURE(HstInlinePictureEnterTest, {name})", test)
         self.assertIn('CPPUNIT_ASSERT_MESSAGE("the inserted picture is selected", wrtShell().IsFrameSelected());', test)
 

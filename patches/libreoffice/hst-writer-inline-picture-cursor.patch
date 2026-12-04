@@ -13,11 +13,16 @@ frame), so its branch never ran in the office; its test passed through another p
   handle (Ctrl+Shift+A), picture content controls, read-only views and pictures anchored any other way keep their
   behaviour. Up and Down no longer change the vertical alignment of a selected picture in the text line (Alt+Up /
   Alt+Down still do). The unused Enter-only branch of hst-writer-inline-picture-enter.patch is removed.
+- sw edtwin.cxx: a click that sets the cursor into a picture anchored as character although the point is outside
+  the picture (the empty page below a picture as wide as the text area, alone in the last paragraph) puts the
+  cursor right after it (right before it beside its left half) instead of selecting it; a click on the picture
+  still selects it.
 
 License: these upstream files remain under their original license (MPL-2.0); the test is HST's own
 (LicenseRef-HST-Proprietary).
 Test: make CppunitTest_sw_hst_inline_picture_enter (testEnterAfterInsertedPicture, testPictureAloneInParagraph,
-testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
+testCursorKeysLeavePicture, testClickBelowWidePicture,
+testFloatingPictureKeepsItsKeys).
 ---
 --- a/sw/qa/extras/hst/hstinlinepictureenter.cxx
 +++ b/sw/qa/extras/hst/hstinlinepictureenter.cxx
@@ -56,7 +61,20 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
  class HstInlinePictureEnterTest : public SwModelTestBase
  {
  public:
-@@ -52,17 +60,67 @@
+@@ -40,10 +48,10 @@
+ 
+ protected:
+     /// A small PNG written for the test (the patch series holds no binary files).
+-    OUString writePicture(utl::TempFileNamed& rFile)
++    OUString writePicture(utl::TempFileNamed& rFile, const Size& rPixels = Size(80, 40))
+     {
+         rFile.EnableKillingFile();
+-        Bitmap aBitmap(Size(80, 40), vcl::PixelFormat::N24_BPP);
++        Bitmap aBitmap(rPixels, vcl::PixelFormat::N24_BPP);
+         aBitmap.Erase(COL_LIGHTBLUE);
+         SvStream* pStream = rFile.GetStream(StreamMode::WRITE | StreamMode::TRUNC);
+         vcl::PngImageWriter aWriter(*pStream);
+@@ -52,17 +60,79 @@
          return rFile.GetURL();
      }
  
@@ -93,6 +111,18 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
 +
 +    void pressEnter() { pressKey(KEY_RETURN); }
 +
++    /// A left click at rDocPos (document coordinates), as with the mouse.
++    void click(const Point& rDocPos)
++    {
++        SwEditWin& rEditWin = wrtShell().GetView().GetEditWin();
++        const MouseEvent aClick(rEditWin.LogicToPixel(rDocPos), 1, MouseEventModifiers::SIMPLECLICK,
++                                MOUSE_LEFT, 0);
++        vcl::Window& rWindow = rEditWin; // the handlers are public in vcl::Window
++        rWindow.MouseButtonDown(aClick);
++        rWindow.MouseButtonUp(aClick);
++        Scheduler::ProcessEventsToIdle();
++    }
++
 +    /// Paragraph (from 1) of the text cursor, which must be in the text, not on an object.
 +    sal_Int32 cursorParagraph()
 +    {
@@ -127,7 +157,7 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
      }
  };
  
-@@ -88,15 +146,15 @@
+@@ -88,15 +158,15 @@
      pressEnter();
      // the picture stays where it was
      CPPUNIT_ASSERT_EQUAL(1, getShapes());
@@ -145,7 +175,7 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
      CPPUNIT_ASSERT_EQUAL(1, getShapes());
      CPPUNIT_ASSERT_EQUAL(3, getParagraphs());
      insertPicture(aURL);
-@@ -104,8 +162,108 @@
+@@ -104,8 +174,135 @@
      pressEnter();
      emulateTyping(u"Line 3");
      CPPUNIT_ASSERT_EQUAL(4, getParagraphs());
@@ -233,6 +263,33 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
 +    CPPUNIT_ASSERT_EQUAL(sal_Int32(0), cursorOffset());
 +}
 +
++CPPUNIT_TEST_FIXTURE(HstInlinePictureEnterTest, testClickBelowWidePicture)
++{
++    // a picture as wide as the text area, alone in the last paragraph: a click on the empty page
++    // below it puts the cursor after it (it selected the picture, so no click reached that place)
++    createSwDoc();
++    utl::TempFileNamed aFile(u"hstpicture", true, u".png");
++    const OUString aURL = writePicture(aFile, Size(3000, 1200));
++
++    insertPicture(aURL);
++    const SwRect aPicture(wrtShell().GetAnyCurRect(CurRectType::FlyEmbedded));
++    CPPUNIT_ASSERT(!aPicture.IsEmpty());
++    pressKey(KEY_HOME);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(0), cursorOffset());
++
++    click(Point(aPicture.Center().X(), aPicture.Bottom() + 1000));
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), cursorParagraph());
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), cursorOffset());
++    pressEnter();
++    CPPUNIT_ASSERT_EQUAL(2, getParagraphs());
++    CPPUNIT_ASSERT_EQUAL(1, picturesInParagraph(1));
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), cursorParagraph());
++
++    // a click on the picture still selects it
++    click(aPicture.Center());
++    CPPUNIT_ASSERT_MESSAGE("a click on the picture selects it", wrtShell().IsFrameSelected());
++}
++
 +CPPUNIT_TEST_FIXTURE(HstInlinePictureEnterTest, testFloatingPictureKeepsItsKeys)
 +{
 +    // a picture anchored to the paragraph is not part of the line: the arrows keep moving it
@@ -256,7 +313,7 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
  CPPUNIT_PLUGIN_IMPLEMENT();
 --- a/sw/source/uibase/docvw/edtwin.cxx
 +++ b/sw/source/uibase/docvw/edtwin.cxx
-@@ -222,6 +222,87 @@
+@@ -222,6 +222,114 @@
      return false;
  }
  
@@ -337,6 +394,33 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
 +    rView.AttrChangedNotify(nullptr);
 +    rSh.EnterStdMode();
 +    rSh.SetSelection(SwPaM(aPos));
++    // the key may go on through the shortcuts of the view, which run with the shells at that time:
++    // switch to the text shell now instead of when the deferred switch comes
++    if (!rView.GetViewFrame().GetDispatcher()->IsLocked())
++        rView.SelectShell();
++    return true;
++}
++
++/// A click that set the text cursor into a picture anchored as character although the point is
++/// outside the picture (below the last line, where the line is the picture) puts the cursor right
++/// after the picture, or right before it for a point beside its left half. False when the cursor
++/// is not in such a picture or the point is on it (a click on a picture selects it).
++bool lcl_hstClickBesideInlinePicture(SwWrtShell& rSh, const Point& rDocPos)
++{
++    const SwFrameFormat* pFormat = rSh.GetFlyFrameFormat();
++    if (!pFormat || pFormat->GetAnchor().GetAnchorId() != RndStdIds::FLY_AS_CHAR)
++        return false;
++    const SwPosition* pAnchor = pFormat->GetAnchor().GetContentAnchor();
++    if (!pAnchor)
++        return false;
++    const SwRect aPicture(rSh.GetAnyCurRect(CurRectType::FlyEmbedded));
++    if (aPicture.IsEmpty() || aPicture.Contains(rDocPos))
++        return false;
++
++    SwPosition aPos(*pAnchor);
++    if (rDocPos.Y() > aPicture.Bottom() || rDocPos.X() > aPicture.Center().X())
++        aPos.AdjustContent(1); // the picture's character
++    rSh.SetSelection(SwPaM(aPos));
 +    return true;
 +}
 +}
@@ -344,7 +428,7 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
  class SwAnchorMarker
  {
      SdrHdl* m_pHdl;
-@@ -1649,6 +1730,22 @@
+@@ -1649,6 +1757,22 @@
                  return ;
          }
      }
@@ -367,7 +451,7 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
      SelectionType nLclSelectionType;
      //A is converted to 1
      if( rKeyCode.GetFullCode() == (KEY_A | KEY_MOD1 |KEY_SHIFT)
-@@ -1692,7 +1789,7 @@
+@@ -1692,7 +1816,7 @@
                         AutoFormatByInput,
                         NextObject, PrevObject,
                         KeyToView,
@@ -376,7 +460,7 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
                         EnterDrawHandleMode,
                         CheckDocReadOnlyKeys,
                         CheckAutoCorrect, EditFormula,
-@@ -2000,11 +2097,6 @@
+@@ -2000,11 +2124,6 @@
                          const SelectionType nSelectionType = rSh.GetSelectionType();
                          if(nSelectionType & SelectionType::Ole)
                              eKeyState = SwKeyState::LaunchOLEObject;
@@ -388,7 +472,7 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
                          else if(nSelectionType & SelectionType::Frame)
                              eKeyState = SwKeyState::GoIntoFly;
                          else if((nSelectionType & SelectionType::DrawObject) &&
-@@ -2535,27 +2627,6 @@
+@@ -2535,27 +2654,6 @@
              eKeyState = SwKeyState::End;
          }
          break;
@@ -416,3 +500,19 @@ testCursorKeysLeavePicture, testFloatingPictureKeepsItsKeys).
          case SwKeyState::GoIntoDrawing:
          {
              if (SdrMark* pMark = rSh.GetDrawView()->GetMarkedObjectList().GetMark(0))
+@@ -4073,9 +4171,14 @@
+                 if (!bOverURLGrf && !bExecDrawTextLink && !bOnlyText)
+                 {
+                     const SelectionType nSelType = rSh.GetSelectionType();
++                    // HST Office: a click beside or below a picture in the text line, outside it,
++                    // puts the cursor next to it instead of selecting it
++                    if ((nSelType & SelectionType::Graphic)
++                        && lcl_hstClickBesideInlinePicture(rSh, aDocPos))
++                        bCallBase = false;
+                     // Check in general, if an object is selectable at given position.
+                     // Thus, also text fly frames in background become selectable via Ctrl-Click.
+-                    if ( ( nSelType & SelectionType::Ole ||
++                    else if ( ( nSelType & SelectionType::Ole ||
+                          nSelType & SelectionType::Graphic ||
+                          rSh.IsObjSelectable( aDocPos ) ) && !lcl_urlOverBackground( rSh, aDocPos ) )
+                     {
