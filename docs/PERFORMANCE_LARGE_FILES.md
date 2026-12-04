@@ -55,8 +55,9 @@ phương số dòng. Bộ nhớ đệm của LibreOffice cho việc này (`ScSor
 
 | Bản vá | Việc làm |
 |---|---|
-| `hst-calc-xlsx-recalc-progress.patch` | Hiện tiến trình "đang tính lại" và để cửa sổ vẽ lại trong lúc tính |
+| `hst-calc-xlsx-recalc-progress.patch` | Hiện tiến trình "đang tính lại" và để cửa sổ vẽ lại trong lúc tính: nhóm công thức đa luồng được tính theo khúc khoảng 500 ms, giữa hai khúc luồng chính cập nhật thanh tiến trình và xử lý sự kiện. Trong một khúc các luồng lấy dòng theo từng khối nhỏ từ một bộ đếm chung và thôi lấy khi hết giờ, nên không luồng nào ngồi chờ luồng chậm nhất (chia cố định mỗi luồng một phần dòng làm mở chậm hơn một nửa) |
 | `hst-calc-open-recalc-speed.patch` | SUMIF, AVERAGEIF, COUNTIF, COUNTIFS, SUMIFS… của một nhóm công thức tính đa luồng lấy các dòng khớp từ một chỉ mục của cột tiêu chí (`sc/source/core/hst/hstequalmatchindex.cxx`) thay vì quét cột cho từng công thức |
+| `hst-calc-open-recalc-match-index.patch` | `MATCH(x; vùng; 0)`, VLOOKUP, XLOOKUP, XMATCH khớp chính xác lấy dòng từ cùng chỉ mục đó thay vì quét vùng tra cho từng công thức. MATCH không bao giờ được tính đa luồng, nên ngoài lúc tính nhóm đa luồng chỉ mục còn sống trong lúc `ScDocument::CalcAll()` (tính lại toàn bộ: lúc mở tệp không có kết quả lưu sẵn, Ctrl+Shift+F9) |
 
 Chỉ mục chỉ **đề xuất** dòng (mọi ô có thể bằng tiêu chí); từng dòng đề xuất vẫn do chính `ScQueryCellIteratorDirect`
 quyết định trên vùng một dòng, và các dòng được trả theo đúng thứ tự phép quét, nên kết quả không thể khác phép quét.
@@ -64,6 +65,17 @@ Chỉ phục vụ một tiêu chí "bằng" (số, hoặc chữ khớp cả ô, 
 256 dòng và nhóm từ 10 công thức; mọi trường hợp khác quét như cũ. Chỉ mục chỉ tồn tại trong lúc một nhóm công thức
 đang được tính đa luồng (các ô nhóm đọc khi đó đã tính xong và không đổi), không giữ qua lần sửa nào nên không có việc
 làm mất hiệu lực. Công thức tính không đa luồng (ô lẻ, tắt đa luồng) quét như cũ.
+
+Tra cứu khớp chính xác (`hst-calc-open-recalc-match-index.patch`) dùng cùng nguyên tắc: chỉ mục đề xuất các dòng có
+thể chứa ô bằng giá trị cần tìm theo thứ tự tăng dần, rồi chính `lcl_LookupQuery` (hàm tra cứu gốc, cùng tham số)
+quyết định từng dòng trên vùng một dòng; dòng đầu tiên nó nhận là dòng phép quét cả vùng tìm thấy đầu tiên. Không
+phục vụ (quét như cũ): giá trị tìm có ký tự đại diện/regex khi tài liệu bật chúng, tuỳ chọn "tiêu chí tìm phải khớp
+cả ô" tắt, chuỗi rỗng, khớp gần đúng và tìm nhị phân, tìm từ cuối, HLOOKUP, mảng, công thức volatile. Trong
+`CalcAll()` mỗi ô công thức được tính đúng một lần, lần lượt, và không gì khác sửa ô, nên vùng không còn ô công thức
+chưa tính thì giữ nguyên nội dung; vùng còn ô chưa tính không được lập chỉ mục (thử lại sau 64, 128… lần tra). Mọi
+chỉ mục bị xoá khi `CalcAll()` bắt đầu và kết thúc, khi một lượt tính nhóm đa luồng bắt đầu hoặc kết thúc, và khi
+một vùng đã được tra báo thay đổi (`ScLookupCache::Notify`). Không dùng khi tài liệu bật lặp tham chiếu vòng, và
+không dùng ngoài `CalcAll()`: tính lại sau khi sửa ô vẫn quét như cũ.
 
 Số đo (máy chủ Linux 32 luồng, `soffice --headless --convert-to csv`, tệp `fheavy-nocache.xlsx` 5,7 MB/75 000 dòng:
 SUMIF và COUNTIFS cả cột, INDEX/MATCH, VLOOKUP sang trang khác, SUMPRODUCT 3 000 dòng; không có kết quả lưu sẵn):
@@ -79,12 +91,35 @@ SUMIF và COUNTIFS cả cột, INDEX/MATCH, VLOOKUP sang trang khác, SUMPRODUCT
 Kết quả xuất CSV (giá trị thô) của mọi ô giống hệt bản trước bản vá và giống LibreOffice gốc 26.8.3, trên tệp mẫu và
 trên một tệp kiểm 4 000 dòng trộn chữ hoa/thường, số, số dạng chữ, lỗi, ô trống, tiêu chí có ký tự đại diện và toán tử.
 
-Còn lại sau bản vá (chưa sửa): INDEX/MATCH khớp chính xác không tính đa luồng và mỗi công thức quét vùng tra
-(75 000 công thức trên 5 000 dòng: khoảng 17 s một luồng); COUNTIFS trên N dòng vẫn cộng một mảng N phần tử cho từng
-công thức; tiêu chí rỗng trên cả cột (`$A:$A`) duyệt đủ 1 048 576 dòng cho từng công thức.
+Thêm `hst-calc-open-recalc-match-index.patch` (cùng máy, cùng tệp; "chỉ SUMIF" = rc + `hst-calc-open-recalc-speed.patch`):
 
-Kiểm thử: `CppunitTest_sc_ucalc_parallelism` (`testHstEqualMatchIndexSameAsScan`),
-`tests/unit/test_calc_open_recalc_speed_patch.py`.
+| Phép đo | rc 1.0.5 | Chỉ chỉ mục SUMIF/COUNTIFS | Thêm chỉ mục tra cứu |
+|---|---|---|---|
+| Cả tệp, `--convert-to csv`, 32 luồng | 93–112 s | 29,4 / 29,7 s, 178 s CPU | 17,5 / 17,5 s, 150–157 s CPU |
+| Chỉ cột INDEX/MATCH | – | 16,1 s | 5,5 s |
+| Chỉ cột VLOOKUP (đa luồng) | – | 4,9–7,2 s, 19–29 s CPU | 5,0–5,7 s, 6,3–7,2 s CPU |
+| Mở bằng giao diện, 32 luồng, tới lúc tiêu đề có tên tệp | 114 s | 28,3 / 33,0 s | 18,3 / 18,4 s (có thanh tiến trình) |
+| Mở bằng giao diện, giới hạn 4 lõi | 292 s | 48,5 s | 30,2 / 33,1 s (có thanh tiến trình) |
+
+Chi phí của thanh tiến trình (cùng một bản build, `HST_LOAD_RECALC_TICK_MS=off` là tính như không có bản vá tiến
+trình): với nhịp 200 ms, mở bằng giao diện lâu hơn khoảng 5 % (4 lõi: 36,5 s so với 34,8 s, trung bình 3 lần mỗi
+bên; 32 luồng: 19,9 s so với 18,6 s, 5 lần mỗi bên, máy có tải khác). Mỗi lần phục vụ cửa sổ phải dừng các luồng,
+gộp và dựng lại ngữ cảnh của chúng, nên nhịp mặc định là 500 ms. `HST_LOAD_RECALC_TICK_MS=<ms>` đổi nhịp để đo.
+
+Kết quả mọi ô (xuất CSV giá trị thô) của bản có cả ba bản vá giống hệt rc trên tệp mẫu, trên tệp kiểm 4 000 dòng ở
+trên và trên tệp kiểm tra cứu `edge-lookup.xlsx` (3 trang, 2 500 câu hỏi × 16–18 công thức trên 3 000 khoá trùng
+lặp: chữ hoa/thường, "a"/"A", số 1 và chuỗi "1", TRUE/FALSE, ô `#N/A` và `#DIV/0!`, ô trống, chuỗi rỗng, ký tự đại
+diện, khớp một phần, khoá là công thức chưa tính; MATCH, INDEX/MATCH, VLOOKUP, XLOOKUP, XMATCH và các dạng không
+dùng chỉ mục).
+
+Còn lại (chưa sửa): SUMPRODUCT mảng (3 000 công thức × 75 000 dòng: phần lớn thời gian còn lại, nhất là trên máy 4
+lõi); COUNTIFS trên N dòng vẫn cộng một mảng N phần tử cho từng công thức; tiêu chí rỗng trên cả cột (`$A:$A`) duyệt
+đủ 1 048 576 dòng cho từng công thức; tra cứu khớp chính xác ngoài lúc tính lại toàn bộ (sau khi sửa ô) vẫn quét.
+
+Kiểm thử: `CppunitTest_sc_ucalc_parallelism` (`testHstEqualMatchIndexSameAsScan`,
+`testHstEqualLookupIndexSameAsScan`), `CppunitTest_sc_parallelism` (`testHstLoadRecalcChunksKeepResults`),
+`tests/unit/test_calc_open_recalc_speed_patch.py`, `tests/unit/test_calc_open_recalc_match_index_patch.py`,
+`tests/unit/test_calc_xlsx_recalc_progress_patch.py`.
 
 ## Kiểm thử các bản vá 1.0.2
 

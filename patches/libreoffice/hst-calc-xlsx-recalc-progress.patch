@@ -9,14 +9,14 @@ empty (black in the dark appearance) and Windows marked it "Not responding". The
 - sc/inc/hstloadrecalcprogress.hxx, sc/source/core/tool/hstloadrecalcprogress.cxx: sc::LoadRecalcProgress, alive
   around the load's DoHardRecalc when the load has a status indicator (visible loads; hidden, headless and UNO-bridge
   loads keep the plain calculation), registered for its document on the main thread, one at a time. At most every
-  200 ms it sets the progress bar ("Recalculating formulas…", formula cells done / formula cells) and handles the
+  500 ms it sets the progress bar ("Recalculating formulas…", formula cells done / formula cells) and handles the
   pending events (Application::Reschedule). The first time, every top-level window is locked (TopLevelWindowLocker:
   no input, no closing) until the end, so nothing acts on any document while this one is half calculated. Events are
   never handled while a threaded calculation runs: ScGlobal::bThreadedGroupCalcInProgress is global, and the worker
   threads own the interpreter contexts. Afterwards the bar goes back to "Load document"; a recalculation of 3 s or
   more leaves an information bar (AppendInfoBarWhenReady): "Tệp không có kết quả công thức lưu sẵn nên đã được tính
   lại (X công thức, Y giây). Lưu lại tệp để lần sau mở nhanh hơn."
-- formulacell.cxx: InterpretFormulaGroupThreading calculates the rows of the group(s) in chunks of about 200 ms
+- formulacell.cxx: InterpretFormulaGroupThreading calculates the rows of the group(s) in chunks of about 500 ms
   while the document has a LoadRecalcProgress, with the same per-cell calculation, contexts set up and merged back,
   and post-processing per chunk; the progress is serviced between chunks. A chunk is not a fixed share of rows per
   thread: every chunk would then end with the threads idle until the slowest one is done (measured: 22 of 32
@@ -25,8 +25,10 @@ empty (black in the dark appearance) and Windows marked it "Not responding". The
   chunk ends within one block of its time and a slow thread holds back only its current block. Every row is still
   calculated exactly once; which thread calculates it does not enter any result. Without a LoadRecalcProgress the
   group runs in one piece with the fixed division as before. InterpretTail reports each cell calculated on the main
-  thread. HST_LOAD_RECALC_TICK_MS in the environment overrides the 200 ms, and "off" keeps the plain
-  calculation, to measure what the progress costs.
+  thread. HST_LOAD_RECALC_TICK_MS in the environment overrides the 500 ms, and "off" keeps the plain
+  calculation, to measure what the progress costs: every service of the window stops the threads, merges and sets
+  up their contexts and handles the events. With 200 ms the load of the 5.7 MB sample took about 5 % longer than
+  with "off" (4 cores: 36.5 s against 34.8 s), hence 500 ms.
 - workbookfragment.cxx: the hard recalculation at load runs under a LoadRecalcProgress.
 - strings.hrc, vi sc messages.po: the two texts.
 
@@ -48,7 +50,7 @@ results and watch IsHungAppWindow and the status bar.
      sc/source/core/tool/defaultsoptions \
 --- /dev/null
 +++ b/sc/inc/hstloadrecalcprogress.hxx
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,107 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This Source Code Form is subject to the terms of the Mozilla Public
@@ -101,9 +103,11 @@ results and watch IsHungAppWindow and the status bar.
 +public:
 +    /** @param xIndicator the load's status indicator (may be empty: no progress bar)
 +        @param aTickInterval how often the window is serviced; 0 services it after every chunk and
-+               every 16 cells (tests) */
++               every 16 cells (tests). Every service costs: the threads stop, their contexts are
++               merged and set up again, the events are handled. Measured on a 5.7 MB workbook, 200 ms
++               made the load about 5 % longer than the plain calculation, hence 500 ms. */
 +    LoadRecalcProgress(ScDocument& rDoc, css::uno::Reference<css::task::XStatusIndicator> xIndicator,
-+                       std::chrono::milliseconds aTickInterval = std::chrono::milliseconds(200));
++                       std::chrono::milliseconds aTickInterval = std::chrono::milliseconds(500));
 +    ~LoadRecalcProgress();
 +
 +    LoadRecalcProgress(const LoadRecalcProgress&) = delete;
