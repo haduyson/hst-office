@@ -1,0 +1,602 @@
+HST Office: opening an .xlsx without stored formula results keeps the window painting, shows "Đang tính lại công
+thức…" with the share of formula cells done, and notes afterwards how long the recalculation took.
+
+Such a file (written by accounting software, a web export, openpyxl) is recalculated in full while it loads
+(WorkbookFragment::recalcFormulaCells -> ScDocShell::DoHardRecalc). For a large workbook that takes minutes on a
+4-core PC, and the main thread waited in comphelper::ThreadPool::waitUntilDone the whole time: the window stayed
+empty (black in the dark appearance) and Windows marked it "Not responding". The recalculation itself is unchanged.
+
+- sc/inc/hstloadrecalcprogress.hxx, sc/source/core/tool/hstloadrecalcprogress.cxx: sc::LoadRecalcProgress, alive
+  around the load's DoHardRecalc when the load has a status indicator (visible loads; hidden, headless and UNO-bridge
+  loads keep the plain calculation), registered for its document on the main thread, one at a time. At most every
+  200 ms it sets the progress bar ("Recalculating formulas…", formula cells done / formula cells) and handles the
+  pending events (Application::Reschedule). The first time, every top-level window is locked (TopLevelWindowLocker:
+  no input, no closing) until the end, so nothing acts on any document while this one is half calculated. Events are
+  never handled while a threaded calculation runs: ScGlobal::bThreadedGroupCalcInProgress is global, and the worker
+  threads own the interpreter contexts. Afterwards the bar goes back to "Load document"; a recalculation of 3 s or
+  more leaves an information bar (AppendInfoBarWhenReady): "Tệp không có kết quả công thức lưu sẵn nên đã được tính
+  lại (X công thức, Y giây). Lưu lại tệp để lần sau mở nhanh hơn."
+- formulacell.cxx: InterpretFormulaGroupThreading calculates the rows of the group(s) in chunks while the document
+  has a LoadRecalcProgress (the first chunk a few rows per thread, then about 200 ms each, growing at most fourfold),
+  with the same per-cell calculation, contexts set up and merged back, and post-processing per chunk; the progress is
+  serviced between chunks. Without one, the group runs in one piece as before. InterpretTail reports each cell
+  calculated on the main thread.
+- workbookfragment.cxx: the hard recalculation at load runs under a LoadRecalcProgress.
+- strings.hrc, vi sc messages.po: the two texts.
+
+License: the upstream files remain under their original license (MPL-2.0); the new files are MPL-2.0 like sc.
+Test: CppunitTest_sc_parallelism (testHstLoadRecalcChunksKeepResults: two 20 000-row threaded groups give the same
+results with and without chunks, more than one chunk each, the main thread serviced after every chunk, one progress
+at a time); tests/unit/test_calc_xlsx_recalc_progress_patch.py; on Windows: open a large .xlsx without stored
+results and watch IsHungAppWindow and the status bar.
+---
+--- a/sc/Library_sc.mk
++++ b/sc/Library_sc.mk
+@@ -256,6 +256,7 @@ $(eval $(call gb_Library_add_exception_objects,sc,\
+     sc/source/core/tool/compiler \
+     sc/source/core/tool/consoli  \
+     sc/source/core/tool/dbdata \
++    sc/source/core/tool/hstloadrecalcprogress \
+     sc/source/core/tool/hsttablecolumns \
+     sc/source/core/tool/ddelink \
+     sc/source/core/tool/defaultsoptions \
+--- /dev/null
++++ b/sc/inc/hstloadrecalcprogress.hxx
+@@ -0,0 +1,104 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++
++#pragma once
++
++#include <sal/config.h>
++
++#include <atomic>
++#include <chrono>
++#include <memory>
++
++#include <com/sun/star/task/XStatusIndicator.hpp>
++#include <com/sun/star/uno/Reference.hxx>
++
++#include "scdllapi.h"
++#include "types.hxx"
++
++class ScDocument;
++class TopLevelWindowLocker;
++
++namespace sc
++{
++/** HST Office: keeps the office responsive while a document is recalculated in full during its load.
++
++    An .xlsx without stored formula results is recalculated in full while it loads (WorkbookFragment),
++    which takes minutes for a large workbook on a 4-core PC. The main thread used to wait in the
++    calculation the whole time: the window did not paint and Windows marked it "Not responding".
++
++    While an instance is alive (created on the main thread; one at a time):
++    - the threaded formula groups of the document are calculated in chunks of rows of about one tick
++      interval each (ScFormulaCell::InterpretFormulaGroupThreading);
++    - after each chunk, and after each formula cell calculated on the main thread, CellsDone() lets the
++      main thread handle its pending events (paint, timers) at most once per tick interval. It never
++      does so while a threaded calculation runs: that state is global (ScGlobal), and the worker threads
++      own the interpreter contexts until the chunk ends;
++    - the first time it does, every top-level window is locked (no input, no closing) until the end,
++      so nothing can act on a document while this one is half calculated, and the load progress bar
++      shows "Recalculating formulas…" with the share of formula cells done;
++    - Finished() leaves an information bar on the document when the recalculation took long.
++
++    Results do not change: every formula cell is calculated as before, only the threaded groups are
++    split into consecutive row ranges with the same per-cell calculation. */
++class SC_DLLPUBLIC LoadRecalcProgress
++{
++public:
++    /** @param xIndicator the load's status indicator (may be empty: no progress bar)
++        @param aTickInterval how often the window is serviced; 0 services it after every chunk and
++               every 16 cells (tests) */
++    LoadRecalcProgress(ScDocument& rDoc, css::uno::Reference<css::task::XStatusIndicator> xIndicator,
++                       std::chrono::milliseconds aTickInterval = std::chrono::milliseconds(200));
++    ~LoadRecalcProgress();
++
++    LoadRecalcProgress(const LoadRecalcProgress&) = delete;
++    LoadRecalcProgress& operator=(const LoadRecalcProgress&) = delete;
++
++    /** The progress of rDoc's recalculation, or nullptr (another document, another thread, or
++        while the pending events are handled). Main thread only. */
++    static LoadRecalcProgress* Get(const ScDocument& rDoc);
++
++    /** nCells formula cells were calculated. Main thread, outside a threaded calculation. */
++    void CellsDone(sal_uInt64 nCells);
++
++    /** Rows of the first chunk of a threaded group: groups up to a few rows per thread stay whole. */
++    static SCROW FirstChunkRows(unsigned nThreads, sal_uInt64 nCols);
++    /** Rows of the next chunk after nRows rows took aTook: about one tick interval, at most four
++        times the previous chunk. */
++    SCROW NextChunkRows(SCROW nRows, std::chrono::steady_clock::duration aTook, unsigned nThreads);
++
++    /** The recalculation is over: notes on the document when it took 3 seconds or more. */
++    void Finished();
++
++    sal_uInt64 GetCellsDone() const { return mnCellsDone; }
++    sal_uInt64 GetFormulaCells() const { return mnFormulaCells; }
++    sal_uInt32 GetChunks() const { return mnChunks; }
++    sal_uInt32 GetTicks() const { return mnTicks; }
++
++private:
++    void Tick();
++    void Start();
++    sal_Int32 IndicatorValue() const;
++
++    ScDocument& mrDoc;
++    css::uno::Reference<css::task::XStatusIndicator> mxIndicator;
++    const std::chrono::steady_clock::duration maTickInterval;
++    const std::chrono::steady_clock::time_point maStart;
++    std::chrono::steady_clock::time_point maLastTick;
++    std::unique_ptr<TopLevelWindowLocker> mxLocker;
++    sal_uInt64 mnFormulaCells = 0;
++    sal_uInt64 mnCellsDone = 0;
++    sal_uInt32 mnChunks = 0;
++    sal_uInt32 mnTicks = 0;
++    bool mbRegistered = false;
++    bool mbStarted = false;
++    bool mbInTick = false;
++
++    static std::atomic<LoadRecalcProgress*> s_pActive;
++};
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/inc/strings.hrc
++++ b/sc/inc/strings.hrc
+@@ -496,5 +496,7 @@
+ #define STR_HST_VIEW_NORMAL                         NC_("STR_HST_VIEW_NORMAL", "Normal")
+ #define STR_HST_VIEW_PAGE_LAYOUT                    NC_("STR_HST_VIEW_PAGE_LAYOUT", "Page Layout")
+ #define STR_HST_VIEW_PAGE_BREAK                     NC_("STR_HST_VIEW_PAGE_BREAK", "Page Break Preview")
++#define STR_HST_RECALC_ON_LOAD_PROGRESS             NC_("STR_HST_RECALC_ON_LOAD_PROGRESS", "Recalculating formulas…")
++#define STR_HST_RECALC_ON_LOAD_DONE                 NC_("STR_HST_RECALC_ON_LOAD_DONE", "The file has no saved formula results, so they were recalculated (%1 formulas, %2 seconds). Save the file to open it faster next time.")
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/qa/unit/parallelism.cxx
++++ b/sc/qa/unit/parallelism.cxx
+@@ -12,8 +12,11 @@
+ 
+ #include "helper/qahelper.hxx"
+ 
++#include <docsh.hxx>
+ #include <document.hxx>
++#include <formulacell.hxx>
+ #include <formulagroup.hxx>
++#include <hstloadrecalcprogress.hxx>
+ 
+ #include <officecfg/Office/Calc.hxx>
+ #include <unotools/syslocaleoptions.hxx>
+@@ -126,6 +129,71 @@ CPPUNIT_TEST_FIXTURE(ScParallelismTest, testTdf167636)
+     CPPUNIT_ASSERT_DOUBLES_EQUAL(420.0, pDoc->GetValue(3, 6, 0), 1e-10);
+ }
+ 
++// HST Office: a full recalculation during a load (sc::LoadRecalcProgress) calculates the threaded
++// groups in chunks of rows and services the main thread between them; the results are those of the
++// plain recalculation.
++CPPUNIT_TEST_FIXTURE(ScParallelismTest, testHstLoadRecalcChunksKeepResults)
++{
++    createScDoc();
++    ScDocument* pDoc = getScDoc();
++    ScDocShell* pDocSh = getScDocShell();
++    constexpr SCROW nRows = 20000;
++
++    pDoc->SetAutoCalc(false);
++    for (SCROW nRow = 0; nRow < nRows; ++nRow)
++    {
++        const OUString aRow = OUString::number(nRow + 1);
++        pDoc->SetValue(0, nRow, 0, nRow + 1);
++        pDoc->SetString(1, nRow, 0, "=A" + aRow + "*2+SUM($A$1:$A$100)");
++        pDoc->SetString(2, nRow, 0, "=B" + aRow + "-A" + aRow);
++    }
++    pDoc->SetAutoCalc(true);
++    const ScFormulaCell* pTop = pDoc->GetFormulaCell(ScAddress(1, 0, 0));
++    CPPUNIT_ASSERT(pTop);
++    CPPUNIT_ASSERT(pTop->GetCellGroup());
++    CPPUNIT_ASSERT_EQUAL(nRows, pTop->GetCellGroup()->mnLength);
++
++    pDocSh->DoHardRecalc();
++    std::vector<double> aPlain;
++    for (SCROW nRow = 0; nRow < nRows; ++nRow)
++    {
++        aPlain.push_back(pDoc->GetValue(1, nRow, 0));
++        aPlain.push_back(pDoc->GetValue(2, nRow, 0));
++    }
++
++    {
++        // a zero tick interval services the main thread after every chunk
++        sc::LoadRecalcProgress aProgress(*pDoc, {}, std::chrono::milliseconds(0));
++        CPPUNIT_ASSERT(sc::LoadRecalcProgress::Get(*pDoc) == &aProgress);
++        {
++            // one at a time: a second one stays inactive
++            sc::LoadRecalcProgress aNested(*pDoc, {}, std::chrono::milliseconds(0));
++            CPPUNIT_ASSERT(sc::LoadRecalcProgress::Get(*pDoc) == &aProgress);
++        }
++        CPPUNIT_ASSERT(sc::LoadRecalcProgress::Get(*pDoc) == &aProgress);
++
++        pDocSh->DoHardRecalc();
++        aProgress.Finished();
++
++        // both columns were calculated in the threads, in more than one chunk each
++        CPPUNIT_ASSERT_MESSAGE(OString::number(aProgress.GetChunks()).getStr(),
++                               aProgress.GetChunks() >= 4);
++        CPPUNIT_ASSERT(aProgress.GetTicks() >= aProgress.GetChunks());
++        CPPUNIT_ASSERT_EQUAL(sal_uInt64(2 * nRows), aProgress.GetFormulaCells());
++        CPPUNIT_ASSERT(aProgress.GetCellsDone() >= sal_uInt64(2 * nRows));
++    }
++    CPPUNIT_ASSERT(!sc::LoadRecalcProgress::Get(*pDoc));
++
++    for (SCROW nRow = 0; nRow < nRows; ++nRow)
++    {
++        const double fB = (nRow + 1) * 2.0 + 5050.0;
++        CPPUNIT_ASSERT_EQUAL(fB, aPlain[2 * nRow]);
++        CPPUNIT_ASSERT_EQUAL(aPlain[2 * nRow], pDoc->GetValue(1, nRow, 0));
++        CPPUNIT_ASSERT_EQUAL(aPlain[2 * nRow + 1], pDoc->GetValue(2, nRow, 0));
++        CPPUNIT_ASSERT_EQUAL(fB - (nRow + 1), pDoc->GetValue(2, nRow, 0));
++    }
++}
++
+ CPPUNIT_PLUGIN_IMPLEMENT();
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab cinoptions=b1,g0,N-s cinkeys+=0=break: */
+--- a/sc/source/core/data/formulacell.cxx
++++ b/sc/source/core/data/formulacell.cxx
+@@ -43,6 +43,7 @@
+ #include <dbdata.hxx>
+ #include <patattr.hxx>
+ #include <progress.hxx>
++#include <hstloadrecalcprogress.hxx>
+ #include <scmatrix.hxx>
+ #include <rechead.hxx>
+ #include <scitems.hxx>
+@@ -74,6 +75,8 @@
+ #include <opencl/openclwrapper.hxx>
+ #endif
+ 
++#include <algorithm>
++#include <chrono>
+ #include <memory>
+ #include <map>
+ 
+@@ -2474,6 +2477,14 @@ void ScFormulaCell::InterpretTail( ScInterpreterContext& rContext, ScInterpretTa
+     }
+ 
+     pCode->ClearRecalcModeMustAfterImport();
++
++    // HST Office: a full recalculation during a document's load keeps the window serviced
++    // (sc::LoadRecalcProgress); the threaded chunks count their own cells.
++    if (!rDocument.IsThreadedGroupCalcInProgress())
++    {
++        if (sc::LoadRecalcProgress* pLoadProgress = sc::LoadRecalcProgress::Get(rDocument))
++            pLoadProgress->CellsDone(1);
++    }
+ }
+ 
+ void ScFormulaCell::HandleStuffAfterParallelCalculation(ScInterpreter* pInterpreter)
+@@ -5255,6 +5266,9 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+             (void)bRedoEntryCheckSucceeded;
+         }
+ 
++        // Calculates the rows nFromOffset..nToOffset of the group(s) in the threads.
++        auto aCalculateRows = [&](SCROW nFromOffset, SCROW nToOffset)
++        {
+         std::vector<std::unique_ptr<ScInterpreter>> aInterpreters(nThreadCount);
+         {
+             assert(!rDocument.IsThreadedGroupCalcInProgress());
+@@ -5282,7 +5296,7 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+                 context->pInterpreter = aInterpreters[i].get();
+                 rDocument.SetupContextFromNonThreadedContext(*context, i);
+                 rThreadPool.pushTask(std::make_unique<Executor>(aTag, i, nThreadCount, &rDocument, context, mxGroup->mpTopCell->aPos,
+-                                                                nColStart, nColEnd, nStartOffset, nEndOffset));
++                                                                nColStart, nColEnd, nFromOffset, nToOffset));
+             }
+ 
+             SAL_INFO("sc.threaded", "Waiting for threads to finish work");
+@@ -5311,11 +5325,35 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+         }
+ 
+         ScAddress aStartPos(mxGroup->mpTopCell->aPos);
+-        SCROW nSpanLen = nEndOffset - nStartOffset + 1;
+-        aStartPos.SetRow(aStartPos.Row() + nStartOffset);
++        SCROW nSpanLen = nToOffset - nFromOffset + 1;
++        aStartPos.SetRow(aStartPos.Row() + nFromOffset);
+         // Reuse one of the previously allocated interpreter objects here.
+         rDocument.HandleStuffAfterParallelCalculation(nColStart, nColEnd, aStartPos.Row(), nSpanLen,
+                                                        aStartPos.Tab(), aInterpreters[0].get());
++        };
++
++        // HST Office: during a full recalculation at load (sc::LoadRecalcProgress), the rows are
++        // calculated in chunks of about one tick interval, and the main thread services the window
++        // between them, when no threaded calculation is in progress. The cells and their
++        // calculation are the same; only the row ranges handed to the threads are smaller.
++        sc::LoadRecalcProgress* pLoadProgress = sc::LoadRecalcProgress::Get(rDocument);
++        if (!pLoadProgress)
++            aCalculateRows(nStartOffset, nEndOffset);
++        else
++        {
++            const sal_uInt64 nCols = nColEnd - nColStart + 1;
++            SCROW nChunkRows = sc::LoadRecalcProgress::FirstChunkRows(nThreadCount, nCols);
++            for (SCROW nFrom = nStartOffset; nFrom <= nEndOffset;)
++            {
++                const SCROW nTo = std::min<SCROW>(nEndOffset, nFrom + std::max<SCROW>(nChunkRows, 1) - 1);
++                const auto aChunkStart = std::chrono::steady_clock::now();
++                aCalculateRows(nFrom, nTo);
++                const auto aTook = std::chrono::steady_clock::now() - aChunkStart;
++                nChunkRows = pLoadProgress->NextChunkRows(nTo - nFrom + 1, aTook, nThreadCount);
++                pLoadProgress->CellsDone(sal_uInt64(nTo - nFrom + 1) * nCols);
++                nFrom = nTo + 1;
++            }
++        }
+ 
+         return true;
+     }
+--- /dev/null
++++ b/sc/source/core/tool/hstloadrecalcprogress.cxx
+@@ -0,0 +1,208 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++
++#include <hstloadrecalcprogress.hxx>
++
++#include <algorithm>
++
++#include <comphelper/scopeguard.hxx>
++#include <comphelper/diagnose_ex.hxx>
++#include <sfx2/infobar.hxx>
++#include <sfx2/objsh.hxx>
++#include <unotools/localedatawrapper.hxx>
++#include <vcl/locktoplevels.hxx>
++#include <vcl/svapp.hxx>
++
++#include <dociter.hxx>
++#include <document.hxx>
++#include <global.hxx>
++#include <globstr.hrc>
++#include <scresid.hxx>
++#include <strings.hrc>
++
++namespace sc
++{
++namespace
++{
++/// The range the load progress bar was started with (oox::ProgressBar).
++constexpr sal_Int32 INDICATOR_RANGE = 1000000;
++/// A recalculation that took this long leaves a note on the document.
++constexpr std::chrono::seconds NOTE_AFTER(3);
++/// Pending events are handled in at most this many passes per tick.
++constexpr int RESCHEDULE_PASSES = 4;
++
++sal_uInt64 CountFormulaCells(ScDocument& rDoc)
++{
++    const SCTAB nTabCount = rDoc.GetTableCount();
++    if (nTabCount <= 0)
++        return 0;
++    sal_uInt64 nCount = 0;
++    ScCellIterator aIter(rDoc, ScRange(0, 0, 0, rDoc.MaxCol(), rDoc.MaxRow(), nTabCount - 1));
++    for (bool bHas = aIter.first(); bHas; bHas = aIter.next())
++    {
++        if (aIter.getType() == CELLTYPE_FORMULA)
++            ++nCount;
++    }
++    return nCount;
++}
++}
++
++std::atomic<LoadRecalcProgress*> LoadRecalcProgress::s_pActive(nullptr);
++
++LoadRecalcProgress::LoadRecalcProgress(ScDocument& rDoc,
++                                       css::uno::Reference<css::task::XStatusIndicator> xIndicator,
++                                       std::chrono::milliseconds aTickInterval)
++    : mrDoc(rDoc)
++    , mxIndicator(std::move(xIndicator))
++    , maTickInterval(aTickInterval)
++    , maStart(std::chrono::steady_clock::now())
++    , maLastTick(maStart)
++{
++    // Events are only handled on the main thread; a load on another thread (a UNO bridge) and a
++    // load nested in the event handling of another recalculation keep the plain calculation.
++    LoadRecalcProgress* pNone = nullptr;
++    if (Application::IsMainThread() && s_pActive.compare_exchange_strong(pNone, this))
++        mbRegistered = true;
++}
++
++LoadRecalcProgress::~LoadRecalcProgress()
++{
++    if (mbRegistered)
++        s_pActive.store(nullptr);
++    if (!mbStarted)
++        return;
++    if (mxIndicator.is())
++    {
++        try
++        {
++            // the rest of the load goes on under its own text
++            mxIndicator->start(ScResId(STR_LOAD_DOC), INDICATOR_RANGE);
++            mxIndicator->setValue(INDICATOR_RANGE);
++        }
++        catch (const css::uno::Exception&)
++        {
++            TOOLS_WARN_EXCEPTION("sc.core", "LoadRecalcProgress: restoring the load progress");
++        }
++    }
++    mxLocker->decBusy();
++}
++
++LoadRecalcProgress* LoadRecalcProgress::Get(const ScDocument& rDoc)
++{
++    LoadRecalcProgress* pActive = s_pActive.load(std::memory_order_relaxed);
++    if (pActive && &pActive->mrDoc == &rDoc && !pActive->mbInTick)
++        return pActive;
++    return nullptr;
++}
++
++void LoadRecalcProgress::CellsDone(sal_uInt64 nCells)
++{
++    mnCellsDone += nCells;
++    // one cell at a time: read the clock only every 16 cells
++    if (nCells == 1 && (mnCellsDone % 16) != 0)
++        return;
++    if (std::chrono::steady_clock::now() - maLastTick < maTickInterval)
++        return;
++    Tick();
++}
++
++void LoadRecalcProgress::Tick()
++{
++    mbInTick = true;
++    comphelper::ScopeGuard aGuard([this] {
++        mbInTick = false;
++        // the time spent on the events does not count towards the next tick
++        maLastTick = std::chrono::steady_clock::now();
++    });
++
++    if (!mbStarted)
++        Start();
++    if (mxIndicator.is())
++    {
++        try
++        {
++            mxIndicator->setValue(IndicatorValue());
++        }
++        catch (const css::uno::Exception&)
++        {
++            TOOLS_WARN_EXCEPTION("sc.core", "LoadRecalcProgress: progress value");
++        }
++    }
++    // Paint, timers and other pending events; the locked windows refuse input and closing.
++    for (int i = 0; i < RESCHEDULE_PASSES && Application::Reschedule(true); ++i)
++    {
++    }
++    ++mnTicks;
++}
++
++void LoadRecalcProgress::Start()
++{
++    mbStarted = true;
++    mxLocker = std::make_unique<TopLevelWindowLocker>();
++    mxLocker->incBusy(nullptr);
++    mnFormulaCells = CountFormulaCells(mrDoc);
++    if (!mxIndicator.is())
++        return;
++    try
++    {
++        mxIndicator->start(ScResId(STR_HST_RECALC_ON_LOAD_PROGRESS), INDICATOR_RANGE);
++    }
++    catch (const css::uno::Exception&)
++    {
++        TOOLS_WARN_EXCEPTION("sc.core", "LoadRecalcProgress: progress text");
++    }
++}
++
++sal_Int32 LoadRecalcProgress::IndicatorValue() const
++{
++    if (!mnFormulaCells)
++        return 0;
++    const sal_uInt64 nDone = std::min(mnCellsDone, mnFormulaCells);
++    return static_cast<sal_Int32>(static_cast<double>(nDone) / mnFormulaCells * INDICATOR_RANGE);
++}
++
++SCROW LoadRecalcProgress::FirstChunkRows(unsigned nThreads, sal_uInt64 nCols)
++{
++    const sal_uInt64 nCells = std::max<sal_uInt64>(sal_uInt64(nThreads) * 64, 1024);
++    return static_cast<SCROW>(std::max<sal_uInt64>(1, nCells / std::max<sal_uInt64>(nCols, 1)));
++}
++
++SCROW LoadRecalcProgress::NextChunkRows(SCROW nRows, std::chrono::steady_clock::duration aTook,
++                                        unsigned nThreads)
++{
++    ++mnChunks;
++    const double fTarget = static_cast<double>(
++        std::max<std::chrono::steady_clock::duration>(maTickInterval, std::chrono::milliseconds(10))
++            .count());
++    const double fTook = std::max(static_cast<double>(aTook.count()), 1.0);
++    const double fRows = static_cast<double>(std::max<SCROW>(nRows, 1));
++    const double fMin = static_cast<double>(std::max(nThreads, 1u));
++    const double fNext = std::clamp(fRows * fTarget / fTook, fMin, std::max(fRows * 4, fMin));
++    return static_cast<SCROW>(std::min(fNext, static_cast<double>(mrDoc.MaxRow() + 1)));
++}
++
++void LoadRecalcProgress::Finished()
++{
++    const auto aTook = std::chrono::steady_clock::now() - maStart;
++    if (!mbStarted || aTook < NOTE_AFTER)
++        return;
++    SfxObjectShell* pShell = mrDoc.GetDocumentShell();
++    if (!pShell)
++        return;
++    const sal_Int64 nSeconds
++        = std::chrono::duration_cast<std::chrono::milliseconds>(aTook).count() / 1000;
++    const OUString aMessage
++        = ScResId(STR_HST_RECALC_ON_LOAD_DONE)
++              .replaceFirst("%1", ScGlobal::getLocaleData().getNum(
++                                      static_cast<sal_Int64>(mnFormulaCells), 0))
++              .replaceFirst("%2", OUString::number(nSeconds));
++    pShell->AppendInfoBarWhenReady(u"hst-recalc-on-load"_ustr, OUString(), aMessage,
++                                   InfobarType::INFO, true);
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/source/filter/oox/workbookfragment.cxx
++++ b/sc/source/filter/oox/workbookfragment.cxx
+@@ -17,6 +17,7 @@
+  *   the License at http://www.apache.org/licenses/LICENSE-2.0 .
+  */
+ 
++#include <optional>
+ #include <utility>
+ #include <workbookfragment.hxx>
+ 
+@@ -55,6 +56,7 @@
+ #include <document.hxx>
+ #include <drwlayer.hxx>
+ #include <docsh.hxx>
++#include <hstloadrecalcprogress.hxx>
+ #include <calcconfig.hxx>
+ #include <globstr.hrc>
+ #include <scresid.hxx>
+@@ -708,7 +710,18 @@ void WorkbookFragment::recalcFormulaCells()
+     }
+ 
+     if (bHardRecalc)
++    {
++        // HST Office: in a visible load, the progress bar names the recalculation, the window
++        // keeps painting while it runs, and the document notes afterwards when it took long.
++        std::optional<sc::LoadRecalcProgress> oProgress;
++        if (const css::uno::Reference<css::task::XStatusIndicator>& xIndicator
++            = getBaseFilter().getStatusIndicator();
++            xIndicator.is())
++            oProgress.emplace(rDoc, xIndicator);
+         rDocSh.DoHardRecalc();
++        if (oProgress)
++            oProgress->Finished();
++    }
+     else
+     {
+         getDocImport().broadcastRecalcAfterImport();
+--- a/translations/source/vi/sc/messages.po
++++ b/translations/source/vi/sc/messages.po
+@@ -40882,3 +40882,15 @@ msgstr ""
+ msgctxt "TabbedCalc|btnViewHstReadOnlyDoc"
+ msgid "Read-Only"
+ msgstr "Chỉ đọc"
++
++#. hstRcl1
++#: sc/inc/strings.hrc
++msgctxt "STR_HST_RECALC_ON_LOAD_PROGRESS"
++msgid "Recalculating formulas…"
++msgstr "Đang tính lại công thức…"
++
++#. hstRcl2
++#: sc/inc/strings.hrc
++msgctxt "STR_HST_RECALC_ON_LOAD_DONE"
++msgid "The file has no saved formula results, so they were recalculated (%1 formulas, %2 seconds). Save the file to open it faster next time."
++msgstr "Tệp không có kết quả công thức lưu sẵn nên đã được tính lại (%1 công thức, %2 giây). Lưu lại tệp để lần sau mở nhanh hơn."
