@@ -46,6 +46,11 @@ def set_footer_centre(style, text):
     style.RightPageFooterContent = content
 
 
+def footer_centre(style):
+    content = style.RightPageFooterContent  # the text object needs its content object alive
+    return content.CenterText.getString()
+
+
 def pdf_text(office, doc, path, page_numbers=None):
     """The text of the PDF export of doc; page_numbers: the PDF options' "Print page numbers" when changed."""
     values = {"FilterName": "calc_pdf_Export"}
@@ -84,7 +89,7 @@ def ribbon_switch(office, out):
     set_footer_centre(style, "Người lập: Phòng Kế toán")
     dispatch(office, doc, ".uno:HstPageNumbers")
     text = pdf_text(office, doc, os.path.join(out, "own-footer.pdf"))
-    check(style.FooterIsOn and style.RightPageFooterContent.CenterText.getString() == "Người lập: Phòng Kế toán"
+    check(style.FooterIsOn and footer_centre(style) == "Người lập: Phòng Kế toán"
           and "Phòng Kế toán" in text and PAGE not in text, "a footer the user wrote is shown, not replaced")
     dispatch(office, doc, ".uno:HstPageNumbers")
 
@@ -114,13 +119,13 @@ def pdf_option(office, out):
     doc.setModified(False)
     text = pdf_text(office, doc, os.path.join(out, "option-off.pdf"), page_numbers=False)
     check("Báo cáo quý" not in text and "Dòng 1" in text, "Print page numbers off hides the footer of this export")
-    check(style.FooterIsOn and style.RightPageFooterContent.CenterText.getString() == "Báo cáo quý"
+    check(style.FooterIsOn and footer_centre(style) == "Báo cáo quý"
           and not doc.isModified(), "the footer stays on with its text, the document unmodified")
 
-    # an export that fails (a folder that does not exist) changes nothing either
+    # an export that fails (its folder is a file, so the PDF cannot be written) changes nothing either
     try:
-        pdf_text(office, doc, os.path.join(out, "no-such-folder", "x.pdf"), page_numbers=False)
-        check(False, "the export to a missing folder fails")
+        pdf_text(office, doc, os.path.join(out, "option-off.pdf", "x.pdf"), page_numbers=False)
+        check(False, "the export under a file fails")
     except Exception:  # noqa: BLE001 - IOException through the bridge, or pdftotext on a missing file
         pass
     check(style.FooterIsOn and not doc.isModified(), "after a failed export the document is unchanged")

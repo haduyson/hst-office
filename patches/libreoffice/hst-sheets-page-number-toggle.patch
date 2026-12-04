@@ -17,7 +17,8 @@ switched on from Format > Page Style > Footer > "Footer on". The default does no
   (ScPrintOptions::GetPageNumbers): the page style, the undo stack and the modified state of the document stay as
   they were, whatever happens during the export. A shown footer without content prints "Page N"; one with content
   prints as it is. Without the option (Export Directly as PDF, Print) the page style decides as before.
-- ScDocShell::PageStyleModified invalidates the switch, so the page style dialog and Undo update its check mark.
+- ScDocShell::PageStyleModified invalidates the switch and Header and Footer (disabled while neither is on), so the
+  page style dialog, the switch and Undo keep both up to date.
 - vi: Số trang (button, command, undo), the button's tooltip, In số trang (_N) and its extended tip.
 
 License: these upstream files remain under their original license (MPL-2.0).
@@ -626,11 +627,14 @@ tests/runtime/check-sheets-page-numbers.py on an installed build.
  ScTpPrintItem::ScTpPrintItem( const ScPrintOptions& rOpt ) :
 --- a/sc/source/ui/docshell/docsh4.cxx
 +++ b/sc/source/ui/docshell/docsh4.cxx
-@@ -2165,6 +2165,7 @@ void ScDocShell::PageStyleModified( std::u16string_view rStyleName, bool bApi )
+@@ -2165,6 +2165,10 @@ void ScDocShell::PageStyleModified( std::u16string_view rStyleName, bool bApi )
          pBindings->Invalidate( FID_RESET_PRINTZOOM );
          pBindings->Invalidate( SID_ATTR_PARA_LEFT_TO_RIGHT );
          pBindings->Invalidate( SID_ATTR_PARA_RIGHT_TO_LEFT );
-+        pBindings->Invalidate( SID_HST_PAGE_NUMBERS ); // HST Office: the footer may be on or off now
++        // HST Office: the footer may be on or off now (the Page Numbers switch, and Header and Footer,
++        // which is disabled while neither is on)
++        pBindings->Invalidate( SID_HST_PAGE_NUMBERS );
++        pBindings->Invalidate( SID_HFEDIT );
      }
  }
  
