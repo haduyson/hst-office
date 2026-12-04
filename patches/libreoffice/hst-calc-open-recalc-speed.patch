@@ -232,7 +232,7 @@ tests/unit/test_calc_open_recalc_speed_patch.py.
              {
 --- /dev/null
 +++ b/sc/source/core/hst/hstequalmatchindex.cxx
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,399 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -547,7 +547,7 @@ tests/unit/test_calc_open_recalc_speed_patch.py.
 +}
 +
 +/// The index stays where it is until ClearEqualMatchIndexes(), which no calculating thread overlaps.
-+EqualMatchIndex* getIndex(ScDocument& rDoc, ScInterpreterContext& rContext, SCTAB nTab,
++EqualMatchIndex& getIndex(ScDocument& rDoc, ScInterpreterContext& rContext, SCTAB nTab,
 +                          const ScQueryParam& rParam)
 +{
 +    Registry& rRegistry = getRegistry();
@@ -556,17 +556,14 @@ tests/unit/test_calc_open_recalc_speed_patch.py.
 +        std::shared_lock aGuard(rRegistry.maMutex);
 +        auto it = rRegistry.maIndexes.find(aKey);
 +        if (it != rRegistry.maIndexes.end())
-+            return it->second.get();
++            return *it->second;
 +    }
 +    std::unique_lock aGuard(rRegistry.maMutex);
-+    auto it = rRegistry.maIndexes.find(aKey);
-+    if (it == rRegistry.maIndexes.end())
-+        // Built before it is entered: a failed build leaves nothing behind.
-+        it = rRegistry.maIndexes
-+                 .emplace(aKey, std::make_unique<EqualMatchIndex>(rDoc, rContext, nTab, rParam.nCol1,
-+                                                                  rParam.nRow1, rParam.nRow2, rParam))
-+                 .first;
-+    return it->second.get();
++    auto [it, bInserted] = rRegistry.maIndexes.try_emplace(aKey);
++    if (bInserted)
++        it->second = std::make_unique<EqualMatchIndex>(rDoc, rContext, nTab, rParam.nCol1,
++                                                       rParam.nRow1, rParam.nRow2, rParam);
++    return *it->second;
 +}
 +
 +bool isServed(const ScDocument& rDoc, SCTAB nTab, const ScQueryParam& rParam,
@@ -615,10 +612,10 @@ tests/unit/test_calc_open_recalc_speed_patch.py.
 +{
 +    if (!isServed(rDoc, nTab, rParam, pFormulaCell))
 +        return nullptr;
-+    EqualMatchIndex* pIndex = getIndex(rDoc, rContext, nTab, rParam);
-+    if (!pIndex->isValid())
++    EqualMatchIndex& rIndex = getIndex(rDoc, rContext, nTab, rParam);
++    if (!rIndex.isValid())
 +        return nullptr;
-+    EqualMatchRows xRows = pIndex->find(rDoc, rContext, rParam);
++    EqualMatchRows xRows = rIndex.find(rDoc, rContext, rParam);
 +    if (xRows)
 +        ++g_nQueryCount;
 +    return xRows;
