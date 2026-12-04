@@ -6,7 +6,8 @@ when it is opened. A 5.7 MB workbook of 75 000 rows with SUMIF($A:$A;A2;$F:$F) a
 every row took 93 s to load on 32 cores (1 690 s of CPU) and more than 10 minutes on 4 cores; 91 % of that time was
 those two columns: each formula compared its criterion with all 75 000 cells (ScQueryCellIteratorDirect), 75 000
 times. Upstream's remedy, ScSortedRangeCache, is switched off in the source (CanBeUsedForSorterCache returns false:
-tdf#151958, wrong results for text), so nothing was cached.
+tdf#151958, wrong results for text), so nothing was cached. With this patch the same workbook loads in 30 s
+(205 s of CPU) on the same machine, with every cell of the result identical.
 
 sc/source/core/hst/hstequalmatchindex.cxx (HST-owned, SPDX LicenseRef-HST-Proprietary): the first formula of the
 group that asks builds an index of the criteria column (numeric cells sorted by value, all other cells by the
@@ -20,12 +21,18 @@ rows from it. Exactness is by construction, not by re-implementing the compariso
 - only one "equal to" criterion over one column is served (a number or a text, whole cell, no wildcard or regular
   expression, not matching empty cells); everything else, and ranges under 256 rows or groups under 10 formulas,
   runs the scan as before;
-- an index lives only while the threads of one formula group calculation run (ScFormulaCell::
-  InterpretFormulaGroupThreading drops all of them before and after): in that window the cells the group reads
-  are calculated and cannot change, which the threaded calculation itself relies on. Nothing is kept across
-  edits, so there is no invalidation to get wrong. A range with a cell that still needs interpreting, or that
-  overlaps the group being calculated, is not indexed.
+- the index is used only by the threads of a formula group calculation and lives only as long as that group is
+  calculated (ScFormulaCell::InterpretFormulaGroupThreading drops all indexes before and after): the cells the
+  group reads are then calculated and do not change, which the threaded calculation itself relies on. Nothing is
+  kept across edits, so there is no invalidation to get wrong. A range with a cell that still needs interpreting,
+  or that overlaps the group being calculated, is not indexed.
 Rows proposed for a criterion (32 or more) are remembered per index, for criteria columns of few different values.
+
+With hst-calc-xlsx-recalc-progress.patch (before this one in the series) a group is calculated in chunks during
+a load and the window is serviced between them. The indexes are kept over the chunks of one group: built per chunk,
+an index of a long column would cost more than the chunk (the chunk size adapts to the time a chunk took and
+would collapse). This relies on what that patch relies on: the events handled between two chunks do not change
+the cells of the document that is being loaded. A calculation nested in those events drops the indexes.
 
 Not changed: formulas calculated without threads (single formulas, threading switched off) scan as before.
 
@@ -212,24 +219,28 @@ tests/unit/test_calc_open_recalc_speed_patch.py.
  #include <grouptokenconverter.hxx>
  
  #include <compiler.hxx>
-@@ -5259,6 +5260,9 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
-         {
-             assert(!rDocument.IsThreadedGroupCalcInProgress());
-             rDocument.SetThreadedGroupCalcInProgress(true);
-+            // HST Office: the indexes the SUMIF/COUNTIFS... of this group share live only as long as
-+            // the threads run, while the cells they read cannot change.
-+            sc::hst::ClearEqualMatchIndexes();
+@@ -5332,6 +5333,13 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+                                                        aStartPos.Tab(), aInterpreters[0].get());
+         };
  
-             ScMutationDisable aGuard(rDocument, ScMutationGuardFlags::CORE);
++        // HST Office: the indexes the SUMIF/COUNTIFS... of this group share (sc::hst::FindEqualMatchRows)
++        // live only as long as this group is calculated: the cells it reads are calculated and do not
++        // change. They are used by the threads only and kept over the chunks below, as building one per
++        // chunk would cost more than the chunk; a calculation nested in the events handled between two
++        // chunks drops them, and the next chunk builds them again.
++        sc::hst::ClearEqualMatchIndexes();
++
+         // HST Office: during a full recalculation at load (sc::LoadRecalcProgress), the rows are
+         // calculated in chunks of about one tick interval, and the main thread services the window
+         // between them, when no threaded calculation is in progress. The cells and their
+@@ -5354,6 +5362,7 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+                 nFrom = nTo + 1;
+             }
+         }
++        sc::hst::ClearEqualMatchIndexes();
  
-@@ -5298,6 +5302,7 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
-                 pArray[i]->SetRefCntPolicy(RefCntPolicy::ThreadSafe);
- 
-             rDocument.SetThreadedGroupCalcInProgress(false);
-+            sc::hst::ClearEqualMatchIndexes();
- 
-             for (int i = 0; i < nThreadCount; ++i)
-             {
+         return true;
+     }
 --- /dev/null
 +++ b/sc/source/core/hst/hstequalmatchindex.cxx
 @@ -0,0 +1,399 @@
