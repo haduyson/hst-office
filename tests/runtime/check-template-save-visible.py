@@ -82,10 +82,10 @@ class Run:
     def open_panel(self, doc, page):
         frame = self.focus(doc)
         self.office.dispatch(frame, COMMAND)
-        top = self.wait_top("navnew")
-        click(top, page)
+        click(self.wait_top("navnew"), page)
         time.sleep(1)
-        return top
+        # looked up again: right after another window closed, the first lookup can be that window's
+        return self.wait_top({"navnew": "newlist", "navsaveas": "formatlist"}[page])
 
     def close_panel(self, doc):
         self.office.dispatch(doc.getCurrentController().getFrame(), COMMAND)
@@ -135,7 +135,7 @@ class Run:
                           folder.rstrip("/"), self.template_folder().rstrip("/"))
         self.checks.equal("%s %s: the dialog saves a template" % (app, extension), "mẫu" in file_type.lower(), True)
         field = dialog.getChild("file_name")
-        field.executeAction("SELECT", props(FROM="0", TO="200"))
+        field.executeAction("TYPE", props(KEYCODE="CTRL+A"))  # the proposed name is replaced
         field.executeAction("TYPE", props(KEYCODE="BACKSPACE"))
         field.executeAction("TYPE", props(TEXT=name))
         click(dialog, "open")
@@ -147,9 +147,15 @@ class Run:
         self.checks.equal("%s %s: saved in the user's template folder" % (app, extension), os.path.isfile(saved), True)
         return doc
 
+    @staticmethod
+    def titled(title, name):
+        """The templates service titles an OOXML template (no ODF title) by its file name, extension included."""
+        return title == name or (title.startswith(name + ".") and "." not in title[len(name) + 1:])
+
     def check_listed(self, doc, app, name):
         """In the window the template was saved from: the New page lists it under "Mẫu của tôi"."""
         top, rows = self.new_page_rows(doc)
+        rows = [(name if self.titled(title, name) else title, group) for title, group in rows]
         self.shot("new-page-after-" + name.replace(" ", "-"))
         self.checks.equal("%s: New page lists %r under %s" % (app, name, MY_TEMPLATES), (name, MY_TEMPLATES) in rows, True)
         mine = [i for i, row in enumerate(rows) if row[1] == MY_TEMPLATES]
@@ -204,7 +210,8 @@ class Run:
         rows = dialog.getChild("tree_list")
         titles = [state(rows.getChild(str(i)))["Text"].split("\t")[0] for i in range(int(state(rows)["Children"]))]
         for name in names:
-            self.checks.equal("Templates dialog: %r under %s" % (name, MY_TEMPLATES), name in titles, True)
+            self.checks.equal("Templates dialog: %r under %s" % (name, MY_TEMPLATES),
+                              any(self.titled(title, name) for title in titles), True)
         click(dialog, "close")
 
     def run(self):
