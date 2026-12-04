@@ -48,3 +48,22 @@ chưa xong); tệp 10 MB từ 190 s xuống 61 s.
 Kiểm thử: `tests/unit/test_large_file_open_patches.py`, `tests/unit/test_large_file_open_harness.py`; các
 CppunitTest `sc_subsequent_filters_test5` (`testXlsxSharedFormulaCachedResults`) và `sc_ucalc`
 (`testCellAttributeRegistryManyFormats`) nằm trong chính bản vá.
+
+## Văn bản `.docx` rất dài: số trang đo được (bản 1.0.4)
+
+Đo với MSI 1.0.4 phát hành (bung bằng `msiexec /a`, không cài) trên các máy Windows thử nghiệm, mỗi cỡ một lần, tệp
+tổng hợp A4, Times New Roman 13 pt. "Mở" là lúc `loadComponentFromURL` trả về; "dàn trang xong" là lúc `PageCount`
+trả về sau khi cửa sổ rảnh. Ghi chú phát hành chỉ dùng các số chữ thuần, dạng khuyến nghị thận trọng; không hứa số
+trang tối đa cho tài liệu có bảng hay ảnh.
+
+| Loại | Trang | Mở | Dàn trang xong | RAM đỉnh | Chuỗi "Not responding" dài nhất |
+|---|---|---|---|---|---|
+| Chữ thuần | 4 931 | 4,5 s | 102 s | 445 MB | 5,6 s |
+| Chữ thuần | 19 721 | 11,6 s | 159 s | 874 MB | 5,5 s |
+| Chữ thuần | 69 006 | 27–30 s | 573–601 s (hai máy) | 1,46–1,70 GB | 5,8 s |
+| Hỗn hợp (tiêu đề, mục lục, bảng, ảnh nhỏ, số trang) | 5 019 | 27,7 s | 152 s | 656 MB | 5,6 s |
+| Hỗn hợp | ~20 000 | 109 s | chưa xong sau 19 phút | 1,42 GB | 5,4 s |
+| Hỗn hợp | ~70 000 | 367–376 s | chưa xong sau 30 phút | 2,77 GB | 5,9 s |
+
+Chưa rõ vì sao tài liệu hỗn hợp dàn trang chậm hơn nhiều lần, và chưa chứng minh đánh số trang đúng sau trang 65 535.
+Tệp thử sinh bằng script, không phải tài liệu thật; số đo là ảnh chụp tại bản 1.0.4, đo lại khi đổi mã dàn trang.
