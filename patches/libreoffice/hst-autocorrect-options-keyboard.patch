@@ -94,14 +94,15 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
  
  /// Covers sw/source/core/doc/ fixes.
  class SwCoreDocTest : public SwModelTestBase
-@@ -1744,6 +1747,132 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoCorrectOptionsButtonOnlyForNewLis
+@@ -1744,6 +1747,142 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoCorrectOptionsButtonOnlyForNewLis
      ErrorRegistry::Reset();
  }
  
 +namespace
 +{
 +/// Works the AutoCorrect Options menu from the keyboard as a user does: once the menu is open (it opens from the main
-+/// loop), its keys go to it. A menu that the keys leave open is closed and reported, so a test never hangs.
++/// loop) and the events queued with its opening have run, its keys go to it. A menu that the keys leave open is
++/// closed and reported, so a test never hangs.
 +class HstMenuKeyboard
 +{
 +    std::vector<sal_uInt16> m_aKeys;
@@ -111,6 +112,7 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
 +
 +public:
 +    bool m_bMenuSeen = false;
++    bool m_bFirstHighlighted = false;
 +    bool m_bLeftOpen = false;
 +    explicit HstMenuKeyboard(std::vector<sal_uInt16> aKeys)
 +        : m_aKeys(std::move(aKeys))
@@ -128,7 +130,14 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
 +            Application::PostUserEvent(LINK(this, HstMenuKeyboard, KeysHdl));
 +        return;
 +    }
-+    m_bMenuSeen = true;
++    if (!m_bMenuSeen)
++    {
++        // a user's key comes after what the menu queued when it opened (its first item highlighted)
++        m_bMenuSeen = true;
++        Application::PostUserEvent(LINK(this, HstMenuKeyboard, KeysHdl));
++        return;
++    }
++    m_bFirstHighlighted = pMenu->IsHighlighted(0);
 +    VclPtr<vcl::Window> pWindow(pMenu->GetWindow());
 +    for (sal_uInt16 nKey : m_aKeys)
 +        pWindow->KeyInput(KeyEvent(0, vcl::KeyCode(nKey)));
@@ -177,6 +186,7 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
 +    // Then the menu was open on its first item, "Undo Automatic Numbering", which ran: the typed text is back without a list,
 +    // the button is gone and nothing is selected
 +    CPPUNIT_ASSERT_MESSAGE("Alt+Shift+F10 did not open the menu", aKeyboard.m_bMenuSeen);
++    CPPUNIT_ASSERT_MESSAGE("the menu did not open on its first item", aKeyboard.m_bFirstHighlighted);
 +    CPPUNIT_ASSERT_MESSAGE("Enter did not run a menu item", !aKeyboard.m_bLeftOpen);
 +    SwTextNode* pFirst = getSwDoc()->GetNodes()[nFirst]->GetTextNode();
 +    CPPUNIT_ASSERT_EQUAL(u"1. abc"_ustr, pFirst->GetText());
