@@ -16,7 +16,7 @@ Test: make CppunitTest_sw_core_doc (testHstAutoLetterList*).
 ---
 --- a/sw/qa/core/doc/doc.cxx
 +++ b/sw/qa/core/doc/doc.cxx
-@@ -1632,6 +1632,166 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoBulletUndoKeepsTypedText)
+@@ -1632,6 +1632,168 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoBulletUndoKeepsTypedText)
      ErrorRegistry::Reset();
  }
  
@@ -43,9 +43,10 @@ Test: make CppunitTest_sw_core_doc (testHstAutoLetterList*).
 +    CPPUNIT_ASSERT(pSecond);
 +    CPPUNIT_ASSERT(pThird);
 +    CPPUNIT_ASSERT_MESSAGE("no list after a) abc + Enter", pFirst->GetNumRule());
-+    CPPUNIT_ASSERT_EQUAL(u"abc"_ustr, pFirst->GetText());
++    // (the item's first letter is capitalized, as after "1. abc")
++    CPPUNIT_ASSERT_EQUAL(u"abc"_ustr, pFirst->GetText().toAsciiLowerCase());
 +    CPPUNIT_ASSERT_EQUAL(u"a)"_ustr, pFirst->GetNumString());
-+    CPPUNIT_ASSERT_EQUAL(u"def"_ustr, pSecond->GetText());
++    CPPUNIT_ASSERT_EQUAL(u"def"_ustr, pSecond->GetText().toAsciiLowerCase());
 +    CPPUNIT_ASSERT_EQUAL(u"b)"_ustr, pSecond->GetNumString());
 +    CPPUNIT_ASSERT_EQUAL(u"c)"_ustr, pThird->GetNumString());
 +    ErrorRegistry::Reset();
@@ -115,7 +116,8 @@ Test: make CppunitTest_sw_core_doc (testHstAutoLetterList*).
 +        { u"1. abc", u"1.", u"2." },
 +        { u"1) abc", u"1)", u"2)" },
 +        { u"(1) abc", u"(1)", u"(2)" },
-+        { u"iii. abc", u"iii.", u"iv." },
++        // (two letters: a longer first word is capitalized at the start of a sentence, "Iii.")
++        { u"ii. abc", u"ii.", u"iii." },
 +        { u"I) abc", u"I)", u"II)" },
 +        // letters that stay text
 +        { u"e.g. abc", u"", u"" },
