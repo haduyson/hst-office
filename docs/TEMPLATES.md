@@ -225,14 +225,20 @@ Khi nhập, chỉ những thay đổi sau được thực hiện, mỗi tệp gh
 của người soạn, như 27 trang ẩn của B16-TS và trang “Sheet1” của D15-TS, B10-TS), xóa tên vùng không công thức nào dùng
 (hàng trăm tên trỏ tới tệp trên máy người soạn hoặc `#REF!`), bỏ 80 công thức của B09-TS mà tệp gốc đã lỗi `#REF!` (để ô
 trống, giữ định dạng; các ô này nằm ngoài vùng in), xóa ghi chú và chú thích nếu có; trong Văn bản, bỏ liên kết tới trang không thuộc `*.gov.vn` (giữ chữ) và
-các dấu trang `tvpllink_*` sót lại khi người soạn chép văn bản luật từ một trang thương mại (Mẫu 01-ĐĐ, TK3-TS). Chiều cao hàng của bảng tính được
+các dấu trang `tvpllink_*` sót lại khi người soạn chép văn bản luật từ một trang thương mại (Mẫu 01-ĐĐ, TK3-TS). Văn bản
+cũng bỏ các đoạn trống nằm ngay trước một đoạn bắt đầu trang mới: chúng không in gì, chỉ tràn sang trang sau khi trang
+trên đã đầy. TK1-TS gốc kết thúc trang 1 bằng bảng, rồi một đoạn trống và đoạn chỉ chứa ngắt trang của Word; Word xếp vừa
+trang 1 (4 trang), HST xếp bảng cao hơn một chút nên hai đoạn này thành trang 2 trắng (5 trang). Bỏ chúng không đổi chữ
+nào; trình kiểm từ chối Văn bản có đoạn trống ngay trước ngắt trang. Chiều cao hàng của bảng tính được
 cố định đúng như tệp gốc hiển thị (hàng “tự động” của Excel bị LibreOffice tính lại khi mở ODF, làm bảng B01-TS,
 B06-TS, C69-HD co lại); hàng không tự giãn khi gõ dài, chỉnh bằng Định dạng → Hàng → Chiều cao tối ưu. Các trang tính
 ban hành không có đầu trang, chân trang (tệp gốc không có `&A`, không có số trang) và giữ đúng như vậy; kiểu trang
 “Default” mà LibreOffice tự thêm khi nhập (đầu trang tên trang tính, chân trang “Trang N”, áp cho mọi trang tính người
 dùng thêm vào) được tắt đầu trang và chân trang như bảng tính mới của HST Sheets, nên PDF và bản in không hiện tên trang
 tính; trình kiểm từ chối mẫu Bảng tính có kiểu trang “Default” in đầu/chân trang hoặc trang tính in tên trang tính. [official.py](../scripts/templates/official.py) đóng gói lại:
-siêu dữ liệu mới (tiêu đề “`<Ký hiệu> – <tên chính thức>`”, người tạo “Bảo hiểm xã hội Việt Nam”, `Nguồn`, `Ký hiệu`,
+ngôn ngữ của chữ Latinh là tiếng Việt (vi-VN) ở mọi chỗ có đặt ngôn ngữ, kể cả kiểu đoạn/ô mặc định (tệp gốc mang tiếng
+Anh, Bồ Đào Nha (Bra-xin) ở TK1-TS, Afrikaans, Hà Lan, Thụy Điển hoặc “không ngôn ngữ” nên kiểm chính tả gạch đỏ chữ
+Việt; ngôn ngữ châu Á và CTL không áp cho chữ Việt nên giữ nguyên; trình kiểm từ chối ngôn ngữ khác), siêu dữ liệu mới (tiêu đề “`<Ký hiệu> – <tên chính thức>`”, người tạo “Bảo hiểm xã hội Việt Nam”, `Nguồn`, `Ký hiệu`,
 `License`), bỏ tên người tạo/sửa, công ty, máy in, cấu hình giao diện; ảnh thu nhỏ do HST Office kết xuất từ chính tệp.
 
 Danh mục khai báo ở `catalog.json`: `officialGroups` (thư mục, ứng dụng, tên nhóm) và `official` (mỗi mẫu: `group`,
