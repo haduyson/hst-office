@@ -44,7 +44,8 @@ ADDED = {"writer": {"org.hst.office.vi:ChemFormula": 1, **FORMULAS, **AI, **WRIT
          "draw": {"org.hst.office.vi:ChemFormula": 1, **FORMULAS, **AI}}
 MENU_ITEMS = ("GtkMenuItem", "GtkCheckMenuItem", "GtkRadioMenuItem")
 # later patches of the series that change the design of the ribbons' .ui files, newest last
-LATER_PATCHES = ("hst-sheets-developer-views.patch", "hst-autocorrect-ribbon-switch.patch")
+LATER_PATCHES = ("hst-sheets-developer-views.patch", "hst-autocorrect-ribbon-switch.patch",
+                 "hst-draw-new-page-label.patch")
 
 
 def ui_sections(patch, names):
