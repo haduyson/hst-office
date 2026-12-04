@@ -9,15 +9,17 @@ empty (black in the dark appearance) and Windows marked it "Not responding". The
 - sc/inc/hstloadrecalcprogress.hxx, sc/source/core/tool/hstloadrecalcprogress.cxx: sc::LoadRecalcProgress, alive
   around the load's DoHardRecalc when the load has a status indicator (visible loads; hidden, headless and UNO-bridge
   loads keep the plain calculation), registered for its document on the main thread, one at a time. At most every
-  200 ms it sets the progress bar ("Recalculating formulas…", formula cells done / formula cells) and handles the
-  pending events (Application::Reschedule). The first time, every top-level window is locked (TopLevelWindowLocker:
-  no input, no closing) until the end, so nothing acts on any document while this one is half calculated. Events are
-  never handled while a threaded calculation runs: ScGlobal::bThreadedGroupCalcInProgress is global, and the worker
+  200 ms (in threaded groups after each chunk of about a second) it sets the progress bar ("Recalculating
+  formulas…", formula cells done / formula cells) and handles the pending events (Application::Reschedule). The
+  first time, every top-level window is locked (TopLevelWindowLocker: no input, no closing) until the end, so
+  nothing acts on any document while this one is half calculated. Events are never handled while a threaded
+  calculation runs: ScGlobal::bThreadedGroupCalcInProgress is global, and the worker
   threads own the interpreter contexts. Afterwards the bar goes back to "Load document"; a recalculation of 3 s or
   more leaves an information bar (AppendInfoBarWhenReady): "Tệp không có kết quả công thức lưu sẵn nên đã được tính
   lại (X công thức, Y giây). Lưu lại tệp để lần sau mở nhanh hơn."
 - formulacell.cxx: InterpretFormulaGroupThreading calculates the rows of the group(s) in chunks while the document
-  has a LoadRecalcProgress (the first chunk a few rows per thread, then about 200 ms each, growing at most fourfold),
+  has a LoadRecalcProgress (the first chunk a few rows per thread, then about 1 s each, growing at most fourfold:
+  a chunk ends with its slowest thread, so shorter chunks left a third of the threads idle on a loaded machine),
   with the same per-cell calculation, contexts set up and merged back, and post-processing per chunk; the progress is
   serviced between chunks. Without one, the group runs in one piece as before. InterpretTail reports each cell
   calculated on the main thread.
@@ -42,7 +44,7 @@ results and watch IsHungAppWindow and the status bar.
      sc/source/core/tool/defaultsoptions \
 --- /dev/null
 +++ b/sc/inc/hstloadrecalcprogress.hxx
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,106 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This Source Code Form is subject to the terms of the Mozilla Public
@@ -76,8 +78,10 @@ results and watch IsHungAppWindow and the status bar.
 +    calculation the whole time: the window did not paint and Windows marked it "Not responding".
 +
 +    While an instance is alive (created on the main thread; one at a time):
-+    - the threaded formula groups of the document are calculated in chunks of rows of about one tick
-+      interval each (ScFormulaCell::InterpretFormulaGroupThreading);
++    - the threaded formula groups of the document are calculated in chunks of rows of about five tick
++      intervals each (ScFormulaCell::InterpretFormulaGroupThreading): every chunk ends when its slowest
++      thread does, so short chunks leave the other threads idle more often (a thread that lost its
++      core to another program for a time slice holds the whole chunk up);
 +    - after each chunk, and after each formula cell calculated on the main thread, CellsDone() lets the
 +      main thread handle its pending events (paint, timers) at most once per tick interval. It never
 +      does so while a threaded calculation runs: that state is global (ScGlobal), and the worker threads
@@ -111,8 +115,8 @@ results and watch IsHungAppWindow and the status bar.
 +
 +    /** Rows of the first chunk of a threaded group: groups up to a few rows per thread stay whole. */
 +    static SCROW FirstChunkRows(unsigned nThreads, sal_uInt64 nCols);
-+    /** Rows of the next chunk after nRows rows took aTook: about one tick interval, at most four
-+        times the previous chunk. */
++    /** Rows of the next chunk after nRows rows took aTook: about five tick intervals (1 s by
++        default, at least 10 ms), at most four times the previous chunk. */
 +    SCROW NextChunkRows(SCROW nRows, std::chrono::steady_clock::duration aTook, unsigned nThreads);
 +
 +    /** The recalculation is over: notes on the document when it took 3 seconds or more. */
@@ -310,8 +314,8 @@ results and watch IsHungAppWindow and the status bar.
 +        };
 +
 +        // HST Office: during a full recalculation at load (sc::LoadRecalcProgress), the rows are
-+        // calculated in chunks of about one tick interval, and the main thread services the window
-+        // between them, when no threaded calculation is in progress. The cells and their
++        // calculated in chunks of about a second, and the main thread services the window between
++        // them, when no threaded calculation is in progress. The cells and their
 +        // calculation are the same; only the row ranges handed to the threads are smaller.
 +        sc::LoadRecalcProgress* pLoadProgress = sc::LoadRecalcProgress::Get(rDocument);
 +        if (!pLoadProgress)
@@ -336,7 +340,7 @@ results and watch IsHungAppWindow and the status bar.
      }
 --- /dev/null
 +++ b/sc/source/core/tool/hstloadrecalcprogress.cxx
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,212 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This Source Code Form is subject to the terms of the Mozilla Public
@@ -372,6 +376,8 @@ results and watch IsHungAppWindow and the status bar.
 +constexpr sal_Int32 INDICATOR_RANGE = 1000000;
 +/// A recalculation that took this long leaves a note on the document.
 +constexpr std::chrono::seconds NOTE_AFTER(3);
++/// A threaded chunk aims at this many tick intervals.
++constexpr int CHUNK_TICKS = 5;
 +/// Pending events are handled in at most this many passes per tick.
 +constexpr int RESCHEDULE_PASSES = 4;
 +
@@ -516,7 +522,8 @@ results and watch IsHungAppWindow and the status bar.
 +{
 +    ++mnChunks;
 +    const double fTarget = static_cast<double>(
-+        std::max<std::chrono::steady_clock::duration>(maTickInterval, std::chrono::milliseconds(10))
++        std::max<std::chrono::steady_clock::duration>(maTickInterval * CHUNK_TICKS,
++                                                      std::chrono::milliseconds(10))
 +            .count());
 +    const double fTook = std::max(static_cast<double>(aTook.count()), 1.0);
 +    const double fRows = static_cast<double>(std::max<SCROW>(nRows, 1));
