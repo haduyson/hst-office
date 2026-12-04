@@ -1,0 +1,350 @@
+HST Office: like Excel, a new workbook prints neither the sheet name at the top of the page nor a footer.
+
+Owner report (1.0.5 rc, Windows): exporting the second sheet to PDF still printed "Trang tính 2"
+at the top of the page. The text came from the default page style every new workbook gets
+(ScStyleSheetPool::CreateStandardStyles): a header with the sheet name field (&A) in the middle and a
+footer "Trang <page number>". Excel prints neither in a new workbook.
+
+- sc stlpool.cxx: the "Default" page style of a new workbook has its header and footer switched off. The
+  header is empty, so switching it on does not bring the sheet name back. The footer keeps
+  "Trang <page number>": Format > Page Style > Footer > "Footer on" (the existing switch, saved with the
+  document, used by printing and every PDF export) prints the page number again.
+- Documents and templates keep the header and footer they were saved with: ODF import resets the page
+  style and applies what the file holds (style:display="false" for an off header), xls/xlsx set
+  HeaderIsOn/FooterIsOn from the file. The "Report" page style is unchanged.
+- Upstream tests that relied on the old default: testTdf120190 (the page now holds the two cell lines
+  only), testExportFitToPage_Tdf103516 (switches the header and footer on to keep the page geometry its
+  page counts were measured with), uitests tdf144940/tdf142763 (switch the header/footer on first).
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: CppunitTest_sc_pdf_export testHstNewWorkbookPrintsNoSheetName testHstSavedHeaderFooterKept
+---
+diff --git a/sc/qa/extras/scpdfexport.cxx b/sc/qa/extras/scpdfexport.cxx
+index b3ddc1e..084f47e 100644
+--- a/sc/qa/extras/scpdfexport.cxx
++++ b/sc/qa/extras/scpdfexport.cxx
+@@ -14,8 +14,14 @@
+ #include <test/unoapi_test.hxx>
+ 
+ #include <com/sun/star/frame/XStorable.hpp>
++#include <com/sun/star/lang/XMultiServiceFactory.hpp>
+ #include <com/sun/star/lang/XComponent.hpp>
++#include <com/sun/star/sheet/XHeaderFooterContent.hpp>
+ #include <com/sun/star/sheet/XSpreadsheet.hpp>
++#include <com/sun/star/sheet/XSpreadsheetView.hpp>
++#include <com/sun/star/style/XStyleFamiliesSupplier.hpp>
++#include <com/sun/star/text/XText.hpp>
++#include <com/sun/star/text/XTextContent.hpp>
+ #include <com/sun/star/table/XCellRange.hpp>
+ #include <com/sun/star/view/XSelectionSupplier.hpp>
+ #include <comphelper/propertysequence.hxx>
+@@ -36,6 +42,8 @@
+ #include <vcl/filter/pdfdocument.hxx>
+ #include <tools/zcodec.hxx>
+ #include <o3tl/string_view.hxx>
++#include <rtl/ustrbuf.hxx>
++#include <tools/stream.hxx>
+ 
+ using namespace css::lang;
+ using namespace ::com::sun::star;
+@@ -310,6 +318,18 @@ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testExportFitToPage_Tdf103516)
+                 rDoc.SetValue(ScAddress(c, r, 0), (r + 1) * (c + 1));
+     }
+ 
++    // The page counts below were measured with a header and a footer (the defaults before HST Office
++    // turned them off in a new workbook): keep that geometry
++    {
++        uno::Reference<style::XStyleFamiliesSupplier> xFamilies(xDoc, UNO_QUERY_THROW);
++        uno::Reference<container::XNameAccess> xStyles(
++            xFamilies->getStyleFamilies()->getByName(u"PageStyles"_ustr), UNO_QUERY_THROW);
++        uno::Reference<beans::XPropertySet> xStyle(xStyles->getByName(u"Default"_ustr),
++                                                   UNO_QUERY_THROW);
++        xStyle->setPropertyValue(u"HeaderIsOn"_ustr, uno::Any(true));
++        xStyle->setPropertyValue(u"FooterIsOn"_ustr, uno::Any(true));
++    }
++
+     // A1:G50: 2-page export
+     {
+         ScRange range1(0, 0, 0, 6, 49, 0);
+@@ -775,32 +795,156 @@ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testTdf120190)
+     CPPUNIT_ASSERT(pPdfPage);
+     std::unique_ptr<vcl::pdf::PDFiumTextPage> pTextPage = pPdfPage->getTextPage();
+ 
++    // HST Office: a new workbook prints neither the sheet name header nor the page number footer
+     int nPageObjectCount = pPdfPage->getObjectCount();
+-    CPPUNIT_ASSERT_EQUAL(5, nPageObjectCount);
++    CPPUNIT_ASSERT_EQUAL(2, nPageObjectCount);
+ 
+     std::unique_ptr<vcl::pdf::PDFiumPageObject> pPageObject1 = pPdfPage->getObject(0);
+     OUString sText1 = pPageObject1->getText(pTextPage);
+-    CPPUNIT_ASSERT_EQUAL(u"Sheet1"_ustr, sText1);
++
++    // Without the fix in place, this test would have failed with
++    // - Expected: 5
++    // - Actual  : 56
++    CPPUNIT_ASSERT_EQUAL(u"5"_ustr, sText1);
+ 
+     std::unique_ptr<vcl::pdf::PDFiumPageObject> pPageObject2 = pPdfPage->getObject(1);
+     OUString sText2 = pPageObject2->getText(pTextPage);
+-    CPPUNIT_ASSERT_EQUAL(u"Page "_ustr, sText2);
++    CPPUNIT_ASSERT_EQUAL(u"6"_ustr, sText2);
++}
++
++namespace
++{
++// The text of every page of the PDF in rURL, pages separated by a line break
++OUString lcl_pdfText(const OUString& rURL)
++{
++    std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
++    CPPUNIT_ASSERT(pPDFium);
++    SvFileStream aFile(rURL, StreamMode::READ);
++    SvMemoryStream aMemory;
++    aMemory.WriteStream(aFile);
++    std::unique_ptr<vcl::pdf::PDFiumDocument> pPdfDocument
++        = pPDFium->openDocument(aMemory.GetData(), aMemory.GetSize(), OString());
++    CPPUNIT_ASSERT(pPdfDocument);
++    OUStringBuffer aText;
++    for (int nPage = 0; nPage < pPdfDocument->getPageCount(); ++nPage)
++    {
++        std::unique_ptr<vcl::pdf::PDFiumPage> pPage = pPdfDocument->openPage(nPage);
++        CPPUNIT_ASSERT(pPage);
++        std::unique_ptr<vcl::pdf::PDFiumTextPage> pTextPage = pPage->getTextPage();
++        for (int i = 0; i < pTextPage->countChars(); ++i)
++            aText.appendUtf32(pTextPage->getUnicode(i));
++        aText.append(u'\n');
++    }
++    return aText.makeStringAndClear();
++}
+ 
+-    std::unique_ptr<vcl::pdf::PDFiumPageObject> pPageObject3 = pPdfPage->getObject(2);
+-    OUString sText3 = pPageObject3->getText(pTextPage);
+-    CPPUNIT_ASSERT_EQUAL(u"1"_ustr, sText3);
++uno::Reference<beans::XPropertySet> lcl_defaultPageStyle(const uno::Reference<lang::XComponent>& xDoc)
++{
++    uno::Reference<style::XStyleFamiliesSupplier> xFamilies(xDoc, UNO_QUERY_THROW);
++    uno::Reference<container::XNameAccess> xStyles(
++        xFamilies->getStyleFamilies()->getByName(u"PageStyles"_ustr), UNO_QUERY_THROW);
++    return uno::Reference<beans::XPropertySet>(xStyles->getByName(u"Default"_ustr), UNO_QUERY_THROW);
++}
+ 
+-    std::unique_ptr<vcl::pdf::PDFiumPageObject> pPageObject4 = pPdfPage->getObject(3);
+-    OUString sText4 = pPageObject4->getText(pTextPage);
++OUString lcl_centerHeaderText(const uno::Reference<beans::XPropertySet>& xStyle)
++{
++    uno::Reference<sheet::XHeaderFooterContent> xContent(
++        xStyle->getPropertyValue(u"RightPageHeaderContent"_ustr), UNO_QUERY_THROW);
++    return xContent->getCenterText()->getString();
++}
++}
+ 
+-    // Without the fix in place, this test would have failed with
+-    // - Expected: 5
+-    // - Actual  : 56
+-    CPPUNIT_ASSERT_EQUAL(u"5"_ustr, sText4);
++// HST Office, like Excel: printing or exporting a sheet of a new workbook to PDF does not print the
++// sheet name at the top of the page, and the page number footer is off until the user switches it on
++CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testHstNewWorkbookPrintsNoSheetName)
++{
++    loadFromURL(u"private:factory/scalc"_ustr);
++    uno::Reference<sheet::XSpreadsheetDocument> xDoc(mxComponent, UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheets> xSheets(xDoc->getSheets(), UNO_SET_THROW);
++    xSheets->insertNewByName(u"Trang tính 2"_ustr, 1);
++    uno::Reference<container::XIndexAccess> xIndex(xSheets, UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheet> xSheet2(xIndex->getByIndex(1), UNO_QUERY_THROW);
++    xSheet2->getCellByPosition(0, 0)->setFormula(u"Data2"_ustr);
++    uno::Reference<sheet::XSpreadsheetView> xView(
++        uno::Reference<frame::XModel>(mxComponent, UNO_QUERY_THROW)->getCurrentController(),
++        UNO_QUERY_THROW);
++    xView->setActiveSheet(xSheet2);
++
++    // The default page style has neither a header nor a footer, and no sheet name to switch on
++    uno::Reference<beans::XPropertySet> xStyle = lcl_defaultPageStyle(mxComponent);
++    CPPUNIT_ASSERT(!xStyle->getPropertyValue(u"HeaderIsOn"_ustr).get<bool>());
++    CPPUNIT_ASSERT(!xStyle->getPropertyValue(u"FooterIsOn"_ustr).get<bool>());
++    CPPUNIT_ASSERT_EQUAL(OUString(), lcl_centerHeaderText(xStyle));
++
++    auto exportSheet2 = [this]() {
++        uno::Sequence<beans::PropertyValue> aFilterData{ comphelper::makePropertyValue(
++            u"SheetRange"_ustr, u"2"_ustr) };
++        uno::Reference<frame::XStorable> xStorable(mxComponent, UNO_QUERY_THROW);
++        xStorable->storeToURL(
++            maTempFile.GetURL(),
++            { comphelper::makePropertyValue(u"FilterName"_ustr, u"calc_pdf_Export"_ustr),
++              comphelper::makePropertyValue(u"FilterData"_ustr, aFilterData) });
++        return lcl_pdfText(maTempFile.GetURL());
++    };
+ 
+-    std::unique_ptr<vcl::pdf::PDFiumPageObject> pPageObject5 = pPdfPage->getObject(4);
+-    OUString sText5 = pPageObject5->getText(pTextPage);
+-    CPPUNIT_ASSERT_EQUAL(u"6"_ustr, sText5);
++    // Exporting the second sheet prints its data only: before, "Trang tính 2" was the page header
++    // and "Page 1" the footer
++    OUString aText = exportSheet2();
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Data2") >= 0);
++    CPPUNIT_ASSERT_EQUAL_MESSAGE(aText.toUtf8().getStr(), sal_Int32(-1),
++                                 aText.indexOf(u"Trang tính 2"));
++    CPPUNIT_ASSERT_EQUAL_MESSAGE(aText.toUtf8().getStr(), sal_Int32(-1), aText.indexOf(u"Page"));
++
++    // Switching the footer on (Page Style > Footer > Footer on) prints the page number again
++    xStyle->setPropertyValue(u"FooterIsOn"_ustr, uno::Any(true));
++    aText = exportSheet2();
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Page 1") >= 0);
++    CPPUNIT_ASSERT_EQUAL_MESSAGE(aText.toUtf8().getStr(), sal_Int32(-1),
++                                 aText.indexOf(u"Trang tính 2"));
++
++    // and switching the header on does not bring the sheet name back
++    xStyle->setPropertyValue(u"HeaderIsOn"_ustr, uno::Any(true));
++    aText = exportSheet2();
++    CPPUNIT_ASSERT_EQUAL_MESSAGE(aText.toUtf8().getStr(), sal_Int32(-1),
++                                 aText.indexOf(u"Trang tính 2"));
++}
++
++// A header and footer saved in a document are kept: the new default only applies to new workbooks
++CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testHstSavedHeaderFooterKept)
++{
++    // A new workbook keeps "off" through a save and reload
++    loadFromURL(u"private:factory/scalc"_ustr);
++    saveAndReload(TestFilter::ODS);
++    uno::Reference<beans::XPropertySet> xStyle = lcl_defaultPageStyle(mxComponent);
++    CPPUNIT_ASSERT(!xStyle->getPropertyValue(u"HeaderIsOn"_ustr).get<bool>());
++    CPPUNIT_ASSERT(!xStyle->getPropertyValue(u"FooterIsOn"_ustr).get<bool>());
++
++    // A header and footer the user switched on, with the sheet name in the header, stay as saved
++    xStyle->setPropertyValue(u"HeaderIsOn"_ustr, uno::Any(true));
++    xStyle->setPropertyValue(u"FooterIsOn"_ustr, uno::Any(true));
++    uno::Reference<sheet::XHeaderFooterContent> xContent(
++        xStyle->getPropertyValue(u"RightPageHeaderContent"_ustr), UNO_QUERY_THROW);
++    uno::Reference<text::XText> xCenter = xContent->getCenterText();
++    uno::Reference<lang::XMultiServiceFactory> xFactory(mxComponent, UNO_QUERY_THROW);
++    uno::Reference<text::XTextContent> xSheetName(
++        xFactory->createInstance(u"com.sun.star.text.TextField.SheetName"_ustr), UNO_QUERY_THROW);
++    xCenter->insertTextContent(xCenter->getEnd(), xSheetName, false);
++    xStyle->setPropertyValue(u"RightPageHeaderContent"_ustr, uno::Any(xContent));
++    CPPUNIT_ASSERT(!lcl_centerHeaderText(xStyle).isEmpty());
++
++    saveAndReload(TestFilter::ODS);
++    xStyle = lcl_defaultPageStyle(mxComponent);
++    CPPUNIT_ASSERT(xStyle->getPropertyValue(u"HeaderIsOn"_ustr).get<bool>());
++    CPPUNIT_ASSERT(xStyle->getPropertyValue(u"FooterIsOn"_ustr).get<bool>());
++    // (outside a page, the sheet name field shows as "???")
++    CPPUNIT_ASSERT(!lcl_centerHeaderText(xStyle).isEmpty());
++
++    uno::Reference<frame::XStorable> xStorable(mxComponent, UNO_QUERY_THROW);
++    xStorable->storeToURL(maTempFile.GetURL(), { comphelper::makePropertyValue(
++                                                   u"FilterName"_ustr, u"calc_pdf_Export"_ustr) });
++    OUString aText = lcl_pdfText(maTempFile.GetURL());
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Sheet1") >= 0);
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Page 1") >= 0);
+ }
+ 
+ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testTdf84012)
+diff --git a/sc/qa/uitest/calc_tests8/tdf144940_header_footer_enabled_after_file_reload.py b/sc/qa/uitest/calc_tests8/tdf144940_header_footer_enabled_after_file_reload.py
+index 336243e..a06d5af 100644
+--- a/sc/qa/uitest/calc_tests8/tdf144940_header_footer_enabled_after_file_reload.py
++++ b/sc/qa/uitest/calc_tests8/tdf144940_header_footer_enabled_after_file_reload.py
+@@ -32,6 +32,9 @@ class tdf144940(UITestCase):
+                     xCheckSameFP = xDialog.getChild("checkSameFP-header")
+                     xCheckSameLR = xDialog.getChild("checkSameLR-header")
+ 
++                    # HST Office, like Excel: a new workbook has neither a header nor a footer
++                    self.assertEqual("false", get_state_as_dict(xCheckHeaderOn)["Selected"])
++                    xCheckHeaderOn.executeAction("CLICK", tuple())
+                     self.assertEqual("true", get_state_as_dict(xCheckHeaderOn)["Selected"])
+                     self.assertEqual("true", get_state_as_dict(xCheckSameLR)["Selected"])
+                     self.assertEqual("true", get_state_as_dict(xCheckSameFP)["Selected"])
+@@ -40,6 +43,12 @@ class tdf144940(UITestCase):
+ 
+                     self.assertEqual("false", get_state_as_dict(xCheckSameFP)["Selected"])
+ 
++                    select_pos(xTabs, "5")
++                    xCheckFooterOn = xDialog.getChild("checkFooterOn")
++                    self.assertEqual("false", get_state_as_dict(xCheckFooterOn)["Selected"])
++                    xCheckFooterOn.executeAction("CLICK", tuple())
++                    self.assertEqual("true", get_state_as_dict(xCheckFooterOn)["Selected"])
++
+                 with self.ui_test.execute_dialog_through_command(".uno:Save", close_button="open") as xSaveDialog:
+                     xFileName = xSaveDialog.getChild("file_name")
+                     xFileName.executeAction("TYPE", mkPropertyValues({"KEYCODE":"CTRL+A"}))
+diff --git a/sc/qa/uitest/calc_tests9/tdf142763_same_content_on_first_page_option.py b/sc/qa/uitest/calc_tests9/tdf142763_same_content_on_first_page_option.py
+index 0293f2f..8a19d41 100644
+--- a/sc/qa/uitest/calc_tests9/tdf142763_same_content_on_first_page_option.py
++++ b/sc/qa/uitest/calc_tests9/tdf142763_same_content_on_first_page_option.py
+@@ -24,6 +24,7 @@ class Tdf142763(UITestCase):
+                 xTabControl = xPageFormatDialog.getChild("tabcontrol")
+                 select_pos(xTabControl, "4")
+ 
++                # HST Office: a new workbook has no header (and no sheet name in it); switch it on
+                 xHeaderOnBtn = xPageFormatDialog.getChild("checkHeaderOn")
+                 xHeaderOnBtn.executeAction("CLICK", tuple())
+                 xFirstHeaderSameBtn = xPageFormatDialog.getChild("checkSameFP-header")
+@@ -38,7 +39,7 @@ class Tdf142763(UITestCase):
+                     xRightTextWindow.executeAction("TYPE", mkPropertyValues({"TEXT": "header"}))
+ 
+                     self.assertEqual("first", get_state_as_dict(xLeftTextWindow)["Text"])
+-                    self.assertEqual("page | Sheet1", get_state_as_dict(xCenterTextWindow)["Text"])
++                    self.assertEqual("page | ", get_state_as_dict(xCenterTextWindow)["Text"])
+                     self.assertEqual("header", get_state_as_dict(xRightTextWindow)["Text"])
+ 
+     def test_tdf142763_footer(self):
+@@ -51,6 +52,7 @@ class Tdf142763(UITestCase):
+                 xTabControl = xPageFormatDialog.getChild("tabcontrol")
+                 select_pos(xTabControl, "5")
+ 
++                # HST Office: a new workbook has no footer; switch it on (its "Page N" comes back)
+                 xFooterOnBtn = xPageFormatDialog.getChild("checkFooterOn")
+                 xFooterOnBtn.executeAction("CLICK", tuple())
+                 xFirstFooterSameBtn = xPageFormatDialog.getChild("checkSameFP-header")
+@@ -65,7 +67,7 @@ class Tdf142763(UITestCase):
+                     xRightTextWindow.executeAction("TYPE", mkPropertyValues({"TEXT": "footer"}))
+ 
+                     self.assertEqual("first", get_state_as_dict(xLeftTextWindow)["Text"])
+-                    self.assertEqual("page | Sheet1", get_state_as_dict(xCenterTextWindow)["Text"])
++                    self.assertEqual("page | Page 1", get_state_as_dict(xCenterTextWindow)["Text"])
+                     self.assertEqual("footer", get_state_as_dict(xRightTextWindow)["Text"])
+ 
+ # vim: set shiftwidth=4 softtabstop=4 expandtab:
+diff --git a/sc/source/core/data/stlpool.cxx b/sc/source/core/data/stlpool.cxx
+index a193bdb..ae68ef8 100644
+--- a/sc/source/core/data/stlpool.cxx
++++ b/sc/source/core/data/stlpool.cxx
+@@ -28,6 +28,7 @@
+ #include <editeng/editobj.hxx>
+ #include <editeng/flditem.hxx>
+ #include <editeng/fontitem.hxx>
++#include <svl/eitem.hxx>
+ #include <svx/pageitem.hxx>
+ #include <svl/itemset.hxx>
+ #include <svl/zforlist.hxx>
+@@ -323,24 +324,25 @@ void ScStyleSheetPool::CreateStandardStyles()
+     pSheet->SetHelpId( aHelpFile, HID_SC_SHEET_PAGE_STD );
+ 
+     // distance to header/footer for the sheet
++    // HST Office: like Excel, a new workbook prints neither a header nor a footer, so a printout or
++    // PDF of a sheet does not carry the sheet name. The footer keeps its page number: switching the
++    // footer on (Page Style > Footer > Footer on) prints "Page N" again.
+     SvxSetItem aHFSetItem = pSet->Get( ATTR_PAGE_HEADERSET );
++    aHFSetItem.GetItemSet().Put( SfxBoolItem( ATTR_PAGE_ON, false ) );
+     aHFSetItem.SetWhich(ATTR_PAGE_HEADERSET);
+     pSet->Put( aHFSetItem );
+     aHFSetItem.SetWhich(ATTR_PAGE_FOOTERSET);
+     pSet->Put( aHFSetItem );
+ 
+-    // Header:
+-    // [empty][\sheet\][empty]
++    // Header (off):
++    // [empty][empty][empty]: switching it on does not print the sheet name either
+ 
+-    aEdEngine.SetTextCurrentDefaults(OUString());
+-    aEdEngine.QuickInsertField( SvxFieldItem(SvxTableField(), EE_FEATURE_FIELD), ESelection() );
+-    pTxtObj = aEdEngine.CreateTextObject();
+     aHeaderItem.SetLeftArea  ( *pEmptyTxtObj );
+-    aHeaderItem.SetCenterArea( *pTxtObj );
++    aHeaderItem.SetCenterArea( *pEmptyTxtObj );
+     aHeaderItem.SetRightArea ( *pEmptyTxtObj );
+     pSet->Put( aHeaderItem );
+ 
+-    // Footer:
++    // Footer (off):
+     // [empty][Page \STR_PAGE\][empty]
+ 
+     aStr = ScResId( STR_PAGE ) + " ";
