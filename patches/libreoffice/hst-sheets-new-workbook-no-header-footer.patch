@@ -13,14 +13,14 @@ footer "Trang <page number>". Excel prints neither in a new workbook.
   style and applies what the file holds (style:display="false" for an off header), xls/xlsx set
   HeaderIsOn/FooterIsOn from the file. The "Report" page style is unchanged.
 - Upstream tests that relied on the old default: testTdf120190 (the page now holds the two cell lines
-  only), testExportFitToPage_Tdf103516 (switches the header and footer on to keep the page geometry its
+  only), testExportFitToPage_Tdf103516 (switches the old header and footer on to keep the page geometry its
   page counts were measured with), uitests tdf144940/tdf142763 (switch the header/footer on first).
 
 License: these upstream files remain under their original license (MPL-2.0).
 Test: CppunitTest_sc_pdf_export testHstNewWorkbookPrintsNoSheetName testHstSavedHeaderFooterKept
 ---
 diff --git a/sc/qa/extras/scpdfexport.cxx b/sc/qa/extras/scpdfexport.cxx
-index b3ddc1e..084f47e 100644
+index b3ddc1e..97ce46e 100644
 --- a/sc/qa/extras/scpdfexport.cxx
 +++ b/sc/qa/extras/scpdfexport.cxx
 @@ -14,8 +14,14 @@
@@ -47,12 +47,12 @@ index b3ddc1e..084f47e 100644
  
  using namespace css::lang;
  using namespace ::com::sun::star;
-@@ -310,6 +318,18 @@ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testExportFitToPage_Tdf103516)
+@@ -310,6 +318,27 @@ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testExportFitToPage_Tdf103516)
                  rDoc.SetValue(ScAddress(c, r, 0), (r + 1) * (c + 1));
      }
  
-+    // The page counts below were measured with a header and a footer (the defaults before HST Office
-+    // turned them off in a new workbook): keep that geometry
++    // The page counts below were measured with the header "Sheet name" and the footer "Page N" (the
++    // defaults before HST Office turned them off in a new workbook): keep that geometry
 +    {
 +        uno::Reference<style::XStyleFamiliesSupplier> xFamilies(xDoc, UNO_QUERY_THROW);
 +        uno::Reference<container::XNameAccess> xStyles(
@@ -61,12 +61,21 @@ index b3ddc1e..084f47e 100644
 +                                                   UNO_QUERY_THROW);
 +        xStyle->setPropertyValue(u"HeaderIsOn"_ustr, uno::Any(true));
 +        xStyle->setPropertyValue(u"FooterIsOn"_ustr, uno::Any(true));
++        for (const OUString& rName :
++             { u"RightPageHeaderContent"_ustr, u"RightPageFooterContent"_ustr })
++        {
++            uno::Reference<sheet::XHeaderFooterContent> xContent(xStyle->getPropertyValue(rName),
++                                                                 UNO_QUERY_THROW);
++            xContent->getCenterText()->setString(rName.indexOf(u"Header") >= 0 ? u"First Sheet"_ustr
++                                                                                : u"Page 1"_ustr);
++            xStyle->setPropertyValue(rName, uno::Any(xContent));
++        }
 +    }
 +
      // A1:G50: 2-page export
      {
          ScRange range1(0, 0, 0, 6, 49, 0);
-@@ -775,32 +795,156 @@ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testTdf120190)
+@@ -775,32 +804,156 @@ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testTdf120190)
      CPPUNIT_ASSERT(pPdfPage);
      std::unique_ptr<vcl::pdf::PDFiumTextPage> pTextPage = pPdfPage->getTextPage();
  
@@ -218,7 +227,7 @@ index b3ddc1e..084f47e 100644
 +    uno::Reference<lang::XMultiServiceFactory> xFactory(mxComponent, UNO_QUERY_THROW);
 +    uno::Reference<text::XTextContent> xSheetName(
 +        xFactory->createInstance(u"com.sun.star.text.TextField.SheetName"_ustr), UNO_QUERY_THROW);
-+    xCenter->insertTextContent(xCenter->getEnd(), xSheetName, false);
++    xCenter->insertTextContent(xCenter->createTextCursor(), xSheetName, false);
 +    xStyle->setPropertyValue(u"RightPageHeaderContent"_ustr, uno::Any(xContent));
 +    CPPUNIT_ASSERT(!lcl_centerHeaderText(xStyle).isEmpty());
 +
