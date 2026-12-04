@@ -58,6 +58,22 @@ def _settings(raw):
                   b"", raw)
 
 
+OFFICIAL_LINK = re.compile(r"^https://(?:[a-z0-9-]+\.)*gov\.vn(?:/\S*)?$")
+LINK = re.compile(rb'<text:a [^>]*xlink:href="([^"]*)"[^>]*>(.*?)</text:a>', re.S)
+
+
+def _foreign_links(raw):
+    """Writer content.xml with links only to state sites (*.gov.vn): a link elsewhere (the copy of a law on a commercial
+    site in Mẫu 01-ĐĐ) keeps its words, loses the link and the link style; the site's bookmarks go too."""
+    def unlink(match):
+        if OFFICIAL_LINK.match(match.group(1).decode()):
+            return match.group(0)
+        return match.group(2).replace(b'<text:span text:style-name="Internet_20_link">', b"<text:span>")
+
+    raw = re.sub(rb'<text:bookmark(?:-start|-end)? text:name="tvpllink_[^"]*"/>', b"", raw)
+    return LINK.sub(unlink, raw)
+
+
 NAME = re.compile(rb'<table:named-(?:expression|range) table:name="([^"]+)"[^>]*?/>')
 
 
@@ -82,7 +98,7 @@ def _unused_names(raw):
 
 def normalize(raw_path, target, entry, codes):
     """Repackage one converted ODF template reproducibly: new metadata, no printer settings, no UI configuration,
-    no unused defined names, a manifest that lists exactly the members, mimetype first and stored, one ZIP time."""
+    no unused defined names, no links to other than state sites, a manifest that lists exactly the members, mimetype first and stored, one ZIP time."""
     mime = MIME[entry["module"]]
     with ZipFile(raw_path) as archive:
         if archive.read("mimetype").decode() != mime:
@@ -97,6 +113,8 @@ def normalize(raw_path, target, entry, codes):
         parts["settings.xml"] = _settings(parts["settings.xml"])
     if entry["module"] == "sheets":
         parts["content.xml"] = _unused_names(parts["content.xml"])
+    else:
+        parts["content.xml"] = _foreign_links(parts["content.xml"])
     unknown = sorted(n for n in parts if not ALLOWED_MEMBER.match(n))
     if unknown:
         raise ValueError(f"{raw_path}: unexpected members {unknown}")
@@ -157,7 +175,7 @@ def check_official_archive(path, entry):
                         _require(not FORBIDDEN_FORMULA.search(value), "external or broken formula " + value)
                     if key == q("xlink:href"):
                         if item.tag == q("text:a"):
-                            _require(value.startswith("https://") or value.startswith("#"), "link other than https")
+                            _require(OFFICIAL_LINK.match(value) or value.startswith("#"), "link to a site other than *.gov.vn")
                         else:
                             target = value.removeprefix("./")
                             _require(not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", value)

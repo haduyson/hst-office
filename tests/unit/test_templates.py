@@ -240,6 +240,30 @@ class OfficialFormsTest(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValueError):
                 check_official_archive(repack(name, changed), entry)
 
+    def test_links_only_to_state_sites(self):
+        letter = next(e for e in self.forms if e["id"] == "bhxh-mau-01-dd")
+        with ZipFile(BASE / "templates" / letter["source"]) as archive:
+            content = archive.read("content.xml").decode()
+        self.assertNotIn("thuvienphapluat", content)
+        self.assertIn("Luật Bảo hiểm xã hội", content)
+        with ZipFile(BASE / "templates/bhxh/bhxh-mau-so-4.ott") as archive:
+            self.assertIn('xlink:href="https://baohiemxahoi.gov.vn"', archive.read("content.xml").decode())
+        raw, clean = Path(self.temp.name) / "letter.ott", Path(self.temp.name) / "letter-clean.ott"
+        linked = content.replace("Luật Bảo hiểm xã hội", '<text:a xlink:type="simple" xlink:href="https://example.vn/luat">'
+                                 '<text:span text:style-name="Internet_20_link">Luật Bảo hiểm xã hội</text:span></text:a>', 1)
+        with ZipFile(BASE / "templates" / letter["source"]) as original, ZipFile(raw, "w") as out:
+            for info in original.infolist():
+                out.writestr(info, linked.encode() if info.filename == "content.xml" else original.read(info.filename))
+        with self.assertRaises(ValueError):
+            check_official_archive(raw, letter)
+        normalize(raw, clean, letter, "Mẫu 01-ĐĐ")
+        check_official_archive(clean, letter)
+        with ZipFile(clean) as archive:
+            cleaned = archive.read("content.xml").decode()
+        self.assertNotIn("example.vn", cleaned)
+        self.assertNotIn("Internet_20_link", cleaned.split("Luật Bảo hiểm xã hội")[0][-80:])
+        self.assertIn("Luật Bảo hiểm xã hội", cleaned)
+
     def test_normalize_drops_unused_names_printer_and_people(self):
         entry = next(e for e in self.forms if e["module"] == "sheets")
         content = ('<?xml version="1.0" encoding="UTF-8"?><office:document-content office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '

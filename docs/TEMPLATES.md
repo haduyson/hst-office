@@ -224,7 +224,8 @@ không cần LibreOffice khi sinh hay kiểm. Chỉ chạy lại bước nhập 
 Khi nhập, chỉ những thay đổi sau được thực hiện, mỗi tệp ghi lại trong `import-report.json`: xóa trang tính ẩn (bảng nháp
 của người soạn, như 27 trang ẩn của B16-TS và trang “Sheet1” của D15-TS, B10-TS), xóa tên vùng không công thức nào dùng
 (hàng trăm tên trỏ tới tệp trên máy người soạn hoặc `#REF!`), bỏ 80 công thức của B09-TS mà tệp gốc đã lỗi `#REF!` (để ô
-trống, giữ định dạng; các ô này nằm ngoài vùng in), xóa ghi chú và chú thích nếu có. Chiều cao hàng của bảng tính được
+trống, giữ định dạng; các ô này nằm ngoài vùng in), xóa ghi chú và chú thích nếu có; trong Văn bản, bỏ liên kết tới trang không thuộc `*.gov.vn` (giữ chữ) và
+các dấu trang `tvpllink_*` sót lại khi người soạn chép văn bản luật từ một trang thương mại (Mẫu 01-ĐĐ, TK3-TS). Chiều cao hàng của bảng tính được
 cố định đúng như tệp gốc hiển thị (hàng “tự động” của Excel bị LibreOffice tính lại khi mở ODF, làm bảng B01-TS,
 B06-TS, C69-HD co lại); hàng không tự giãn khi gõ dài, chỉnh bằng Định dạng → Hàng → Chiều cao tối ưu. [official.py](../scripts/templates/official.py) đóng gói lại:
 siêu dữ liệu mới (tiêu đề “`<Ký hiệu> – <tên chính thức>`”, người tạo “Bảo hiểm xã hội Việt Nam”, `Nguồn`, `Ký hiệu`,
@@ -244,11 +245,13 @@ rồi theo `nhom_doi_tuong` (Mẫu 01-ĐĐ vào nhóm đơn vị, người tham 
 **Giấy phép, ghi nhận:** nội dung là văn bản hành chính do BHXH Việt Nam ban hành, **không thuộc phần CC BY 4.0** của
 HST và không phải tác phẩm của HASON TECH. Mỗi mẫu ghi `license: LicenseRef-VN-Official-Document` và nguồn trong
 catalog, manifest và thuộc tính tài liệu. Theo Điều 15 Luật Sở hữu trí tuệ, văn bản hành chính không thuộc đối tượng
-bảo hộ quyền tác giả; HST chỉ chuyển định dạng, không sửa nội dung nghiệp vụ, không chứng nhận hiệu lực.
+bảo hộ quyền tác giả; chủ dự án đã xác nhận việc đóng gói (2026-12-04). HST chỉ chuyển định dạng, không sửa nội dung
+nghiệp vụ, không chứng nhận hiệu lực. Nguồn ghi là Quyết định 366/QĐ-BHXH ngày 29/4/2026; số liệu minh họa và nhãn của
+bản ban hành (như “Mẫu B16a-UQ” và các số 3, 1, 6 trong B16-TS) được giữ nguyên.
 
 Bộ kiểm tra (`check_official_archive`) từ chối macro, script, phông nhúng, tệp lạ trong ZIP, liên kết tới tệp khác
 (`table:table-source`, DDE, đường dẫn `file:`/ổ đĩa), công thức gọi WEBSERVICE/DDE/HYPERLINK hoặc lỗi `#REF!`, ảnh liên
-kết ngoài, liên kết văn bản không phải `https`, và siêu dữ liệu có tên người (`dc:creator`, người in, mẫu gốc).
+kết ngoài, liên kết tới trang không thuộc `*.gov.vn`, và siêu dữ liệu có tên người (`dc:creator`, người in, mẫu gốc).
 
 ## Phát hành trong sản phẩm
 
