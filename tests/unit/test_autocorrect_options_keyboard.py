@@ -3,7 +3,7 @@
 """HST Writer: Alt+Shift+F10 opens the menu of the "Tùy chọn tự sửa" button, as in the reference suite.
 
 Reads hst-autocorrect-options-keyboard.patch, the series, the shortcut parity table, the HST extension (Alt+Q words,
-offline help) and docs/SHORTCUTS-MSOFFICE.md. The behaviour (the key keeps the button, Down and Enter undo the list,
+offline help) and docs/SHORTCUTS-MSOFFICE.md. The behaviour (the key keeps the button, Enter on the first item undoes the list,
 Esc keeps it) is run by CppunitTest_sw_core_doc.
 """
 import json
@@ -109,8 +109,11 @@ class AutoCorrectOptionsKeyboardTest(unittest.TestCase):
         self.assertIn('constexpr OUString MENU_COMMAND = u".uno:HstAutoCorrectOptionsMenu"_ustr;', button)
         self.assertIn("vcl::CommandInfoProvider::GetCommandKeyCodeShortcut(MENU_COMMAND", button)
         self.assertIn("Application::PostUserEvent(LINK(this, SwHstAutoCorrectOptionsWin, OpenMenuHdl))", button)
-        self.assertIn("Application::RemoveUserEvent(m_pOpenMenuEvent);", button)
+        self.assertIn("{ &m_pOpenMenuEvent, &m_pHighlightEvent }", button)
+        self.assertIn("Application::RemoveUserEvent(*ppEvent);", button)
         self.assertIn("m_xMenuButton->set_active(true);", button)
+        # opened from the keyboard, the VCL menu starts on its first item, as the GTK one does
+        self.assertIn("pMenu->HighlightItem(nPos);", button)
         self.assertIn("m_pEditWin->GrabFocus();", button)
         # the tooltip of the button names the key
         self.assertIn("vcl::CommandInfoProvider::GetCommandShortcut(MENU_COMMAND", button)
@@ -131,7 +134,7 @@ class AutoCorrectOptionsKeyboardTest(unittest.TestCase):
         qa = added(PATCH, "sw/qa/core/doc/doc.cxx")
         for name in ("testHstAutoCorrectOptionsMenuFromKeyboard", "testHstAutoCorrectOptionsMenuEscape"):
             self.assertIn(f"CPPUNIT_TEST_FIXTURE(SwCoreDocTest, {name})", qa)
-        self.assertIn("HstMenuKeyboard aKeyboard({ KEY_DOWN, KEY_RETURN });", qa)
+        self.assertIn("HstMenuKeyboard aKeyboard({ KEY_RETURN });", qa)
         self.assertIn("vcl::KeyCode aMenuKey(KEY_F10, KEY_SHIFT | KEY_MOD2);", qa)
 
     def test_feature_search_words_at_the_end_of_keywords(self):

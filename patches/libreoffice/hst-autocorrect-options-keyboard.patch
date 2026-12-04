@@ -2,9 +2,11 @@ HST Office: Alt+Shift+F10 opens the menu of the "Tùy chọn tự sửa" (AutoCo
 
 - .uno:HstAutoCorrectOptionsMenu (FN_HST_AUTOCORRECT_OPTIONS_MENU, SwTextShell): opens the menu of the button beside
   the list just made while typing; disabled while no button is shown, so the key does nothing then. The menu opens
-  from the main loop after the shortcut's request, as after a click: Up/Down move, Enter runs the item (Hoàn tác đánh
-  số tự động / Hoàn tác dấu đầu dòng tự động, Ngừng tự động tạo danh sách, Điều khiển tùy chọn tự sửa), Esc closes,
-  and the focus goes back to the text when the menu closes (VCL: when the menu returns; GTK: its toggle signal).
+  from the main loop after the shortcut's request, as after a click, with its first item highlighted as in the
+  reference suite (GTK does that itself; for the VCL menu, Windows, an event run inside the menu's loop highlights
+  Hoàn tác đánh số tự động / Hoàn tác dấu đầu dòng tự động), so Enter undoes the list. Up/Down move, Enter runs the
+  item (also Ngừng tự động tạo danh sách, Điều khiển tùy chọn tự sửa), Esc closes, and the focus goes back to the
+  text when the menu closes (VCL: when the menu returns; GTK: its toggle signal).
 - Writer's shortcuts (TextDocument and GlobalDocument): F10_SHIFT_MOD2 = Alt+Shift+F10 (Option+Shift+F10 on macOS),
   free before in every module and globally. Shift+F10 stays the context menu (VCL turns it into a context menu
   command only without Alt), F10 alone stays the menu bar or the KeyTips (hst-ribbon-keytips-office.patch tests F10
@@ -165,17 +167,17 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
 +    CPPUNIT_ASSERT(pView->GetViewFrame().GetBindings().QueryState(FN_HST_AUTOCORRECT_OPTIONS_MENU, pState)
 +                   != SfxItemState::DISABLED);
 +
-+    // When Alt+Shift+F10 is pressed, then Down and Enter in the menu it opens:
-+    HstMenuKeyboard aKeyboard({ KEY_DOWN, KEY_RETURN });
++    // When Alt+Shift+F10 is pressed, then Enter in the menu it opens (on its first item, as in the reference suite):
++    HstMenuKeyboard aKeyboard({ KEY_RETURN });
 +    rEditWin.KeyInput(KeyEvent(0, aMenuKey));
 +    // the key itself keeps the button: its menu is about that list
 +    CPPUNIT_ASSERT(rEditWin.GetHstAutoCorrectOptions());
 +    Scheduler::ProcessEventsToIdle();
 +
-+    // Then the menu was open, its first item "Undo Automatic Numbering" ran: the typed text is back without a list,
++    // Then the menu was open on its first item, "Undo Automatic Numbering", which ran: the typed text is back without a list,
 +    // the button is gone and nothing is selected
 +    CPPUNIT_ASSERT_MESSAGE("Alt+Shift+F10 did not open the menu", aKeyboard.m_bMenuSeen);
-+    CPPUNIT_ASSERT_MESSAGE("Down and Enter did not run a menu item", !aKeyboard.m_bLeftOpen);
++    CPPUNIT_ASSERT_MESSAGE("Enter did not run a menu item", !aKeyboard.m_bLeftOpen);
 +    SwTextNode* pFirst = getSwDoc()->GetNodes()[nFirst]->GetTextNode();
 +    CPPUNIT_ASSERT_EQUAL(u"1. abc"_ustr, pFirst->GetText());
 +    CPPUNIT_ASSERT(!pFirst->GetNumRule());
@@ -268,7 +270,7 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
  [
 --- a/sw/source/uibase/docvw/HstAutoCorrectOptionsWin.cxx
 +++ b/sw/source/uibase/docvw/HstAutoCorrectOptionsWin.cxx
-@@ -15,12 +15,27 @@
+@@ -15,12 +15,28 @@
  #include <wrtsh.hxx>
  
  #include <sfx2/dispatch.hxx>
@@ -278,6 +280,7 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
  #include <svx/svxids.hrc>
 +#include <vcl/commandinfoprovider.hxx>
 +#include <vcl/keycod.hxx>
++#include <vcl/menu.hxx>
 +#include <vcl/svapp.hxx>
  #include <vcl/weld/Builder.hxx>
  #include <vcl/weld/MenuButton.hxx>
@@ -296,7 +299,7 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
  SwHstAutoCorrectOptionsWin::SwHstAutoCorrectOptionsWin(SwEditWin* pEditWin, bool bBullet,
                                                         size_t nUndoCount)
      : InterimItemWindow(pEditWin, u"modules/swriter/ui/hstautocorrectoptions.ui"_ustr,
-@@ -34,6 +49,11 @@ SwHstAutoCorrectOptionsWin::SwHstAutoCorrectOptionsWin(SwEditWin* pEditWin, bool
+@@ -34,6 +50,11 @@ SwHstAutoCorrectOptionsWin::SwHstAutoCorrectOptionsWin(SwEditWin* pEditWin, bool
      m_xMenuButton->set_item_visible(u"undonumbering"_ustr, !bBullet);
      m_xMenuButton->set_item_visible(u"undobullets"_ustr, bBullet);
      m_xMenuButton->connect_selected(LINK(this, SwHstAutoCorrectOptionsWin, SelectHdl));
@@ -308,19 +311,22 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
      SetSizePixel(GetOptimalSize());
  }
  
-@@ -41,6 +61,11 @@ SwHstAutoCorrectOptionsWin::~SwHstAutoCorrectOptionsWin() { disposeOnce(); }
+@@ -41,6 +62,14 @@ SwHstAutoCorrectOptionsWin::~SwHstAutoCorrectOptionsWin() { disposeOnce(); }
  
  void SwHstAutoCorrectOptionsWin::dispose()
  {
-+    if (m_pOpenMenuEvent)
++    for (ImplSVEvent** ppEvent : { &m_pOpenMenuEvent, &m_pHighlightEvent })
 +    {
-+        Application::RemoveUserEvent(m_pOpenMenuEvent);
-+        m_pOpenMenuEvent = nullptr;
++        if (*ppEvent)
++        {
++            Application::RemoveUserEvent(*ppEvent);
++            *ppEvent = nullptr;
++        }
 +    }
      m_xMenuButton.reset();
      m_pEditWin.reset();
      InterimItemWindow::dispose();
-@@ -83,4 +108,46 @@ void SwHstAutoCorrectOptionsWin::Execute(std::u16string_view rIdent)
+@@ -83,4 +112,63 @@ void SwHstAutoCorrectOptionsWin::Execute(std::u16string_view rIdent)
      pEditWin->GrabFocus();
  }
  
@@ -346,11 +352,28 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
 +    if (!m_pEditWin || !m_xMenuButton || !IsVisible() || m_xMenuButton->get_active())
 +        return;
 +    VclPtr<SwHstAutoCorrectOptionsWin> xThis(this);
++    // opened from the keyboard, the menu starts on its first item as in the reference suite: VCL runs this event
++    // inside the menu's own loop
++    if (!m_pHighlightEvent)
++        m_pHighlightEvent
++            = Application::PostUserEvent(LINK(this, SwHstAutoCorrectOptionsWin, HighlightFirstHdl));
 +    // VCL runs the menu here and returns when it is closed (its toggle signal is blocked meanwhile); GTK shows it
 +    // and returns, and ToggleHdl follows when it closes. Up/Down move, Enter runs an item, Esc closes.
 +    m_xMenuButton->set_active(true);
 +    if (!xThis->isDisposed() && !m_xMenuButton->get_active())
 +        ReturnFocus();
++}
++
++IMPL_LINK_NOARG(SwHstAutoCorrectOptionsWin, HighlightFirstHdl, void*, void)
++{
++    m_pHighlightEvent = nullptr;
++    // the VCL menu of this button, run just now; a GTK menu is native (no VCL popup) and highlights its first item
++    PopupMenu* pMenu = PopupMenu::GetActivePopupMenu();
++    if (!pMenu || !m_xMenuButton || !m_xMenuButton->get_active())
++        return;
++    const sal_uInt16 nPos = pMenu->GetItemPos(pMenu->GetItemId(m_bBullet ? u"undobullets" : u"undonumbering"));
++    if (nPos != MENU_ITEM_NOTFOUND)
++        pMenu->HighlightItem(nPos);
 +}
 +
 +IMPL_LINK_NOARG(SwHstAutoCorrectOptionsWin, ToggleHdl, weld::Toggleable&, void)
@@ -407,26 +430,29 @@ tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py
   * Control AutoCorrect Options (.uno:AutoCorrectDlg).
 + *
 + * Alt+Shift+F10 (.uno:HstAutoCorrectOptionsMenu, Writer's shortcuts) opens that menu from the keyboard while the button
-+ * is shown: SwEditWin keeps the button for that key, the arrow keys, Enter and Esc work the menu, and the focus goes
-+ * back to the text when it closes.
++ * is shown: SwEditWin keeps the button for that key, the menu opens with its first item highlighted (Enter undoes the
++ * list), the arrow keys, Enter and Esc work it, and the focus goes back to the text when it closes.
   */
  class SW_DLLPUBLIC SwHstAutoCorrectOptionsWin final : public InterimItemWindow
  {
-@@ -35,8 +46,13 @@ class SW_DLLPUBLIC SwHstAutoCorrectOptionsWin final : public InterimItemWindow
+@@ -35,8 +46,16 @@ class SW_DLLPUBLIC SwHstAutoCorrectOptionsWin final : public InterimItemWindow
      /// the undo actions when the list was made: the list is the top one while this count stands
      size_t m_nUndoCount;
      bool m_bBullet;
 +    /// the menu opening asked by OpenMenu(), run from the main loop
 +    ImplSVEvent* m_pOpenMenuEvent = nullptr;
++    /// highlights the first item of the menu once VCL runs it (GTK highlights it itself)
++    ImplSVEvent* m_pHighlightEvent = nullptr;
  
      DECL_LINK(SelectHdl, const OUString&, void);
 +    DECL_LINK(ToggleHdl, weld::Toggleable&, void);
 +    DECL_LINK(OpenMenuHdl, void*, void);
++    DECL_LINK(HighlightFirstHdl, void*, void);
 +    void ReturnFocus();
  
  public:
      SwHstAutoCorrectOptionsWin(SwEditWin* pEditWin, bool bBullet, size_t nUndoCount);
-@@ -47,6 +63,12 @@ public:
+@@ -47,6 +66,12 @@ public:
      bool IsBullet() const { return m_bBullet; }
      /// runs a menu item: "undonumbering", "undobullets", "stop" or "options"
      void Execute(std::u16string_view rIdent);
