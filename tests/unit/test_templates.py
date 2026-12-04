@@ -4,6 +4,7 @@
 import copy
 import importlib.util
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -240,6 +241,39 @@ class OfficialFormsTest(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValueError):
                 check_official_archive(repack(name, changed), entry)
 
+    def test_sheets_print_no_sheet_name_or_page_number(self):
+        """The issued sheets have no header or footer; the "Default" page style a sheet added later gets has none
+        either (it held the office's default "<sheet name>" header and "Trang N" footer)."""
+        for entry in (e for e in self.forms if e["module"] == "sheets"):
+            with self.subTest(form=entry["id"]), ZipFile(BASE / "templates" / entry["source"]) as archive:
+                styles = ET.fromstring(archive.read("styles.xml"))
+                masters = {m.get(q("style:name")): m for m in styles.iter(q("style:master-page"))}
+                for part in ("header", "footer"):
+                    element = masters["Default"].find("style:" + part, NS)
+                    self.assertTrue(element is None or element.get(q("style:display")) == "false", part)
+                header = masters["Default"].find("style:header", NS)
+                self.assertTrue(header is None or header.find(".//text:sheet-name", NS) is None)
+        entry = next(e for e in self.forms if e["id"] == "bhxh-d02-lt")
+        source = BASE / "templates" / entry["source"]
+        with ZipFile(source) as archive:
+            styles = archive.read("styles.xml").decode()
+        shown = '<style:header><text:p><text:sheet-name>???</text:sheet-name></text:p></style:header>'
+        default = re.search(r'<style:master-page style:name="Default".*?</style:master-page>', styles, re.S).group(0)
+        issued = re.search(r'<style:master-page style:name="PageStyle_5f_D02-LT".*?</style:master-page>', styles, re.S).group(0)
+        for name, changed in [("Default header", default.replace('<style:header style:display="false"/>', shown)),
+                              ("Default footer", re.sub(r'<style:footer style:display="false"', "<style:footer", default)),
+                              ("issued sheet header", issued.replace('<style:header style:display="false"/>', shown))]:
+            self.assertNotEqual(changed, default if name.startswith("Default") else issued, name)
+            target = Path(self.temp.name) / (slug(name) + ".ots")
+            with ZipFile(source) as original, ZipFile(target, "w") as out:
+                for info in original.infolist():
+                    data = original.read(info.filename)
+                    if info.filename == "styles.xml":
+                        data = styles.replace(default if name.startswith("Default") else issued, changed).encode()
+                    out.writestr(info, data)
+            with self.subTest(name), self.assertRaises(ValueError):
+                check_official_archive(target, entry)
+
     def test_links_only_to_state_sites(self):
         letter = next(e for e in self.forms if e["id"] == "bhxh-mau-01-dd")
         with ZipFile(BASE / "templates" / letter["source"]) as archive:
@@ -278,9 +312,13 @@ class OfficialFormsTest(unittest.TestCase):
                     '<config:config-item config:name="PrinterName" config:type="string">Phong Thu HP</config:config-item>'
                     '<config:config-item config:name="LoadReadonly" config:type="boolean">false</config:config-item>'
                     '</config:config-item-set></office:settings></office:document-settings>')
+        styles = ('<office:document-styles office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+                  'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><office:master-styles>'
+                  '<style:master-page style:name="Default"><style:header style:display="false"/>'
+                  '<style:footer style:display="false"/></style:master-page></office:master-styles></office:document-styles>')
         raw, target = Path(self.temp.name) / "raw.ots", Path(self.temp.name) / "clean.ots"
         package(raw, "application/vnd.oasis.opendocument.spreadsheet-template",
-                {"content.xml": content.encode(), "styles.xml": b"<office:document-styles office:version='1.3' xmlns:office='urn:oasis:names:tc:opendocument:xmlns:office:1.0'/>",
+                {"content.xml": content.encode(), "styles.xml": styles.encode(),
                  "settings.xml": settings.encode(), "meta.xml": b"<x/>", "Configurations2/accelerator/current.xml": b""})
         normalize(raw, target, entry, "X")
         check_official_archive(target, entry)

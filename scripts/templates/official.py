@@ -199,6 +199,33 @@ def check_official_archive(path, entry):
         if "settings.xml" in trees:
             items = {e.get(q("config:name")) for e in trees["settings.xml"].iter(q("config:config-item"))}
             _require(not items & PRINTER_ITEMS, "printer of the converting machine kept")
+        if entry["module"] == "sheets":
+            _check_sheet_page_styles(trees["styles.xml"], trees["content.xml"])
+
+
+HEADER_FOOTER = tuple(q("style:" + k) for k in ("header", "header-left", "header-first",
+                                                "footer", "footer-left", "footer-first"))
+
+
+def _shown(master):
+    """The headers and footers a master page prints (an element without style:display="false")."""
+    return [e for e in master if e.tag in HEADER_FOOTER and e.get(q("style:display")) != "false"]
+
+
+def _check_sheet_page_styles(styles, content):
+    """Like a new HST Sheets workbook (and Excel), the "Default" page style, which every sheet the user adds gets,
+    prints no header or footer; no sheet prints its name at the top or bottom of the page (owner decision for 1.0.5:
+    PDF and print of a form never show the sheet name). An issued form whose own page setup has one needs a decision,
+    not a silent removal."""
+    masters = {m.get(q("style:name")): m for m in styles.iter(q("style:master-page"))}
+    _require("Default" in masters and not _shown(masters["Default"]), "the Default page style prints a header or footer")
+    pages = {s.get(q("style:name")): s.get(q("style:master-page-name"))
+             for s in content.iter(q("style:style")) if s.get(q("style:family")) == "table"}
+    for table in content.iter(q("table:table")):
+        master = masters.get(pages.get(table.get(q("table:style-name"))) or "Default")
+        _require(master is not None, "sheet without a known page style: " + table.get(q("table:name")))
+        _require(not any(e.find(".//text:sheet-name", NS) is not None for e in _shown(master)),
+                 "sheet prints its name in a header or footer: " + table.get(q("table:name")))
 
 
 def preview(entry, accent="#0b5a8a"):

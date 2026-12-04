@@ -227,7 +227,11 @@ của người soạn, như 27 trang ẩn của B16-TS và trang “Sheet1” c�
 trống, giữ định dạng; các ô này nằm ngoài vùng in), xóa ghi chú và chú thích nếu có; trong Văn bản, bỏ liên kết tới trang không thuộc `*.gov.vn` (giữ chữ) và
 các dấu trang `tvpllink_*` sót lại khi người soạn chép văn bản luật từ một trang thương mại (Mẫu 01-ĐĐ, TK3-TS). Chiều cao hàng của bảng tính được
 cố định đúng như tệp gốc hiển thị (hàng “tự động” của Excel bị LibreOffice tính lại khi mở ODF, làm bảng B01-TS,
-B06-TS, C69-HD co lại); hàng không tự giãn khi gõ dài, chỉnh bằng Định dạng → Hàng → Chiều cao tối ưu. [official.py](../scripts/templates/official.py) đóng gói lại:
+B06-TS, C69-HD co lại); hàng không tự giãn khi gõ dài, chỉnh bằng Định dạng → Hàng → Chiều cao tối ưu. Các trang tính
+ban hành không có đầu trang, chân trang (tệp gốc không có `&A`, không có số trang) và giữ đúng như vậy; kiểu trang
+“Default” mà LibreOffice tự thêm khi nhập (đầu trang tên trang tính, chân trang “Trang N”, áp cho mọi trang tính người
+dùng thêm vào) được tắt đầu trang và chân trang như bảng tính mới của HST Sheets, nên PDF và bản in không hiện tên trang
+tính; trình kiểm từ chối mẫu Bảng tính có kiểu trang “Default” in đầu/chân trang hoặc trang tính in tên trang tính. [official.py](../scripts/templates/official.py) đóng gói lại:
 siêu dữ liệu mới (tiêu đề “`<Ký hiệu> – <tên chính thức>`”, người tạo “Bảo hiểm xã hội Việt Nam”, `Nguồn`, `Ký hiệu`,
 `License`), bỏ tên người tạo/sửa, công ty, máy in, cấu hình giao diện; ảnh thu nhỏ do HST Office kết xuất từ chính tệp.
 
