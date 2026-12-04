@@ -29,11 +29,16 @@ def ui_texts(text):
 
 
 class Series(unittest.TestCase):
-    def test_the_patch_is_last_in_the_series(self):
+    def test_no_later_patch_changes_its_files(self):
+        # The checks below read the files as this patch leaves them, so no later patch may change one of them;
+        # patches of other files may follow it.
         with open(os.path.join(ROOT, "patches", "libreoffice", "series"), encoding="utf-8") as handle:
             series = [line.strip() for line in handle if line.strip() and not line.startswith("#")]
-        self.assertEqual(series[-1], PATCH)
         self.assertEqual(series.count(PATCH), 1)
+        files = set(sections(PATCH))
+        later = [(name, path) for name in series[series.index(PATCH) + 1:] for path in sections(name)
+                 if path in files]
+        self.assertEqual(later, [])
 
     def test_builds_the_new_sources_and_dialogs(self):
         library = added(PATCH, "xmlsecurity/Library_xmlsecurity.mk")

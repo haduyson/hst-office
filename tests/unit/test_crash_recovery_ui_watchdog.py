@@ -11,7 +11,7 @@ import pathlib
 import re
 import unittest
 
-from test_crash_handler_bounded_flush import code, series
+from test_crash_handler_bounded_flush import code, later_edits_at, series
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PATCHES = ROOT / "patches" / "libreoffice"
@@ -39,15 +39,14 @@ class Watchdog(unittest.TestCase):
         self.body = code(added())
         self.patched = after_patch()
 
-    def test_last_app_cxx_patch_in_series_and_only_app_cxx(self):
-        # Its hunks are written against app.cxx as every earlier patch leaves it, so no later patch may touch
-        # app.cxx; patches of other files may follow it. Exception: the light-appearance step at the start of
-        # Desktop::Main, away from the crash handler (test_light_appearance_default.py).
+    def test_after_the_bounded_flush_later_patches_keep_its_code_and_only_app_cxx(self):
+        # Its hunks build on the bounded flush in Desktop::Exception. Later start-up patches (light appearance in
+        # Desktop::Main, bootstrap errors in Desktop::Init) change app.cxx elsewhere; none may take out or edit
+        # next to a line of the watchdog, so the checks below hold for the file the whole series leaves.
         names = series()
-        away = ("hst-light-appearance-default.patch",)
-        later = [name for name in names[names.index(PATCH) + 1:] if name not in away
-                 and "+++ b/desktop/source/app/app.cxx" in (PATCHES / name).read_text(encoding="utf-8")]
-        self.assertEqual(later, [])
+        self.assertEqual(names.count(PATCH), 1)
+        self.assertLess(names.index("hst-crash-handler-bounded-flush.patch"), names.index(PATCH))
+        self.assertEqual(later_edits_at(PATCH, "desktop/source/app/app.cxx"), [])
         files = re.findall(r"^\+\+\+ b/(\S+)", (PATCHES / PATCH).read_text(encoding="utf-8"), re.M)
         self.assertEqual(files, ["desktop/source/app/app.cxx"])
 
