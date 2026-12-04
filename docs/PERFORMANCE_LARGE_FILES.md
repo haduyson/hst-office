@@ -45,6 +45,49 @@ nằm ở trang 1 và mỗi lần chuyển phần còn lại sang trang sau tố
 (~550 000 đoạn, ~11 500 trang) vẫn cần khoảng 20 phút để dàn trang hết trên máy chủ Linux (trước bản vá: hơn 25 phút
 chưa xong); tệp 10 MB từ 190 s xuống 61 s.
 
-Kiểm thử: `tests/unit/test_large_file_open_patches.py`, `tests/unit/test_large_file_open_harness.py`; các
+## Tính lại toàn bộ lúc mở `.xlsx` không có kết quả lưu sẵn (1.0.5)
+
+Tệp `.xlsx` do phần mềm kế toán/ERP hay thư viện xuất ra thường không lưu kết quả công thức, nên bộ nhập tính lại
+toàn bộ ngay lúc mở (`WorkbookFragment::recalcFormulaCells` → `ScDocShell::DoHardRecalc`). Với SUMIF/COUNTIFS viết
+cho từng dòng trên cả cột, mỗi công thức quét cả cột tiêu chí (`ScQueryCellIteratorDirect`): thời gian tăng theo bình
+phương số dòng. Bộ nhớ đệm của LibreOffice cho việc này (`ScSortedRangeCache`) bị tắt cứng trong mã nguồn gốc
+(`CanBeUsedForSorterCache` trả về `false`, tdf#151958: sai kết quả với chuỗi).
+
+| Bản vá | Việc làm |
+|---|---|
+| `hst-calc-xlsx-recalc-progress.patch` | Hiện tiến trình "đang tính lại" và để cửa sổ vẽ lại trong lúc tính |
+| `hst-calc-open-recalc-speed.patch` | SUMIF, AVERAGEIF, COUNTIF, COUNTIFS, SUMIFS… của một nhóm công thức tính đa luồng lấy các dòng khớp từ một chỉ mục của cột tiêu chí (`sc/source/core/hst/hstequalmatchindex.cxx`) thay vì quét cột cho từng công thức |
+
+Chỉ mục chỉ **đề xuất** dòng (mọi ô có thể bằng tiêu chí); từng dòng đề xuất vẫn do chính `ScQueryCellIteratorDirect`
+quyết định trên vùng một dòng, và các dòng được trả theo đúng thứ tự phép quét, nên kết quả không thể khác phép quét.
+Chỉ phục vụ một tiêu chí "bằng" (số, hoặc chữ khớp cả ô, không ký tự đại diện, không khớp ô trống) trên một cột, từ
+256 dòng và nhóm từ 10 công thức; mọi trường hợp khác quét như cũ. Chỉ mục chỉ tồn tại trong lúc một nhóm công thức
+đang được tính đa luồng (các ô nhóm đọc khi đó đã tính xong và không đổi), không giữ qua lần sửa nào nên không có việc
+làm mất hiệu lực. Công thức tính không đa luồng (ô lẻ, tắt đa luồng) quét như cũ.
+
+Số đo (máy chủ Linux 32 luồng, `soffice --headless --convert-to csv`, tệp `fheavy-nocache.xlsx` 5,7 MB/75 000 dòng:
+SUMIF và COUNTIFS cả cột, INDEX/MATCH, VLOOKUP sang trang khác, SUMPRODUCT 3 000 dòng; không có kết quả lưu sẵn):
+| Phép đo | Trước (rc 1.0.5) | Sau |
+|---|---|---|
+| Cả tệp, 32 luồng (máy đang có tải khác) | 93–112 s, khoảng 1 700 s CPU | 30–35 s, khoảng 190 s CPU |
+| Cả tệp, giới hạn 4 lõi (`taskset`, `MAX_CONCURRENCY=4`) | 349 s, 1 184 s CPU | 41 s, 100 s CPU |
+| Mở bằng giao diện (Xvfb), tới lúc tiêu đề có tên tệp | 91 s | 30 s |
+| Chỉ cột SUMIF | 31 s | 7 s |
+| Chỉ cột COUNTIFS | 61 s | 8 s |
+| Chỉ cột COUNTIF | 26 s | 5 s |
+
+Kết quả xuất CSV (giá trị thô) của mọi ô giống hệt bản trước bản vá và giống LibreOffice gốc 26.8.3, trên tệp mẫu và
+trên một tệp kiểm 4 000 dòng trộn chữ hoa/thường, số, số dạng chữ, lỗi, ô trống, tiêu chí có ký tự đại diện và toán tử.
+
+Còn lại sau bản vá (chưa sửa): INDEX/MATCH khớp chính xác không tính đa luồng và mỗi công thức quét vùng tra
+(75 000 công thức trên 5 000 dòng: khoảng 17 s một luồng); COUNTIFS trên N dòng vẫn cộng một mảng N phần tử cho từng
+công thức; tiêu chí rỗng trên cả cột (`$A:$A`) duyệt đủ 1 048 576 dòng cho từng công thức.
+
+Kiểm thử: `CppunitTest_sc_ucalc_parallelism` (`testHstEqualMatchIndexSameAsScan`),
+`tests/unit/test_calc_open_recalc_speed_patch.py`.
+
+## Kiểm thử các bản vá 1.0.2
+
+`tests/unit/test_large_file_open_patches.py`, `tests/unit/test_large_file_open_harness.py`; các
 CppunitTest `sc_subsequent_filters_test5` (`testXlsxSharedFormulaCachedResults`) và `sc_ucalc`
 (`testCellAttributeRegistryManyFormats`) nằm trong chính bản vá.
