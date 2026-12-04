@@ -62,6 +62,8 @@ COMMON = (
     ("sắp xếp tùy chỉnh", ".uno:DataSort"), ("custom sort", ".uno:DataSort"), ("sort smallest to largest", ".uno:SortAscending"),
     ("sort z to a", ".uno:SortDescending"), ("bộ lọc tự động", ".uno:DataFilterAutoFilter"), ("filter", ".uno:DataFilterAutoFilter"),
     ("add slide", ".uno:InsertSlide"), ("tìm lệnh", ".uno:CommandPopup"), ("tell me", ".uno:CommandPopup"),
+    ("cọ định dạng", ".uno:FormatPaintbrush"), ("hiển thị đánh dấu", ".uno:ShowTrackedChanges"),
+    ("chèn phía trên", ".uno:InsertRowsBefore"), ("chen ben trai", ".uno:InsertColumnsBefore"),
     ("merge & center", ".uno:ToggleMergeCells"), ("insert rows", ".uno:InsertRowsBefore"),
     ("insert sheet columns", ".uno:InsertColumnsBefore"), ("delete rows", ".uno:DeleteRows"),
     ("insert pivot table", ".uno:DataDataPilotRun"), ("clear all formatting", ".uno:ResetAttributes"),
