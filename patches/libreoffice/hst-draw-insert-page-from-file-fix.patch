@@ -1,0 +1,101 @@
+HST Office: Draw/Impress "Insert Page from File" takes PDF and the other plain-file drawing formats.
+
+Trang > Chèn trang từ tệp (.uno:ImportFromFile, the same code in Draw and Impress) handed a file to the
+page picker only when it was a zip/OLE package (.odg, .odp, .pptx, .ppt). A PDF, the format HST Draw users merge most,
+and flat XML (.fodg, .fodp) are plain files: they fell through to the text/RTF/HTML branch and ended in "Không thể nạp
+tệp tin này." ("The file could not be loaded!") although Draw opens them. Now every file whose filter makes a drawing
+or presentation goes to the page picker; a file that still cannot be read is reported by the bookmark loader as before.
+The text/RTF/HTML branch keeps its guard: packages of other modules (.docx, .odt, .xlsx) still get the message.
+
+.uno:ImportFromFile with its FileName argument (macros, sdraw.sdi: ID_VAL_DUMMY1) crashed: the code read the file name
+of a dropped file (ID_VAL_DUMMY0) and dereferenced nothing. Both forms are read now; without a file name the file
+dialog asks for one.
+
+- sd/source/ui/func/fuinsfil.cxx: FuInsertFile::DoExecute.
+License: modified upstream files keep their license (MPL-2.0).
+Test: tests/runtime/check-draw-insert-page-from-file.py (Draw and Impress, .odg/.odp/.pptx/.pdf, page counts).
+---
+--- a/sd/source/ui/func/fuinsfil.cxx
++++ b/sd/source/ui/func/fuinsfil.cxx
+@@ -130,7 +130,26 @@ void FuInsertFile::DoExecute( SfxRequest& rReq )
+ 
+     FuInsertFile::GetSupportedFilterVector( aOtherFilterVector );
+ 
+-    if (!pArgs)
++    if (pArgs)
++    {
++        // A file dropped on the view (sd::View::DropInsertFileHdl) comes as ID_VAL_DUMMY0 (URL) and
++        // ID_VAL_DUMMY1 (filter); the FileName and FilterName arguments of .uno:ImportFromFile
++        // (sdraw.sdi) are ID_VAL_DUMMY1 and ID_VAL_DUMMY2. Without a file name the dialog asks for one.
++        if (const SfxStringItem* pFileName = rReq.GetArg<SfxStringItem>(ID_VAL_DUMMY0))
++        {
++            aFile = pFileName->GetValue();
++            if (const SfxStringItem* pFilterName = rReq.GetArg<SfxStringItem>(ID_VAL_DUMMY1))
++                aFilterName = pFilterName->GetValue();
++        }
++        else if (const SfxStringItem* pUnoFileName = rReq.GetArg<SfxStringItem>(ID_VAL_DUMMY1))
++        {
++            aFile = pUnoFileName->GetValue();
++            if (const SfxStringItem* pFilterName = rReq.GetArg<SfxStringItem>(ID_VAL_DUMMY2))
++                aFilterName = pFilterName->GetValue();
++        }
++    }
++
++    if (aFile.isEmpty())
+     {
+         sfx2::FileDialogHelper      aFileDialog(
+                 ui::dialogs::TemplateDescription::FILEOPEN_SIMPLE,
+@@ -236,14 +255,6 @@ void FuInsertFile::DoExecute( SfxRequest& rReq )
+             aFile = aFileDialog.GetPath();
+         }
+     }
+-    else
+-    {
+-        const SfxStringItem* pFileName = rReq.GetArg<SfxStringItem>(ID_VAL_DUMMY0);
+-        assert(pFileName && "must be present");
+-        aFile = pFileName->GetValue();
+-        if (const SfxStringItem* pFilterName = rReq.GetArg<SfxStringItem>(ID_VAL_DUMMY1))
+-            aFilterName = pFilterName->GetValue();
+-    }
+ 
+     mpDocSh->SetWaitCursor( true );
+ 
+@@ -260,23 +271,24 @@ void FuInsertFile::DoExecute( SfxRequest& rReq )
+         xMedium->SetFilter( pFilter );
+         aFilterName = pFilter->GetFilterName();
+ 
+-        if( xMedium->IsStorage() || ( xMedium->GetInStream() && SotStorage::IsStorageFile( xMedium->GetInStream() ) ) )
++        // Every format that opens as a drawing or presentation gives pages, not only the zip/OLE packages
++        // (.odg, .odp, .pptx, .ppt): PDF, flat XML (.fodg, .fodp) and the other Draw imports are plain
++        // files and used to end in "The file could not be loaded!". A load failure is reported by
++        // SdDrawDocument::OpenBookmarkDoc, so only the formats nobody can insert get the message here.
++        if ( pFilter->GetServiceName() == "com.sun.star.presentation.PresentationDocument" ||
++             pFilter->GetServiceName() == "com.sun.star.drawing.DrawingDocument" )
+         {
+-            if ( pFilter->GetServiceName() == "com.sun.star.presentation.PresentationDocument" ||
+-                 pFilter->GetServiceName() == "com.sun.star.drawing.DrawingDocument" )
+-            {
+-                // Draw, Impress or PowerPoint document
+-                // the ownership of the Medium is transferred
+-                if( bDrawMode )
+-                    InsSDDinDrMode(xMedium.release());
+-                else
+-                    InsSDDinOlMode(xMedium.release());
++            // Draw, Impress or PowerPoint document
++            // the ownership of the Medium is transferred
++            if( bDrawMode )
++                InsSDDinDrMode(xMedium.release());
++            else
++                InsSDDinOlMode(xMedium.release());
+ 
+-                // ownership of pMedium has changed in this case
+-                bInserted = true;
+-            }
++            // ownership of pMedium has changed in this case
++            bInserted = true;
+         }
+-        else
++        else if( !xMedium->IsStorage() && !( xMedium->GetInStream() && SotStorage::IsStorageFile( xMedium->GetInStream() ) ) )
+         {
+             bool bFound = ( ::std::find( aOtherFilterVector.begin(), aOtherFilterVector.end(), pFilter->GetMimeType() ) != aOtherFilterVector.end() );
+             if( !bFound &&
