@@ -34,8 +34,8 @@ LATER = os.path.join(ROOT, "data/ribbon/ribbon-v3-later.json")
 # Phông chữ group of Writer, Slides and Draw, the formula buttons, Writer's TeX toggle and the View tab's edit mode
 # switch of Writer, Sheets and Slides (82 / 334 / 1,637); then HST Sheets' Developer tab (4 groups, 12 commands) and
 # Xem > Macro, the Developer group of Phần mở rộng (11 commands) moved there (LATER); then Writer's Xem lại > Soát lỗi >
-# Tự sửa menu (LATER)
-EXPECTED_TOTALS = [83, 338, 1640]
+# Tự sửa menu (LATER); then Sheets' Bố trí trang > Thiết lập trang > Số trang switch (LATER)
+EXPECTED_TOTALS = [83, 338, 1641]
 SPEC = re.compile(r"^kinds=(?P<kinds>[LMSWG]+)(?:;rows=(?P<rows>[0-9.|/]+))?(?P<nofill>;nofill)?$")
 OUTSIDE = {"pmhbFile"}  # merged boxes outside the v3 design (the File tab's backstage groups)
 

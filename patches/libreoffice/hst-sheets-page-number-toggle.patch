@@ -1,0 +1,1142 @@
+HST Office: Sheets page numbers on or off where the user works: the ribbon's Page Numbers switch and the PDF options' "Print page numbers".
+
+A new workbook prints no page number (hst-sheets-new-workbook-no-header-footer.patch); its footer "Page N" was only
+switched on from Format > Page Style > Footer > "Footer on". The default does not change.
+
+- Sheets ribbon, Page Layout > Page Setup: "Page Numbers" (after Scaling) (.uno:HstPageNumbers, SID_HST_PAGE_NUMBERS), checked while
+  the page style of the current sheet prints its footer. One click switches that footer on or off, as "Footer on"
+  does, as one undo step ("Page Numbers"). Switched on, a footer without any content gets "Page <page number>" in
+  its centre (the footer of a new workbook, ScPageHFItem::CreatePageNumberFooter, also used by the default page
+  style); a footer with content (written by the user, saved in the file) is only shown, never replaced. The
+  footer's spacing is the page style's (0.25 cm in a new workbook). Disabled in a read-only or shared document.
+  Icon: Writer's Page Number image (cmd/lc_insertpagenumberfield). KeyTip NU (the familiar word processor's Page
+  Number), HstKeyTipTable.hxx.
+- PDF options, General, Range (spreadsheets only): "Print page numbers", ticked as the page style of the shown sheet
+  prints its footer. Changed, the dialog passes FilterData "HstPageNumbers" (never stored in the profile's PDF
+  options); the PDF export passes it to the renderer, and ScPrintFunc shows or hides the footer of that export only
+  (ScPrintOptions::GetPageNumbers): the page style, the undo stack and the modified state of the document stay as
+  they were, whatever happens during the export. A shown footer without content prints "Page N"; one with content
+  prints as it is. Without the option (Export Directly as PDF, Print) the page style decides as before.
+- ScDocShell::PageStyleModified invalidates the switch, so the page style dialog and Undo update its check mark.
+- vi: Số trang (button, command, undo), the button's tooltip, In số trang (_N) and its extended tip.
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: CppunitTest_sc_pdf_export (testHstPageNumbersSwitch, testHstPdfPageNumbersOption);
+tests/runtime/check-sheets-page-numbers.py on an installed build.
+---
+--- a/filter/source/pdf/impdialog.cxx
++++ b/filter/source/pdf/impdialog.cxx
+@@ -49,6 +49,10 @@
+ #include <rtl/ustrbuf.hxx>
+ #include <com/sun/star/sheet/XSelectedSheetsSupplier.hpp>
+ #include <com/sun/star/table/XCell.hpp>
++#include <com/sun/star/beans/XPropertySet.hpp>
++#include <com/sun/star/container/XNameAccess.hpp>
++#include <com/sun/star/sheet/XSpreadsheetView.hpp>
++#include <com/sun/star/style/XStyleFamiliesSupplier.hpp>
+ #include <com/sun/star/security/DocumentDigitalSignatures.hpp>
+ #include <com/sun/star/beans/XMaterialHolder.hpp>
+ #include <com/sun/star/lang/XServiceInfo.hpp>
+@@ -88,6 +92,34 @@ OUString HstActiveSheetsRange( const Reference< XComponent >& rxDoc )
+         return OUString();
+     }
+ }
++bool HstShownSheetPrintsFooter( const Reference< XComponent >& rxDoc )
++{
++    try
++    {
++        Reference< frame::XModel > xModel( rxDoc, UNO_QUERY );
++        if ( !xModel.is() )
++            return false;
++        Reference< sheet::XSpreadsheetView > xView( xModel->getCurrentController(), UNO_QUERY );
++        Reference< style::XStyleFamiliesSupplier > xFamilies( rxDoc, UNO_QUERY );
++        if ( !xView.is() || !xFamilies.is() )
++            return false;
++        Reference< beans::XPropertySet > xSheet( xView->getActiveSheet(), UNO_QUERY_THROW );
++        OUString aStyleName;
++        xSheet->getPropertyValue( u"PageStyle"_ustr ) >>= aStyleName;
++        Reference< container::XNameAccess > xStyles(
++            xFamilies->getStyleFamilies()->getByName( u"PageStyles"_ustr ), UNO_QUERY_THROW );
++        Reference< beans::XPropertySet > xStyle( xStyles->getByName( aStyleName ), UNO_QUERY_THROW );
++        bool bFooterOn = false;
++        xStyle->getPropertyValue( u"FooterIsOn"_ustr ) >>= bFooterOn;
++        return bFooterOn;
++    }
++    catch ( const Exception& )
++    {
++        TOOLS_WARN_EXCEPTION( "filter.pdf", "the page style of the shown sheet is not known" );
++        return false;
++    }
++}
++
+ ImpPDFTabDialog::ImpPDFTabDialog(weld::Window* pParent, const Sequence< PropertyValue >& rFilterData,
+     const Reference< XComponent >& rxDoc)
+     : SfxTabDialogController(pParent, u"filter/ui/pdfoptionsdialog.ui"_ustr, u"PdfOptionsDialog"_ustr)
+@@ -157,6 +189,8 @@ ImpPDFTabDialog::ImpPDFTabDialog(weld::Window* pParent, const Sequence< Property
+         if ( mbSelectionPresent && Reference< table::XCell >( maSelection, UNO_QUERY ).is() )
+             mbSelectionPresent = false;
+         msActiveSheets = HstActiveSheetsRange( rxDoc );
++        mbHstPageNumbersOfStyle = HstShownSheetPrintsFooter( rxDoc );
++        mbHstPageNumbers = mbHstPageNumbersOfStyle;
+     }
+ 
+     // get the CTL (Complex Text Layout) from general options, returns sal_True if we have a CTL font on our hands.
+@@ -516,6 +550,10 @@ Sequence< PropertyValue > ImpPDFTabDialog::GetFilterData()
+     aRet.push_back(comphelper::makePropertyValue(u"SignatureTSA"_ustr, msSignTSA));
+     aRet.push_back(comphelper::makePropertyValue(u"UseReferenceXObject"_ustr, mbUseReferenceXObject));
+     aRet.push_back(comphelper::makePropertyValue(u"Booklet"_ustr, mbBooklet));
++    // HST: the page numbers of a spreadsheet differ from its page style for this export only (never
++    // stored in the PDF options of the profile)
++    if ( mbIsSpreadsheet && mbHstPageNumbers != mbHstPageNumbersOfStyle )
++        aRet.push_back(comphelper::makePropertyValue(u"HstPageNumbers"_ustr, mbHstPageNumbers));
+ 
+     return comphelper::concatSequences(maConfigItem.GetFilterData(), comphelper::containerToSequence(aRet));
+ }
+@@ -568,6 +606,7 @@ ImpPDFTabGeneralPage::ImpPDFTabGeneralPage(weld::Container* pPage, weld::DialogC
+     , mxSheetsSelectionFt(m_xBuilder->weld_label(u"selectedsheets"_ustr))
+     , mxWorkbookFt(m_xBuilder->weld_label(u"wholeworkbook"_ustr))
+     , mxSelectedCellsFt(m_xBuilder->weld_label(u"selectedcells"_ustr))
++    , mxCbHstPageNumbers(m_xBuilder->weld_check_button(u"pagenumbers"_ustr))
+ {
+ }
+ 
+@@ -772,6 +811,10 @@ void ImpPDFTabGeneralPage::SetFilterConfigItem(ImpPDFTabDialog* pParent)
+         mxRbSheetRange->show();
+         mxEdSheets->show();
+ 
++        // HST: page numbers as the page style of the shown sheet prints them (off in a new workbook)
++        mxCbHstPageNumbers->show();
++        mxCbHstPageNumbers->set_active(pParent->mbHstPageNumbers);
++
+         mxCbSinglePageSheets->show();
+         mxCbSinglePageSheets->set_active(bDialogUsedThisSession ? pParent->mbSinglePageSheets : false);
+         mxCbSinglePageSheets->set_sensitive(!pParent->maConfigItem.IsReadOnly(u"SinglePageSheets"_ustr));
+@@ -780,6 +823,7 @@ void ImpPDFTabGeneralPage::SetFilterConfigItem(ImpPDFTabDialog* pParent)
+     }
+     else
+     {
++        mxCbHstPageNumbers->hide();
+         mxCbSinglePageSheets->hide();
+         mxCbSinglePageSheets->set_active(false);
+         mxRbActiveSheets->hide();
+@@ -824,6 +868,7 @@ void ImpPDFTabGeneralPage::GetFilterConfigItem( ImpPDFTabDialog* pParent )
+     if (mbIsSpreadsheet)
+     {
+         pParent->mbSinglePageSheets = mxCbSinglePageSheets->get_active();
++        pParent->mbHstPageNumbers = mxCbHstPageNumbers->get_active();
+         bDialogUsedThisSession = true;
+     }
+ 
+--- a/filter/source/pdf/impdialog.hxx
++++ b/filter/source/pdf/impdialog.hxx
+@@ -50,6 +50,10 @@ using namespace ::com::sun::star::lang;
+ /// when the document is no spreadsheet or its view does not tell them: Excel's "Active sheet(s)".
+ OUString HstActiveSheetsRange( const Reference< XComponent >& rxDoc );
+ 
++/// HST: whether the page style of the sheet shown in a spreadsheet's view prints its footer (the page
++/// numbers of a new workbook are its footer, off by default); false for any other document.
++bool HstShownSheetPrintsFooter( const Reference< XComponent >& rxDoc );
++
+ class ImplErrorDialog : public weld::MessageDialogController
+ {
+ private:
+@@ -147,6 +151,10 @@ class ImpPDFTabDialog final : public SfxTabDialogController
+     OUString msSheetRange = OUString(' ');
+     /// HST: the selected sheets of a spreadsheet as a sheet range ("2", "1,3"): Excel's "Active sheet(s)"
+     OUString msActiveSheets;
++    /// HST: the page number footer of a spreadsheet as its page style has it, and as the export prints
++    /// it ("Print page numbers"); only a change is passed to the export (FilterData "HstPageNumbers")
++    bool mbHstPageNumbersOfStyle = false;
++    bool mbHstPageNumbers = false;
+     bool mbSelectionIsChecked = false;
+ 
+     bool mbExportRelativeFsysLinks = false;
+@@ -241,6 +249,8 @@ class ImpPDFTabGeneralPage : public SfxTabPage
+     std::unique_ptr<weld::Label> mxSheetsSelectionFt;
+     std::unique_ptr<weld::Label> mxWorkbookFt;
+     std::unique_ptr<weld::Label> mxSelectedCellsFt;
++    // HST: Sheets, "Print page numbers" for this export
++    std::unique_ptr<weld::CheckButton> mxCbHstPageNumbers;
+ 
+     DECL_LINK(ToggleAllHdl, weld::Toggleable&, void);
+     DECL_LINK(TogglePagesHdl, weld::Toggleable&, void);
+--- a/filter/source/pdf/pdfexport.cxx
++++ b/filter/source/pdf/pdfexport.cxx
+@@ -464,6 +464,8 @@ bool PDFExport::Export( const OUString& rFile, const Sequence< PropertyValue >&
+             bool bExportBookmarks = true;
+             bool bExportHiddenSlides = false;
+             bool bSinglePageSheets = false;
++            // HST Office: a spreadsheet's page number footer shown or hidden for this export only
++            std::optional<bool> oHstPageNumbers;
+             sal_Int32 nOpenBookmarkLevels = -1;
+             bool bSignPDF = false;
+             OUString sSignLocation, sSignReason, sSignContact, sSignPassword;
+@@ -712,6 +714,12 @@ bool PDFExport::Export( const OUString& rFile, const Sequence< PropertyValue >&
+                     rProp.Value >>= bExportHiddenSlides;
+                 else if ( rProp.Name == "SinglePageSheets" )
+                     rProp.Value >>= bSinglePageSheets;
++                else if ( rProp.Name == "HstPageNumbers" )
++                {
++                    bool bPageNumbers = false;
++                    if ( rProp.Value >>= bPageNumbers )
++                        oHstPageNumbers = bPageNumbers;
++                }
+                 else if ( rProp.Name == "OpenBookmarkLevels" )
+                     rProp.Value >>= nOpenBookmarkLevels;
+                 else if ( rProp.Name == "SignPDF" )
+@@ -1134,6 +1142,9 @@ bool PDFExport::Export( const OUString& rFile, const Sequence< PropertyValue >&
+                     aRenderOptionsVector.push_back(*oMathPrintFormat);
+                 if (oMathPrintScale)
+                     aRenderOptionsVector.push_back(*oMathPrintScale);
++                if (oHstPageNumbers)
++                    aRenderOptionsVector.push_back(
++                        comphelper::makePropertyValue(u"HstPageNumbers"_ustr, *oHstPageNumbers));
+                 Sequence aRenderOptions = comphelper::containerToSequence(aRenderOptionsVector);
+                 Any& rExportNotesValue = aRenderOptions.getArray()[ 1 ].Value;
+ 
+--- a/filter/uiconfig/ui/pdfgeneralpage.ui
++++ b/filter/uiconfig/ui/pdfgeneralpage.ui
+@@ -249,6 +249,27 @@
+                     <property name="width">2</property>
+                   </packing>
+                 </child>
++                <child>
++                  <object class="GtkCheckButton" id="pagenumbers">
++                    <property name="label" translatable="yes" context="pdfgeneralpage|pagenumbers">Print page _numbers</property>
++                    <property name="can-focus">True</property>
++                    <property name="receives-default">False</property>
++                    <property name="no-show-all">True</property>
++                    <property name="halign">start</property>
++                    <property name="use-underline">True</property>
++                    <property name="draw-indicator">True</property>
++                    <child internal-child="accessible">
++                      <object class="AtkObject" id="pagenumbers-atkobject">
++                        <property name="AtkObject::accessible-description" translatable="yes" context="pdfgeneralpage|extended_tip|pagenumbers">Prints "Page N" at the bottom of every page of this PDF. Starts as the page style of the current sheet prints its footer; the spreadsheet is not changed.</property>
++                      </object>
++                    </child>
++                  </object>
++                  <packing>
++                    <property name="left-attach">0</property>
++                    <property name="top-attach">7</property>
++                    <property name="width">2</property>
++                  </packing>
++                </child>
+                 <child>
+                   <object class="GtkLabel" id="selectedsheets">
+                     <property name="can-focus">False</property>
+--- a/officecfg/registry/data/org/openoffice/Office/UI/CalcCommands.xcu
++++ b/officecfg/registry/data/org/openoffice/Office/UI/CalcCommands.xcu
+@@ -359,6 +359,15 @@
+           <value xml:lang="en-US">Scaling Factor</value>
+         </prop>
+       </node>
++      <!-- HST Office: Page Layout > Page Setup > Page Numbers, the page number footer of the sheet's page style -->
++      <node oor:name=".uno:HstPageNumbers" oor:op="replace">
++        <prop oor:name="Label" oor:type="xs:string">
++          <value xml:lang="en-US">Page Numbers</value>
++        </prop>
++        <prop oor:name="TooltipLabel" oor:type="xs:string">
++          <value xml:lang="en-US">Print the page number at the bottom of every page of the sheet</value>
++        </prop>
++      </node>
+       <!-- HST Office: print scaling of the selected sheets (print dialog, Page Layout tab, Format menu, print preview) -->
+       <node oor:name=".uno:PrintScaleMenu" oor:op="replace">
+         <prop oor:name="Label" oor:type="xs:string">
+--- a/sc/Library_sc.mk
++++ b/sc/Library_sc.mk
+@@ -497,6 +497,7 @@ $(eval $(call gb_Library_add_exception_objects,sc,\
+     sc/source/ui/docshell/pagedata \
+     sc/source/ui/docshell/pntlock \
+     sc/source/ui/docshell/printscale \
++    sc/source/ui/docshell/hstpagenumbers \
+     sc/source/ui/docshell/servobj \
+     sc/source/ui/docshell/SheetViewOperationsTester \
+     sc/source/ui/docshell/sizedev \
+--- a/sc/inc/attrib.hxx
++++ b/sc/inc/attrib.hxx
+@@ -195,6 +195,13 @@ public:
+     void SetCenterArea( const EditTextObject& rNew );
+     void SetRightArea( const EditTextObject& rNew );
+     virtual void dumpAsXml(xmlTextWriterPtr pWriter) const override;
++
++    /// HST Office: true when none of the three areas holds text or a field
++    bool IsEmpty() const;
++    /// HST Office: the page number footer of a new workbook: "Page <page number>" in the centre
++    /// area, the left and right areas empty (pEditEnginePool: the document's edit engine pool)
++    static std::unique_ptr<ScPageHFItem> CreatePageNumberFooter( sal_uInt16 nWhich,
++                                                                 SfxItemPool* pEditEnginePool );
+ };
+ 
+ // page format item: contents of header and footer
+--- a/sc/inc/globstr.hrc
++++ b/sc/inc/globstr.hrc
+@@ -122,6 +122,8 @@
+ #define STR_UNDO_PRINTRANGES                    NC_("STR_UNDO_PRINTRANGES", "Print range")
+ #define STR_UNDO_REMOVEBREAKS                   NC_("STR_UNDO_REMOVEBREAKS", "Delete Page Breaks")
+ #define STR_UNDO_PRINTSCALE                     NC_("STR_UNDO_PRINTSCALE", "Change Scale")
++// HST Office: Page Layout > Page Setup > Page Numbers (hstpagenumbers.cxx)
++#define STR_UNDO_HST_PAGE_NUMBERS               NC_("STR_UNDO_HST_PAGE_NUMBERS", "Page Numbers")
+ #define STR_UNDO_DRAG_BREAK                     NC_("STR_UNDO_DRAG_BREAK", "Move Page Break")
+ #define STR_UNDO_RANGENAMES                     NC_("STR_UNDO_RANGENAMES", "Edit range names")
+ #define STR_UNDO_TRANSLITERATE                  NC_("STR_UNDO_TRANSLITERATE", "Change Case")
+--- a/sc/inc/printopt.hxx
++++ b/sc/inc/printopt.hxx
+@@ -23,12 +23,22 @@
+ #include <unotools/configitem.hxx>
+ #include "scdllapi.h"
+ 
++/// HST Office: the page number footer of one printout or export: as the page style has it, or shown
++/// or hidden for that printout only (the PDF options' "Print page numbers"); the document is not changed
++enum class ScPrintPageNumbers
++{
++    PageStyle,
++    Show,
++    Hide
++};
++
+ class SC_DLLPUBLIC ScPrintOptions
+ {
+ private:
+     bool    bSkipEmpty;
+     bool    bAllSheets;
+     bool    bForceBreaks;
++    ScPrintPageNumbers ePageNumbers;
+ 
+ public:
+                 ScPrintOptions();
+@@ -39,6 +49,8 @@ public:
+     void    SetAllSheets( bool bVal )       { bAllSheets = bVal; }
+     bool    GetForceBreaks() const              { return bForceBreaks; }
+     void    SetForceBreaks( bool bVal )     { bForceBreaks = bVal; }
++    ScPrintPageNumbers GetPageNumbers() const   { return ePageNumbers; }
++    void    SetPageNumbers( ScPrintPageNumbers eVal ) { ePageNumbers = eVal; }
+ 
+     void    SetDefaults();
+ 
+--- a/sc/inc/sc.hrc
++++ b/sc/inc/sc.hrc
+@@ -653,6 +653,8 @@ static_assert(SID_PREVIEW_END < SID_KEYFUNC_START, "calc slots ids trampling inf
+ #define SID_PRINTSCALE_FIT_ROWS     (SID_NEW_SLOTS+126)
+ #define SID_PRINTSCALE_OPTIONS      (SID_NEW_SLOTS+127)
+ #define SID_PRINTSCALE_MENU         (SID_NEW_SLOTS+128)
++// HST Office: Page Layout > Page Setup > Page Numbers, the footer of the page style on or off
++#define SID_HST_PAGE_NUMBERS        (SID_NEW_SLOTS+129)
+ 
+ // idl parameter
+ 
+--- a/sc/qa/extras/scpdfexport.cxx
++++ b/sc/qa/extras/scpdfexport.cxx
+@@ -18,6 +18,9 @@
+ #include <com/sun/star/lang/XComponent.hpp>
+ #include <com/sun/star/sheet/XHeaderFooterContent.hpp>
+ #include <com/sun/star/sheet/XSpreadsheet.hpp>
++#include <com/sun/star/sheet/XSpreadsheetDocument.hpp>
++#include <com/sun/star/frame/XModel.hpp>
++#include <com/sun/star/util/XModifiable.hpp>
+ #include <com/sun/star/sheet/XSpreadsheetView.hpp>
+ #include <com/sun/star/style/XStyleFamiliesSupplier.hpp>
+ #include <com/sun/star/text/XText.hpp>
+@@ -43,6 +46,7 @@
+ #include <tools/zcodec.hxx>
+ #include <o3tl/string_view.hxx>
+ #include <rtl/ustrbuf.hxx>
++#include <optional>
+ #include <tools/stream.hxx>
+ 
+ using namespace css::lang;
+@@ -956,6 +960,140 @@ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testHstSavedHeaderFooterKept)
+     CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Page 1") >= 0);
+ }
+ 
++namespace
++{
++uno::Reference<sheet::XHeaderFooterContent>
++lcl_footerContent(const uno::Reference<beans::XPropertySet>& xStyle)
++{
++    return uno::Reference<sheet::XHeaderFooterContent>(
++        xStyle->getPropertyValue(u"RightPageFooterContent"_ustr), UNO_QUERY_THROW);
++}
++
++void lcl_setFooterCenter(const uno::Reference<beans::XPropertySet>& xStyle, const OUString& rText)
++{
++    uno::Reference<sheet::XHeaderFooterContent> xContent = lcl_footerContent(xStyle);
++    xContent->getLeftText()->setString(OUString());
++    xContent->getCenterText()->setString(rText);
++    xContent->getRightText()->setString(OUString());
++    xStyle->setPropertyValue(u"RightPageFooterContent"_ustr, uno::Any(xContent));
++}
++}
++
++// HST Office: Page Layout > Page Setup > Page Numbers switches the page number footer of the
++// sheet's page style in one click; a footer the user wrote is shown or hidden, never replaced
++CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testHstPageNumbersSwitch)
++{
++    loadFromURL(u"private:factory/scalc"_ustr);
++    uno::Reference<sheet::XSpreadsheetDocument> xDoc(mxComponent, UNO_QUERY_THROW);
++    uno::Reference<container::XIndexAccess> xIndex(xDoc->getSheets(), UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheet> xSheet(xIndex->getByIndex(0), UNO_QUERY_THROW);
++    xSheet->getCellByPosition(0, 0)->setFormula(u"Data1"_ustr);
++    uno::Reference<beans::XPropertySet> xStyle = lcl_defaultPageStyle(mxComponent);
++    auto exportPdf = [this]() {
++        uno::Reference<frame::XStorable> xStorable(mxComponent, UNO_QUERY_THROW);
++        xStorable->storeToURL(maTempFile.GetURL(), { comphelper::makePropertyValue(
++                                                       u"FilterName"_ustr, u"calc_pdf_Export"_ustr) });
++        return lcl_pdfText(maTempFile.GetURL());
++    };
++    auto footerOn = [&xStyle]() { return xStyle->getPropertyValue(u"FooterIsOn"_ustr).get<bool>(); };
++
++    // Off in a new workbook; one click prints "Page 1", another one stops it
++    CPPUNIT_ASSERT(!footerOn());
++    dispatchCommand(mxComponent, u".uno:HstPageNumbers"_ustr, {});
++    CPPUNIT_ASSERT(footerOn());
++    OUString aText = exportPdf();
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Page 1") >= 0);
++    dispatchCommand(mxComponent, u".uno:HstPageNumbers"_ustr, {});
++    CPPUNIT_ASSERT(!footerOn());
++    aText = exportPdf();
++    CPPUNIT_ASSERT_EQUAL_MESSAGE(aText.toUtf8().getStr(), sal_Int32(-1), aText.indexOf(u"Page"));
++
++    // The argument sets the state, and Undo brings the previous one back
++    dispatchCommand(mxComponent, u".uno:HstPageNumbers"_ustr,
++                    { comphelper::makePropertyValue(u"HstPageNumbers"_ustr, true) });
++    CPPUNIT_ASSERT(footerOn());
++    dispatchCommand(mxComponent, u".uno:HstPageNumbers"_ustr,
++                    { comphelper::makePropertyValue(u"HstPageNumbers"_ustr, true) });
++    CPPUNIT_ASSERT(footerOn());
++    dispatchCommand(mxComponent, u".uno:Undo"_ustr, {});
++    CPPUNIT_ASSERT(!footerOn());
++
++    // A footer without any content gets "Page N" when it is switched on
++    lcl_setFooterCenter(xStyle, OUString());
++    dispatchCommand(mxComponent, u".uno:HstPageNumbers"_ustr, {});
++    CPPUNIT_ASSERT(footerOn());
++    aText = exportPdf();
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Page 1") >= 0);
++
++    // A footer the user wrote is hidden and shown again, never replaced by the page number
++    dispatchCommand(mxComponent, u".uno:HstPageNumbers"_ustr, {});
++    lcl_setFooterCenter(xStyle, u"Prepared by HST"_ustr);
++    dispatchCommand(mxComponent, u".uno:HstPageNumbers"_ustr, {});
++    CPPUNIT_ASSERT(footerOn());
++    CPPUNIT_ASSERT_EQUAL(u"Prepared by HST"_ustr,
++                         lcl_footerContent(xStyle)->getCenterText()->getString());
++    aText = exportPdf();
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Prepared by HST") >= 0);
++    CPPUNIT_ASSERT_EQUAL_MESSAGE(aText.toUtf8().getStr(), sal_Int32(-1), aText.indexOf(u"Page"));
++}
++
++// HST Office: the PDF options' "Print page numbers" (FilterData HstPageNumbers, passed only when
++// it differs from the page style) prints or hides the page number footer of that export only:
++// the page style and the modified state of the document stay as they were
++CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testHstPdfPageNumbersOption)
++{
++    loadFromURL(u"private:factory/scalc"_ustr);
++    uno::Reference<sheet::XSpreadsheetDocument> xDoc(mxComponent, UNO_QUERY_THROW);
++    uno::Reference<container::XIndexAccess> xIndex(xDoc->getSheets(), UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheet> xSheet(xIndex->getByIndex(0), UNO_QUERY_THROW);
++    xSheet->getCellByPosition(0, 0)->setFormula(u"Data1"_ustr);
++    uno::Reference<beans::XPropertySet> xStyle = lcl_defaultPageStyle(mxComponent);
++    uno::Reference<util::XModifiable> xModifiable(mxComponent, UNO_QUERY_THROW);
++    auto exportPdf = [this](std::optional<bool> oPageNumbers) {
++        uno::Sequence<beans::PropertyValue> aFilterData;
++        if (oPageNumbers)
++            aFilterData = { comphelper::makePropertyValue(u"HstPageNumbers"_ustr, *oPageNumbers) };
++        uno::Reference<frame::XStorable> xStorable(mxComponent, UNO_QUERY_THROW);
++        xStorable->storeToURL(
++            maTempFile.GetURL(),
++            { comphelper::makePropertyValue(u"FilterName"_ustr, u"calc_pdf_Export"_ustr),
++              comphelper::makePropertyValue(u"FilterData"_ustr, aFilterData) });
++        return lcl_pdfText(maTempFile.GetURL());
++    };
++    auto footerOn = [&xStyle]() { return xStyle->getPropertyValue(u"FooterIsOn"_ustr).get<bool>(); };
++
++    // The footer of a new workbook is off: the option prints "Page 1" in this export only
++    xModifiable->setModified(false);
++    OUString aText = exportPdf(true);
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Data1") >= 0);
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Page 1") >= 0);
++    CPPUNIT_ASSERT(!footerOn());
++    CPPUNIT_ASSERT(!xModifiable->isModified());
++    aText = exportPdf(std::nullopt);
++    CPPUNIT_ASSERT_EQUAL_MESSAGE(aText.toUtf8().getStr(), sal_Int32(-1), aText.indexOf(u"Page"));
++
++    // An empty footer prints "Page N" too, and stays empty
++    lcl_setFooterCenter(xStyle, OUString());
++    xModifiable->setModified(false);
++    aText = exportPdf(true);
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Page 1") >= 0);
++    CPPUNIT_ASSERT_EQUAL(OUString(), lcl_footerContent(xStyle)->getCenterText()->getString());
++    CPPUNIT_ASSERT(!xModifiable->isModified());
++
++    // A footer that is on is left out of this export only
++    lcl_setFooterCenter(xStyle, u"Prepared by HST"_ustr);
++    xStyle->setPropertyValue(u"FooterIsOn"_ustr, uno::Any(true));
++    xModifiable->setModified(false);
++    aText = exportPdf(false);
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Data1") >= 0);
++    CPPUNIT_ASSERT_EQUAL_MESSAGE(aText.toUtf8().getStr(), sal_Int32(-1),
++                                 aText.indexOf(u"Prepared by HST"));
++    CPPUNIT_ASSERT(footerOn());
++    CPPUNIT_ASSERT(!xModifiable->isModified());
++    aText = exportPdf(std::nullopt);
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Prepared by HST") >= 0);
++}
++
+ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testTdf84012)
+ {
+     std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
+--- a/sc/sdi/docsh.sdi
++++ b/sc/sdi/docsh.sdi
+@@ -38,6 +38,7 @@ interface TableSelection
+     SID_PRINTSCALE_FIT_ROWS     [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_PRINTSCALE_OPTIONS      [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_PRINTSCALE_MENU         [ StateMethod = GetState; ]
++    SID_HST_PAGE_NUMBERS        [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_DETECTIVE_DEL_ALL   [ ExecMethod = Execute; StateMethod = GetState; ]
+     FID_TABLE_VISIBLE   [ ExecMethod = ExecuteTable; StateMethod = GetStateTable; ]
+     FID_TAB_MOVE        [ ExecMethod = ExecuteTable; StateMethod = GetStateTable; ]
+--- a/sc/sdi/scalc.sdi
++++ b/sc/sdi/scalc.sdi
+@@ -6493,6 +6493,26 @@ SvxZoomSliderItem ScalingFactor SID_PREVIEW_SCALINGFACTOR
+     GroupId = SfxGroupId::Format;
+ ]
+ 
++// HST Office: Page Layout > Page Setup > Page Numbers: the footer of the sheet's page style on or off
++// (a footer without content gets "Page N"); the argument switches it on (TRUE) or off (FALSE)
++SfxBoolItem HstPageNumbers SID_HST_PAGE_NUMBERS
++
++[
++    AutoUpdate = TRUE,
++    FastCall = FALSE,
++    ReadOnlyDoc = FALSE,
++    Toggle = FALSE,
++    Container = FALSE,
++    RecordAbsolute = FALSE,
++    RecordPerSet;
++
++
++    AccelConfig = TRUE,
++    MenuConfig = TRUE,
++    ToolBoxConfig = TRUE,
++    GroupId = SfxGroupId::Format;
++]
++
+ // HST Office: print scaling of the selected sheets (page style scale items); PrintScaleMenu holds the list
+ 
+ SfxBoolItem PrintScaleNone SID_PRINTSCALE_NONE
+--- a/sc/source/core/data/attrib.cxx
++++ b/sc/source/core/data/attrib.cxx
+@@ -23,6 +23,8 @@
+ 
+ #include <editeng/editeng.hxx>
+ #include <editeng/editobj.hxx>
++#include <editeng/eeitem.hxx>
++#include <editeng/flditem.hxx>
+ #include <editeng/eerdll.hxx>
+ #include <editeng/borderline.hxx>
+ #include <editeng/itemtype.hxx>
+@@ -411,6 +413,47 @@ ScPageHFItem::~ScPageHFItem()
+ {
+ }
+ 
++namespace
++{
++bool lcl_IsAreaEmpty( const EditTextObject* pArea )
++{
++    if ( !pArea )
++        return true;
++    // a field is a character of the paragraph text
++    for ( sal_Int32 nPara = 0; nPara < pArea->GetParagraphCount(); ++nPara )
++        if ( !pArea->GetText( nPara ).isEmpty() )
++            return false;
++    return true;
++}
++}
++
++bool ScPageHFItem::IsEmpty() const
++{
++    return lcl_IsAreaEmpty( pLeftArea.get() ) && lcl_IsAreaEmpty( pCenterArea.get() )
++           && lcl_IsAreaEmpty( pRightArea.get() );
++}
++
++std::unique_ptr<ScPageHFItem> ScPageHFItem::CreatePageNumberFooter( sal_uInt16 nWhichP,
++                                                                    SfxItemPool* pEditEnginePool )
++{
++    ScEditEngineDefaulter aEdEngine( pEditEnginePool );
++    aEdEngine.SetUpdateLayout( false );
++    std::unique_ptr<EditTextObject> pEmpty = aEdEngine.CreateTextObject();
++
++    // [empty][Page \STR_PAGE\][empty]
++    const OUString aStr = ScResId( STR_PAGE ) + " ";
++    aEdEngine.SetTextCurrentDefaults( aStr );
++    aEdEngine.QuickInsertField( SvxFieldItem( SvxPageField(), EE_FEATURE_FIELD ),
++                                ESelection( 0, aStr.getLength() ) );
++    std::unique_ptr<EditTextObject> pPageNumber = aEdEngine.CreateTextObject();
++
++    auto pItem = std::make_unique<ScPageHFItem>( nWhichP );
++    pItem->SetLeftArea( *pEmpty );
++    pItem->SetCenterArea( *pPageNumber );
++    pItem->SetRightArea( *pEmpty );
++    return pItem;
++}
++
+ bool ScPageHFItem::QueryValue( uno::Any& rVal, sal_uInt8 /* nMemberId */ ) const
+ {
+     rtl::Reference<ScHeaderFooterContentObj> xContent =
+--- a/sc/source/core/data/stlpool.cxx
++++ b/sc/source/core/data/stlpool.cxx
+@@ -343,17 +343,9 @@ void ScStyleSheetPool::CreateStandardStyles()
+     pSet->Put( aHeaderItem );
+ 
+     // Footer (off):
+-    // [empty][Page \STR_PAGE\][empty]
++    // [empty][Page \STR_PAGE\][empty], the footer the Page Numbers switch of the ribbon fills in
+ 
+-    aStr = ScResId( STR_PAGE ) + " ";
+-    aEdEngine.SetTextCurrentDefaults( aStr );
+-    nStrLen = aStr.getLength();
+-    aEdEngine.QuickInsertField( SvxFieldItem(SvxPageField(), EE_FEATURE_FIELD), ESelection(0,nStrLen) );
+-    pTxtObj = aEdEngine.CreateTextObject();
+-    aFooterItem.SetLeftArea  ( *pEmptyTxtObj );
+-    aFooterItem.SetCenterArea( *pTxtObj );
+-    aFooterItem.SetRightArea ( *pEmptyTxtObj );
+-    pSet->Put( aFooterItem );
++    pSet->Put( *ScPageHFItem::CreatePageNumberFooter( ATTR_PAGE_FOOTERRIGHT, pDoc->GetEditEnginePool() ) );
+ 
+     // 2. Report
+ 
+--- a/sc/source/core/tool/printopt.cxx
++++ b/sc/source/core/tool/printopt.cxx
+@@ -38,13 +38,15 @@ void ScPrintOptions::SetDefaults()
+     bSkipEmpty = true;
+     bAllSheets = false;
+     bForceBreaks = false;
++    ePageNumbers = ScPrintPageNumbers::PageStyle;
+ }
+ 
+ bool ScPrintOptions::operator==( const ScPrintOptions& rOpt ) const
+ {
+     return bSkipEmpty == rOpt.bSkipEmpty
+         && bAllSheets == rOpt.bAllSheets
+-        && bForceBreaks == rOpt.bForceBreaks;
++        && bForceBreaks == rOpt.bForceBreaks
++        && ePageNumbers == rOpt.ePageNumbers;
+ }
+ 
+ ScTpPrintItem::ScTpPrintItem( const ScPrintOptions& rOpt ) :
+--- a/sc/source/ui/docshell/docsh4.cxx
++++ b/sc/source/ui/docshell/docsh4.cxx
+@@ -2165,6 +2165,7 @@ void ScDocShell::PageStyleModified( std::u16string_view rStyleName, bool bApi )
+         pBindings->Invalidate( FID_RESET_PRINTZOOM );
+         pBindings->Invalidate( SID_ATTR_PARA_LEFT_TO_RIGHT );
+         pBindings->Invalidate( SID_ATTR_PARA_RIGHT_TO_LEFT );
++        pBindings->Invalidate( SID_HST_PAGE_NUMBERS ); // HST Office: the footer may be on or off now
+     }
+ }
+ 
+--- /dev/null
++++ b/sc/source/ui/docshell/hstpagenumbers.cxx
+@@ -0,0 +1,135 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++
++#include <hstpagenumbers.hxx>
++
++#include <attrib.hxx>
++#include <docsh.hxx>
++#include <document.hxx>
++#include <globstr.hrc>
++#include <sc.hrc>
++#include <scitems.hxx>
++#include <scresid.hxx>
++#include <stlpool.hxx>
++#include <tabvwsh.hxx>
++#include <undostyl.hxx>
++
++#include <editeng/editobj.hxx>
++#include <sfx2/bindings.hxx>
++#include <sfx2/request.hxx>
++#include <svl/eitem.hxx>
++#include <svl/itemset.hxx>
++#include <svl/style.hxx>
++#include <svl/undo.hxx>
++#include <svx/setitem.hxx>
++
++#include <memory>
++
++namespace sc::pagenumbers
++{
++namespace
++{
++SfxStyleSheetBase* FindPageStyle(const ScDocument& rDoc, SCTAB nTab)
++{
++    return rDoc.GetStyleSheetPool()->Find(rDoc.GetPageStyle(nTab), SfxStyleFamily::Page);
++}
++
++/// Whether every footer of the style that can print is empty: the right (or only) one, the left one
++/// of a footer that differs on left pages, the first page one of a footer that differs there.
++bool IsFooterEmpty(const SfxItemSet& rStyleSet)
++{
++    const SfxItemSet& rFooterSet = rStyleSet.Get(ATTR_PAGE_FOOTERSET).GetItemSet();
++    const bool bShared = rFooterSet.Get(ATTR_PAGE_SHARED).GetValue();
++    const bool bSharedFirst = rFooterSet.Get(ATTR_PAGE_SHARED_FIRST).GetValue();
++    return rStyleSet.Get(ATTR_PAGE_FOOTERRIGHT).IsEmpty()
++           && (bShared || rStyleSet.Get(ATTR_PAGE_FOOTERLEFT).IsEmpty())
++           && (bSharedFirst || rStyleSet.Get(ATTR_PAGE_FOOTERFIRST).IsEmpty());
++}
++}
++
++bool IsShown(const ScDocument& rDoc, SCTAB nTab)
++{
++    const SfxStyleSheetBase* pStyle = FindPageStyle(rDoc, nTab);
++    if (!pStyle)
++        return false;
++    // as ScPrintFunc: a footer prints only when the style holds its footer set
++    const SvxSetItem* pFooterSet
++        = pStyle->GetItemSet().GetItemIfSet(ATTR_PAGE_FOOTERSET, false);
++    return pFooterSet && pFooterSet->GetItemSet().Get(ATTR_PAGE_ON).GetValue();
++}
++
++bool SetShown(ScDocShell& rDocShell, SCTAB nTab, bool bShow)
++{
++    ScDocument& rDoc = rDocShell.GetDocument();
++    if (rDocShell.IsReadOnly() || nTab < 0 || nTab >= rDoc.GetTableCount()
++        || IsShown(rDoc, nTab) == bShow)
++        return false;
++    SfxStyleSheetBase* pStyle = FindPageStyle(rDoc, nTab);
++    if (!pStyle)
++        return false;
++
++    SfxUndoManager* pUndoMgr = rDoc.IsUndoEnabled() ? rDocShell.GetUndoManager() : nullptr;
++    ScStyleSaveData aOldData;
++    if (pUndoMgr)
++        aOldData.InitFromStyle(pStyle);
++
++    SfxItemSet& rStyleSet = pStyle->GetItemSet();
++    SvxSetItem aFooterSet(rStyleSet.Get(ATTR_PAGE_FOOTERSET));
++    aFooterSet.GetItemSet().Put(SfxBoolItem(ATTR_PAGE_ON, bShow));
++    // Written straight into the style, as ScDocShell::SetPrintZoom does (see sc::printscale)
++    rStyleSet.Put(aFooterSet);
++    if (bShow && IsFooterEmpty(rStyleSet))
++    {
++        SfxItemPool* pEditPool = rDoc.GetEditEnginePool();
++        for (sal_uInt16 nWhich : { ATTR_PAGE_FOOTERRIGHT, ATTR_PAGE_FOOTERLEFT, ATTR_PAGE_FOOTERFIRST })
++            rStyleSet.Put(*ScPageHFItem::CreatePageNumberFooter(nWhich, pEditPool));
++    }
++
++    const OUString aName = pStyle->GetName();
++    if (pUndoMgr)
++    {
++        ScStyleSaveData aNewData;
++        aNewData.InitFromStyle(pStyle);
++        const OUString aComment = ScResId(STR_UNDO_HST_PAGE_NUMBERS);
++        ViewShellId nViewShellId(-1);
++        if (ScTabViewShell* pViewSh = ScTabViewShell::GetActiveViewShell())
++            nViewShellId = pViewSh->GetViewShellId();
++        pUndoMgr->EnterListAction(aComment, aComment, 0, nViewShellId);
++        pUndoMgr->AddUndoAction(
++            std::make_unique<ScUndoModifyStyle>(rDocShell, SfxStyleFamily::Page, aOldData, aNewData));
++        pUndoMgr->LeaveListAction();
++    }
++    // page breaks, the modified flag and the state of the switch (SID_HST_PAGE_NUMBERS)
++    rDocShell.PageStyleModified(aName, true);
++    rDocShell.PostPaint(0, 0, 0, rDoc.MaxCol(), rDoc.MaxRow(), MAXTAB,
++                        PaintPartFlags::Grid | PaintPartFlags::Left);
++    return true;
++}
++
++void Execute(ScDocShell& rDocShell, SCTAB nTab, SfxRequest& rReq)
++{
++    bool bShow = !IsShown(rDocShell.GetDocument(), nTab);
++    if (const SfxBoolItem* pArg = rReq.GetArg<SfxBoolItem>(SID_HST_PAGE_NUMBERS))
++        bShow = pArg->GetValue();
++    SetShown(rDocShell, nTab, bShow);
++    rReq.AppendItem(SfxBoolItem(SID_HST_PAGE_NUMBERS, bShow));
++    rReq.Done();
++}
++
++void GetState(const ScDocShell& rDocShell, SCTAB nTab, SfxItemSet& rSet, sal_uInt16 nWhich)
++{
++    // as the page style dialog: page styles cannot change in a read-only or shared document
++    if (rDocShell.IsReadOnly() || rDocShell.IsDocShared())
++    {
++        rSet.DisableItem(nWhich);
++        return;
++    }
++    rSet.Put(SfxBoolItem(nWhich, IsShown(rDocShell.GetDocument(), nTab)));
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/sc/source/ui/inc/hstpagenumbers.hxx
+@@ -0,0 +1,41 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ */
++
++#pragma once
++
++#include <types.hxx>
++
++class ScDocShell;
++class ScDocument;
++class SfxItemSet;
++class SfxRequest;
++
++/** HST Office: the "Page Numbers" switch of the Sheets ribbon (.uno:HstPageNumbers, Page Layout >
++    Page Setup): the footer of the page style of a sheet on or off in one click, as Format > Page
++    Style > Footer > "Footer on" does.
++
++    Switched on, a footer without any content gets "Page <page number>" in its centre, the footer
++    of a new workbook; a footer with content (written by the user or saved in the file) is only
++    shown, never replaced. Switched off, the footer is hidden and keeps its content. */
++namespace sc::pagenumbers
++{
++/** Whether the page style of the sheet prints its footer. */
++bool IsShown(const ScDocument& rDoc, SCTAB nTab);
++
++/** Shows or hides the footer of the page style of the sheet, as one undo step. Does nothing on a
++    read-only document or when the footer already is so. Returns whether anything changed. */
++bool SetShown(ScDocShell& rDocShell, SCTAB nTab, bool bShow);
++
++/** Runs .uno:HstPageNumbers for the sheet: its Boolean argument, or the opposite of the state. */
++void Execute(ScDocShell& rDocShell, SCTAB nTab, SfxRequest& rReq);
++
++/** The state of .uno:HstPageNumbers for the sheet: checked while the footer is shown, disabled while
++    the page style cannot change (read-only or shared document). */
++void GetState(const ScDocShell& rDocShell, SCTAB nTab, SfxItemSet& rSet, sal_uInt16 nWhich);
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sc/source/ui/inc/printfun.hxx
++++ b/sc/source/ui/inc/printfun.hxx
+@@ -261,6 +261,8 @@ private:
+     ScRange             aLastSourceRange;
+     ScPrintHFParam      aHdr;
+     ScPrintHFParam      aFtr;
++    /// HST Office: "Page N", printed in an empty footer that a printout shows (ScPrintPageNumbers)
++    std::unique_ptr<ScPageHFItem> pHstPageNumberFooter;
+     ScPageTableParam    aTableParam;
+     ScPageAreaParam     aAreaParam;
+ 
+--- a/sc/source/ui/unoobj/docuno.cxx
++++ b/sc/source/ui/unoobj/docuno.cxx
+@@ -1889,6 +1889,8 @@ bool ScModelObj::FillRenderMarkData( const uno::Any& aSelection,
+     sal_Int32 nPrintRange = 0;          // all pages / pages
+     sal_Int32 nEOContent = 0;          // even pages / odd pages
+     OUString aPageRange;           // "pages" edit value
++    // HST Office: the PDF export shows or hides the page number footer for this export only
++    ScPrintPageNumbers ePageNumbers = ScPrintPageNumbers::PageStyle;
+ 
+     for( const auto& rOption : rOptions )
+     {
+@@ -1925,6 +1927,12 @@ bool ScModelObj::FillRenderMarkData( const uno::Any& aSelection,
+         {
+             rOption.Value >>= rbRenderToGraphic;
+         }
++        else if ( rOption.Name == "HstPageNumbers" )
++        {
++            bool bPageNumbers = false;
++            if ( rOption.Value >>= bPageNumbers )
++                ePageNumbers = bPageNumbers ? ScPrintPageNumbers::Show : ScPrintPageNumbers::Hide;
++        }
+     }
+ 
+     // "Print Content" selection wins over "Selected Sheets" option
+@@ -2025,6 +2033,7 @@ bool ScModelObj::FillRenderMarkData( const uno::Any& aSelection,
+     ScPrintOptions aNewOptions;
+     aNewOptions.SetSkipEmpty( bSuppressEmptyPages );
+     aNewOptions.SetAllSheets( !bSelectedSheetsOnly );
++    aNewOptions.SetPageNumbers( ePageNumbers );
+     rStatus.SetOptions( aNewOptions );
+ 
+     // "PrintRange" enables (1) or disables (0) the "PageRange" edit
+--- a/sc/source/ui/view/printfun.cxx
++++ b/sc/source/ui/view/printfun.cxx
+@@ -58,6 +58,7 @@
+ #include <scresid.hxx>
+ #include <pagedata.hxx>
+ #include <printopt.hxx>
++#include <optional>
+ #include <prevloc.hxx>
+ #include <scmod.hxx>
+ #include <drwlayer.hxx>
+@@ -647,7 +648,10 @@ void ScPrintFunc::DrawToDev(ScDocument& rDoc, OutputDevice* pDev, double /* nPri
+ 
+ //          Printing
+ 
+-static void lcl_FillHFParam( ScPrintHFParam& rParam, const SfxItemSet* pHFSet )
++// HST Office: oEnable shows or hides the header or footer whatever its page style says (a printout's
++// page numbers, ScPrintPageNumbers)
++static void lcl_FillHFParam( ScPrintHFParam& rParam, const SfxItemSet* pHFSet,
++                             std::optional<bool> oEnable = std::nullopt )
+ {
+     //  nDistance must be initialized differently before
+     if ( pHFSet == nullptr )
+@@ -659,7 +663,7 @@ static void lcl_FillHFParam( ScPrintHFParam& rParam, const SfxItemSet* pHFSet )
+     }
+     else
+     {
+-        rParam.bEnable  = pHFSet->Get(ATTR_PAGE_ON).GetValue();
++        rParam.bEnable  = oEnable ? *oEnable : pHFSet->Get(ATTR_PAGE_ON).GetValue();
+         rParam.bDynamic = pHFSet->Get(ATTR_PAGE_DYNAMIC).GetValue();
+         rParam.bShared  = pHFSet->Get(ATTR_PAGE_SHARED).GetValue();
+         rParam.bSharedFirst = pHFSet->Get(ATTR_PAGE_SHARED_FIRST).GetValue();
+@@ -905,14 +909,38 @@ void ScPrintFunc::InitParam( const ScPrintOptions* pOptions )
+     aFtr.pRight     = &pParamSet->Get(ATTR_PAGE_FOOTERRIGHT);
+     aFtr.pFirst     = &pParamSet->Get(ATTR_PAGE_FOOTERFIRST);
+ 
++    // HST Office: a printout or PDF export can show or hide the page number footer without changing
++    // the page style. Shown, a footer without any content prints "Page N", the footer of a new
++    // workbook; a footer the user wrote is printed as it is.
++    const ScPrintPageNumbers ePageNumbers = pOptions ? pOptions->GetPageNumbers() : ScPrintPageNumbers::PageStyle;
++    std::optional<bool> oFooterOn;
++    if ( ePageNumbers != ScPrintPageNumbers::PageStyle )
++        oFooterOn = ePageNumbers == ScPrintPageNumbers::Show;
++
+     const SfxItemSet* pFooterSet = nullptr;
+     if ( const SvxSetItem* pFooterSetItem = pParamSet->GetItemIfSet( ATTR_PAGE_FOOTERSET, false ) )
+-    {
+         pFooterSet = &pFooterSetItem->GetItemSet();
++    else if ( oFooterOn.value_or( false ) )
++        pFooterSet = &pParamSet->Get( ATTR_PAGE_FOOTERSET ).GetItemSet();
++    if ( pFooterSet )
++    {
+                                                         // Footline has space above
+         aFtr.nDistance  = pFooterSet->Get(ATTR_ULSPACE).GetUpper();
+     }
+-    lcl_FillHFParam( aFtr, pFooterSet );
++    lcl_FillHFParam( aFtr, pFooterSet, oFooterOn );
++
++    if ( oFooterOn.value_or( false ) && aFtr.bEnable )
++    {
++        bool bShared = aFtr.bShared, bSharedFirst = aFtr.bSharedFirst;
++        bool bEmpty = aFtr.pRight->IsEmpty() && ( bShared || aFtr.pLeft->IsEmpty() )
++                      && ( bSharedFirst || aFtr.pFirst->IsEmpty() );
++        if ( bEmpty )
++        {
++            pHstPageNumberFooter = ScPageHFItem::CreatePageNumberFooter( ATTR_PAGE_FOOTERRIGHT,
++                                                                         rDoc.GetEditEnginePool() );
++            aFtr.pLeft = aFtr.pRight = aFtr.pFirst = pHstPageNumberFooter.get();
++        }
++    }
+ 
+     // Compile Table-/Area-Params from single Items
+ 
+--- a/sc/source/ui/view/tabvwsh3.cxx
++++ b/sc/source/ui/view/tabvwsh3.cxx
+@@ -37,6 +37,7 @@
+ #include <appoptio.hxx>
+ #include <tabvwsh.hxx>
+ #include <printscale.hxx>
++#include <hstpagenumbers.hxx>
+ #include <document.hxx>
+ #include <sc.hrc>
+ #include <helpids.h>
+@@ -503,6 +504,11 @@ void ScTabViewShell::Execute( SfxRequest& rReq )
+             }
+             break;
+ 
++        case SID_HST_PAGE_NUMBERS:
++            // HST Office: the page number footer of the sheet's page style on or off
++            sc::pagenumbers::Execute( *GetViewData().GetDocShell(), GetViewData().CurrentTabForData(), rReq );
++            break;
++
+         case SID_JUMPTOMARK:
+         case SID_CURRENTCELL:
+             if ( pReqArgs )
+--- a/sc/source/ui/view/tabvwsha.cxx
++++ b/sc/source/ui/view/tabvwsha.cxx
+@@ -81,6 +81,7 @@
+ #include <printfun.hxx>
+ #include <undostyl.hxx>
+ #include <printscale.hxx>
++#include <hstpagenumbers.hxx>
+ #include <futext.hxx>
+ 
+ #include <memory>
+@@ -558,6 +559,11 @@ void ScTabViewShell::GetState( SfxItemSet& rSet )
+                     sc::printscale::GetSlotState( *pDocShell, nTab, rSet, nWhich );
+                 break;
+ 
++            case SID_HST_PAGE_NUMBERS:
++                if ( pDocShell )
++                    sc::pagenumbers::GetState( *pDocShell, nTab, rSet, nWhich );
++                break;
++
+             case SID_PRINTPREVIEW:
+                 // Toggle slot needs a State
+                 rSet.Put( SfxBoolItem( nWhich, false ) );
+--- a/sc/uiconfig/scalc/ui/notebookbar.ui
++++ b/sc/uiconfig/scalc/ui/notebookbar.ui
+@@ -8473,7 +8473,7 @@ Table</property>
+                         <property name="can-focus">False</property>
+                         <property name="row-spacing">3</property>
+                         <property name="column-spacing">3</property>
+-                        <property name="hst-ribbon-layout">kinds=MMMMMMM</property>
++                        <property name="hst-ribbon-layout">kinds=MMMMMMMM</property>
+                         <accessibility>
+                           <relation type="labelled-by" target="lbLayoutPage"/>
+                         </accessibility>
+@@ -8645,6 +8645,39 @@ Table</property>
+                             <property name="height">3</property>
+                           </packing>
+                         </child>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxLayoutHstPageNumbers">
++                            <property name="visible">True</property>
++                            <property name="can-focus">True</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="vexpand">True</property>
++                            <property name="toolbar-style">both</property>
++                            <property name="show-arrow">False</property>
++                            <property name="icon_size">3</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnLayoutHstPageNumbers">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label" translatable="yes" context="TabbedCalc|btnLayoutHstPageNumbers">Page Numbers</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnLayoutHstPageNumbers">Page Numbers</property>
++                                <property name="hst-ribbon-description" translatable="yes" context="TabbedCalc|btnLayoutHstPageNumbers">Print "Page N" at the bottom of every page, or stop printing it. A footer you wrote is kept.</property>
++                                <property name="action-name">.uno:HstPageNumbers</property>
++                                <property name="icon-name">cmd/lc_insertpagenumberfield.png</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">7</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
+                         <child>
+                           <object class="GtkBox" id="bxHstCaptionLayoutPage">
+                             <property name="visible">True</property>
+@@ -8716,7 +8749,7 @@ Table</property>
+                           <packing>
+                             <property name="left-attach">0</property>
+                             <property name="top-attach">3</property>
+-                            <property name="width">7</property>
++                            <property name="width">8</property>
+                             <property name="height">1</property>
+                           </packing>
+                         </child>
+@@ -8727,7 +8760,7 @@ Table</property>
+                             <property name="orientation">vertical</property>
+                           </object>
+                           <packing>
+-                            <property name="left-attach">7</property>
++                            <property name="left-attach">8</property>
+                             <property name="top-attach">0</property>
+                             <property name="width">1</property>
+                             <property name="height">4</property>
+--- a/sfx2/source/notebookbar/HstKeyTipTable.hxx
++++ b/sfx2/source/notebookbar/HstKeyTipTable.hxx
+@@ -116,6 +116,9 @@ inline constexpr Key COMMAND_KEYS[] = {
+     { "HstPreviewTransition", "P" }, { "HstPreviewAnimation", "P" }, { "HstApplyTransitionToAll", "L" },
+     // Sheets Page Layout: Scaling ▾ (hst-sheets-print-scaling.patch), beside M, O, SZ, R, B
+     { "PrintScaleMenu", "SC" },
++    // Sheets Page Layout: Page Numbers (hstpagenumbers.cxx), the letters of the familiar word
++    // processor's Page Number
++    { "HstPageNumbers", "NU" },
+     // menu buttons (widget ids)
+     { "btnHomeHstSelect", "SL" }, { "btnHstHomeSelect", "SL" }, { "btnHomeHstCellsInsert", "I" },
+     { "btnHomeHstCellsDelete", "D" }, { "btnHomeHstCellsFormat", "O" }, { "btnHomeHstEditingSortFilter", "S" },
+--- a/translations/source/vi/filter/messages.po
++++ b/translations/source/vi/filter/messages.po
+@@ -495,6 +495,18 @@ msgctxt "pdfgeneralpage|booklet"
+ msgid "Boo_klet (two pages per sheet side, fold in half)"
+ msgstr "Xếp trang thành sách gấp đôi (2 trang mỗi mặt giấy)"
+ 
++#. hstPN
++#: filter/uiconfig/ui/pdfgeneralpage.ui
++msgctxt "pdfgeneralpage|pagenumbers"
++msgid "Print page _numbers"
++msgstr "In số trang (_N)"
++
++#. hstPN
++#: filter/uiconfig/ui/pdfgeneralpage.ui
++msgctxt "pdfgeneralpage|extended_tip|pagenumbers"
++msgid "Prints \"Page N\" at the bottom of every page of this PDF. Starts as the page style of the current sheet prints its footer; the spreadsheet is not changed."
++msgstr "In “Trang N” ở cuối mỗi trang của tệp PDF này. Ban đầu theo chân trang của kiểu trang trang tính đang xem; bảng tính không bị thay đổi."
++
+ #. hstBt
+ #: filter/uiconfig/ui/pdfgeneralpage.ui
+ msgctxt "pdfgeneralpage|extended_tip|booklet"
+--- a/translations/source/vi/officecfg/registry/data/org/openoffice/Office/UI.po
++++ b/translations/source/vi/officecfg/registry/data/org/openoffice/Office/UI.po
+@@ -956,6 +956,26 @@ msgctxt ""
+ msgid "Scaling Factor"
+ msgstr "Hệ số tỷ lệ"
+ 
++#. hstPGN
++#: CalcCommands.xcu
++msgctxt ""
++"CalcCommands.xcu\n"
++"..CalcCommands.UserInterface.Commands..uno:HstPageNumbers\n"
++"Label\n"
++"value.text"
++msgid "Page Numbers"
++msgstr "Số trang"
++
++#. hstPGN
++#: CalcCommands.xcu
++msgctxt ""
++"CalcCommands.xcu\n"
++"..CalcCommands.UserInterface.Commands..uno:HstPageNumbers\n"
++"TooltipLabel\n"
++"value.text"
++msgid "Print the page number at the bottom of every page of the sheet"
++msgstr "In số trang ở cuối mỗi trang của trang tính"
++
+ #. hstPSC
+ #: CalcCommands.xcu
+ msgctxt ""
+--- a/translations/source/vi/sc/messages.po
++++ b/translations/source/vi/sc/messages.po
+@@ -699,6 +699,12 @@ msgctxt "STR_UNDO_PRINTSCALE"
+ msgid "Change Scale"
+ msgstr "Đổi tỷ lệ"
+ 
++#. hstPN
++#: sc/inc/globstr.hrc
++msgctxt "STR_UNDO_HST_PAGE_NUMBERS"
++msgid "Page Numbers"
++msgstr "Số trang"
++
+ #. D3vF9
+ #: sc/inc/globstr.hrc:123
+ msgctxt "STR_UNDO_DRAG_BREAK"
+@@ -1327,6 +1333,18 @@ msgctxt "TabbedCalc|btnLayoutPrintScaleMenu"
+ msgid "Scaling"
+ msgstr "Thu phóng khi in"
+ 
++#. hstUX
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnLayoutHstPageNumbers"
++msgid "Page Numbers"
++msgstr "Số trang"
++
++#. hstUX
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnLayoutHstPageNumbers"
++msgid "Print \"Page N\" at the bottom of every page, or stop printing it. A footer you wrote is kept."
++msgstr "In “Trang N” ở cuối mỗi trang hoặc thôi in. Chân trang bạn tự soạn được giữ nguyên."
++
+ #. hstUX
+ #: sc/uiconfig/scalc/ui/notebookbar.ui
+ msgctxt "TabbedCalc|btnPrintPrintScaleMenu"
