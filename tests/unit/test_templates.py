@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / "scripts"))
 from templates.catalog import load, official, safe_formula, validate
-from templates.official import check_official_archive, normalize, slug
+from templates.official import _vietnamese, check_official_archive, normalize, slug
 from templates.odf import NS, package, q, read_json, xml
 from templates.runtime_checks import fixture_copy
 from templates.validation import check_archive
@@ -298,6 +298,108 @@ class OfficialFormsTest(unittest.TestCase):
         self.assertNotIn("Internet_20_link", cleaned.split("Luật Bảo hiểm xã hội")[0][-80:])
         self.assertIn("Luật Bảo hiểm xã hội", cleaned)
 
+    def test_text_language_is_vietnamese(self):
+        """The issued files set English, Portuguese (Brazil: TK1-TS), Afrikaans, Dutch, Swedish or no language;
+        every form now spells Latin text as Vietnamese, the default paragraph or cell style included. Asian and
+        complex-script languages are not Latin text and stay."""
+        for entry in self.forms:
+            with self.subTest(form=entry["id"]), ZipFile(BASE / "templates" / entry["source"]) as archive:
+                for part in ("styles.xml", "content.xml"):
+                    tree = ET.fromstring(archive.read(part))
+                    languages = {(p.get(q("fo:language")), p.get(q("fo:country")))
+                                 for p in tree.iter(q("style:text-properties"))}
+                    self.assertLessEqual(languages, {(None, None), ("vi", "VN")}, part)
+                    self.assertNotIn('style:rfc-language-tag="', archive.read(part).decode(), part)
+        entry = next(e for e in self.forms if e["id"] == "bhxh-tk1-ts")
+        source = BASE / "templates" / entry["source"]
+        with ZipFile(source) as archive:
+            styles = archive.read("styles.xml").decode()
+        default = re.search(r'<style:default-style style:family="paragraph">.*?</style:default-style>',
+                            styles, re.S).group(0)
+        self.assertIn('fo:language="vi" fo:country="VN"', default)
+        for name, changed in [("Portuguese default", styles.replace(default, default.replace(
+                                  'fo:language="vi" fo:country="VN"', 'fo:language="pt" fo:country="BR"'))),
+                              ("no default language", styles.replace(default, default.replace(
+                                  ' fo:language="vi" fo:country="VN"', "")))]:
+            target = Path(self.temp.name) / (slug(name) + ".ott")
+            with ZipFile(source) as original, ZipFile(target, "w") as out:
+                for info in original.infolist():
+                    data = changed.encode() if info.filename == "styles.xml" else original.read(info.filename)
+                    out.writestr(info, data)
+            with self.subTest(name), self.assertRaises(ValueError):
+                check_official_archive(target, entry)
+            if name == "Portuguese default":  # what the import's repackaging makes of it
+                clean = Path(self.temp.name) / "tk1-clean.ott"
+                normalize(target, clean, entry, "TK1-TS")
+                check_official_archive(clean, entry)
+                with ZipFile(clean) as archive:
+                    self.assertEqual(archive.read("styles.xml"), styles.encode())
+        props = ('<style:text-properties style:font-name=".VnTime" fo:font-size="12pt" style:rfc-language-tag="x-none" '
+                 'fo:font-weight="bold" style:rfc-language-tag-asian="x-none" style:language-complex="ar"/>')
+        self.assertEqual(_vietnamese(props.encode()).decode(),
+                         '<style:text-properties style:font-name=".VnTime" fo:font-size="12pt" fo:font-weight="bold" '
+                         'style:rfc-language-tag-asian="x-none" style:language-complex="ar" '
+                         'fo:language="vi" fo:country="VN"/>')
+
+    def test_no_blank_page_before_a_page_break(self):
+        """TK1-TS printed a blank page 2: after the table of page 1 came an empty paragraph and Word's page-break
+        paragraph, which HST could not fit on page 1, and the instructions start a new page. The import drops empty
+        paragraphs right before a paragraph that starts a page; the checker rejects them."""
+        entry = next(e for e in self.forms if e["id"] == "bhxh-tk1-ts")
+        source = BASE / "templates" / entry["source"]
+        with ZipFile(source) as archive:
+            content = archive.read("content.xml").decode()
+        self.assertRegex(content, r'</table:table><text:p text:style-name="P\d+"[^>]*><text:span [^>]*>HƯỚNG DẪN LẬP')
+        self.assertIn("TỜ KHAI", "".join(ET.fromstring(content).itertext()).upper())
+        start = re.search(r'<text:p text:style-name="P\d+"[^>]*><text:span [^>]*>HƯỚNG DẪN LẬP', content).start()
+        target = Path(self.temp.name) / "tk1-blank.ott"
+        with ZipFile(source) as original, ZipFile(target, "w") as out:
+            for info in original.infolist():
+                data = original.read(info.filename)
+                if info.filename == "content.xml":
+                    data = (content[:start] + '<text:p text:style-name="Standard"/>' + content[start:]).encode()
+                out.writestr(info, data)
+        with self.assertRaises(ValueError):
+            check_official_archive(target, entry)
+
+    def test_import_drops_only_empty_paragraphs_at_a_page_break(self):
+        importer = script("templates/import-bhxh-forms")
+
+        class Item:
+            def __init__(self, text="", kind="Paragraph", page=False, portions=("Text",)):
+                self.String, self.kind, self.PageDescName, self.portions = text, kind, "", list(portions)
+                self.BreakType = type("Break", (), {"value": "PAGE_BEFORE" if page else "NONE"})()
+                self.disposed = False
+
+            def supportsService(self, name):
+                return name == "com.sun.star.text." + self.kind
+
+            def createEnumeration(self):
+                return Enumeration([type("Portion", (), {"TextPortionType": t})() for t in self.portions])
+
+            def dispose(self):
+                self.disposed = True
+
+        class Enumeration:
+            def __init__(self, items):
+                self.items = list(items)
+
+            def hasMoreElements(self):
+                return bool(self.items)
+
+            def nextElement(self):
+                return self.items.pop(0)
+
+        items = [Item("TỜ KHAI"), Item(kind="TextTable"), Item(), Item(portions=("SoftPageBreak",)),
+                 Item("HƯỚNG DẪN LẬP", page=True), Item(), Item(kind="TextTable"), Item(portions=("Frame",)),
+                 Item(page=True), Item("cuối")]
+        doc = type("Doc", (), {"Text": type("Text", (), {"createEnumeration": lambda self: Enumeration(items)})()})()
+        log = []
+        importer.drop_blank_before_page_breaks(doc, log)
+        self.assertEqual([i.disposed for i in items],
+                         [False, False, True, True, False, False, False, False, False, False])
+        self.assertEqual(log, ["bỏ 2 đoạn trống ngay trước ngắt trang (in ra thành trang trắng)"])
+
     def test_normalize_drops_unused_names_printer_and_people(self):
         entry = next(e for e in self.forms if e["module"] == "sheets")
         content = ('<?xml version="1.0" encoding="UTF-8"?><office:document-content office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
@@ -313,7 +415,11 @@ class OfficialFormsTest(unittest.TestCase):
                     '<config:config-item config:name="LoadReadonly" config:type="boolean">false</config:config-item>'
                     '</config:config-item-set></office:settings></office:document-settings>')
         styles = ('<office:document-styles office:version="1.3" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
-                  'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><office:master-styles>'
+                  'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+                  'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:styles>'
+                  '<style:default-style style:family="table-cell"><style:text-properties fo:font-size="10pt" '
+                  'fo:language="en" fo:country="US" style:language-asian="zh"/></style:default-style></office:styles>'
+                  '<office:master-styles>'
                   '<style:master-page style:name="Default"><style:header style:display="false"/>'
                   '<style:footer style:display="false"/></style:master-page></office:master-styles></office:document-styles>')
         raw, target = Path(self.temp.name) / "raw.ots", Path(self.temp.name) / "clean.ots"
@@ -328,6 +434,8 @@ class OfficialFormsTest(unittest.TestCase):
             self.assertNotIn("Rac", cleaned)
             self.assertNotIn("Phong Thu HP", archive.read("settings.xml").decode())
             self.assertIn("LoadReadonly", archive.read("settings.xml").decode())
+            self.assertIn('fo:font-size="10pt" style:language-asian="zh" fo:language="vi" fo:country="VN"/>',
+                          archive.read("styles.xml").decode())
             self.assertFalse(any(n.startswith("Configurations2/") for n in archive.namelist()))
             with patch.dict(os.environ, SOURCE_DATE_EPOCH="1767225600"):
                 normalize(raw, Path(self.temp.name) / "again.ots", entry, "X")

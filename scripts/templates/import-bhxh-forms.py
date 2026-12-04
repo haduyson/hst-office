@@ -13,7 +13,8 @@ them (Hướng dẫn lập) and the list of forms stay out, kept in the classifi
 opened by HST Office and
 stored as .ott (Văn bản) or .ots (Bảng tính), so the issued layout stays (row heights are fixed at the heights the
 issued file shows); the only content changes are listed in the log: hidden scratch sheets, defined names no
-formula uses, links to other workbooks, formulas the issuer left as #REF!, comments. In a workbook the office's own
+formula uses, links to other workbooks, formulas the issuer left as #REF!, comments, empty paragraphs right before a page
+break (a blank printed page). In a workbook the office's own
 "Default" page style prints no header or footer (see plain_default_page_style). scripts/templates/official.normalize then writes templates/bhxh/<id>.<ext> with neutral metadata,
 and the "official" list of templates/catalog.json is rewritten. The generator and checker never need the office.
 """
@@ -207,6 +208,49 @@ def fix_sheets(doc, log):
     return sum(len(formula_cells(sheets.getByName(s))) for s in sheets.ElementNames)
 
 
+BLANK_PORTIONS = {"Text", "SoftPageBreak"}  # the only text portions an empty paragraph without anchors or marks has
+
+
+def blank(paragraph):
+    """An empty paragraph with nothing anchored, bookmarked or fielded in it."""
+    if paragraph.String:
+        return False
+    portions = paragraph.createEnumeration()
+    while portions.hasMoreElements():
+        if portions.nextElement().TextPortionType not in BLANK_PORTIONS:
+            return False
+    return True
+
+
+def starts_page(paragraph):
+    return paragraph.BreakType.value == "PAGE_BEFORE" or bool(paragraph.PageDescName)
+
+
+def drop_blank_before_page_breaks(doc, log):
+    """Empty paragraphs right before a paragraph that starts a new page print nothing; they only push to the next
+    page when the page above is full. The issued TK1-TS ends page 1 with its table and then an empty paragraph and a
+    paragraph holding only Word's page break (w:br w:type="page"); Word fits both on page 1 (4 pages), but HST lays the
+    table a little taller, so the two empty paragraphs filled page 2 and the instructions began on page 3: one blank
+    sheet in every print. Removing them changes no word and no visible spacing."""
+    run, dropped = [], []
+    items = doc.Text.createEnumeration()
+    while items.hasMoreElements():
+        item = items.nextElement()
+        if not item.supportsService("com.sun.star.text.Paragraph"):
+            run = []  # a table between: the empty paragraphs are not at a page break
+        elif starts_page(item):
+            dropped += run
+            run = []
+        elif blank(item):
+            run.append(item)
+        else:
+            run = []
+    for paragraph in dropped:
+        paragraph.dispose()
+    if dropped:
+        log.append(f"bỏ {len(dropped)} đoạn trống ngay trước ngắt trang (in ra thành trang trắng)")
+
+
 def fix_text(doc, log):
     if doc.Redlines.Count:
         raise ValueError("tracked changes in a form: decide which version applies")
@@ -222,6 +266,7 @@ def fix_text(doc, log):
         field.dispose()
     if annotations:
         log.append(f"xóa {len(annotations)} chú thích")
+    drop_blank_before_page_breaks(doc, log)
     return 0
 
 

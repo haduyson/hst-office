@@ -74,6 +74,28 @@ def _foreign_links(raw):
     return LINK.sub(unlink, raw)
 
 
+TEXT_PROPERTIES = re.compile(rb"<style:text-properties\b[^>]*>")
+# the language of Latin text (the Western one of the three ODF has); Asian and complex-script languages stay
+WESTERN_LANGUAGE = re.compile(rb'\s(?:fo:language|fo:country|fo:script|style:rfc-language-tag)="[^"]*"')
+VIETNAMESE = b' fo:language="vi" fo:country="VN"'
+
+
+def _vietnamese(raw):
+    """styles.xml or content.xml with Vietnamese (vi-VN) as the language of Latin text wherever one is set. The issued
+    files carry whatever the typist's Word or Excel had: English (US) defaults of the converting office, Portuguese
+    (Brazil) in TK1-TS, Afrikaans, Dutch, Swedish, "no language" (x-none) in runs, so the spelling check of HST marked
+    Vietnamese words as wrong. Only the language changes; fonts, sizes and every other property stay."""
+    def vietnamese(match):
+        tag = match.group(0)
+        if not WESTERN_LANGUAGE.search(tag):
+            return tag
+        tag = WESTERN_LANGUAGE.sub(b"", tag)
+        end = len(tag) - (2 if tag.endswith(b"/>") else 1)
+        return tag[:end] + VIETNAMESE + tag[end:]
+
+    return TEXT_PROPERTIES.sub(vietnamese, raw)
+
+
 NAME = re.compile(rb'<table:named-(?:expression|range) table:name="([^"]+)"[^>]*?/>')
 
 
@@ -97,8 +119,9 @@ def _unused_names(raw):
 
 
 def normalize(raw_path, target, entry, codes):
-    """Repackage one converted ODF template reproducibly: new metadata, no printer settings, no UI configuration,
-    no unused defined names, no links to other than state sites, a manifest that lists exactly the members, mimetype first and stored, one ZIP time."""
+    """Repackage one converted ODF template reproducibly: new metadata, Vietnamese as the text language, no printer
+    settings, no UI configuration, no unused defined names, no links to other than state sites, a manifest that lists
+    exactly the members, mimetype first and stored, one ZIP time."""
     mime = MIME[entry["module"]]
     with ZipFile(raw_path) as archive:
         if archive.read("mimetype").decode() != mime:
@@ -111,6 +134,8 @@ def normalize(raw_path, target, entry, codes):
     parts["meta.xml"] = _meta(entry, codes, version)
     if "settings.xml" in parts:
         parts["settings.xml"] = _settings(parts["settings.xml"])
+    for name in ("styles.xml", "content.xml"):
+        parts[name] = _vietnamese(parts[name])
     if entry["module"] == "sheets":
         parts["content.xml"] = _unused_names(parts["content.xml"])
     else:
@@ -199,8 +224,43 @@ def check_official_archive(path, entry):
         if "settings.xml" in trees:
             items = {e.get(q("config:name")) for e in trees["settings.xml"].iter(q("config:config-item"))}
             _require(not items & PRINTER_ITEMS, "printer of the converting machine kept")
+        _check_vietnamese(trees["styles.xml"], trees["content.xml"], entry["module"])
         if entry["module"] == "sheets":
             _check_sheet_page_styles(trees["styles.xml"], trees["content.xml"])
+        else:
+            _check_no_blank_before_page_break(trees["styles.xml"], trees["content.xml"])
+
+
+DEFAULT_FAMILY = {"writer": "paragraph", "sheets": "table-cell"}
+
+
+def _check_vietnamese(styles, content, module):
+    """Latin text is Vietnamese everywhere a language is set, the default paragraph (Writer) or cell (Sheets) style
+    included, so typing and the spelling check use Vietnamese."""
+    for tree in (styles, content):
+        for props in tree.iter(q("style:text-properties")):
+            language = (props.get(q("fo:language")), props.get(q("fo:country")))
+            _require(language in ((None, None), ("vi", "VN")) and props.get(q("style:rfc-language-tag")) is None,
+                     "text language other than Vietnamese: %s-%s" % language)
+    defaults = [d.find("style:text-properties", NS) for d in styles.iter(q("style:default-style"))
+                if d.get(q("style:family")) == DEFAULT_FAMILY[module]]
+    _require(defaults and defaults[0] is not None and defaults[0].get(q("fo:language")) == "vi",
+             "the default style sets no Vietnamese language")
+
+
+def _check_no_blank_before_page_break(styles, content):
+    """No empty paragraph right before a paragraph that starts a new page: it can only spill into a blank page."""
+    starts = {s.get(q("style:name")) for tree in (styles, content) for s in tree.iter(q("style:style"))
+              if (s.find("style:paragraph-properties", NS) is not None
+                  and s.find("style:paragraph-properties", NS).get(q("fo:break-before")) == "page")
+              or s.get(q("style:master-page-name"))}
+    for parent in content.iter():
+        children = list(parent)
+        for before, item in zip(children, children[1:]):
+            if (item.tag == q("text:p") and item.get(q("text:style-name")) in starts and before.tag == q("text:p")
+                    and not "".join(before.itertext()) and all(c.tag == q("text:soft-page-break") for c in before)):
+                raise ValueError("empty paragraph before a page break prints a blank page: "
+                                 + "".join(item.itertext())[:40])
 
 
 HEADER_FOOTER = tuple(q("style:" + k) for k in ("header", "header-left", "header-first",
