@@ -1,0 +1,507 @@
+HST Office: Alt+Shift+F10 opens the menu of the "Tùy chọn tự sửa" (AutoCorrect Options) button from the keyboard, as in the reference suite.
+
+- .uno:HstAutoCorrectOptionsMenu (FN_HST_AUTOCORRECT_OPTIONS_MENU, SwTextShell): opens the menu of the button beside
+  the list just made while typing; disabled while no button is shown, so the key does nothing then. The menu opens
+  from the main loop after the shortcut's request, as after a click: Up/Down move, Enter runs the item (Hoàn tác đánh
+  số tự động / Hoàn tác dấu đầu dòng tự động, Ngừng tự động tạo danh sách, Điều khiển tùy chọn tự sửa), Esc closes,
+  and the focus goes back to the text when the menu closes (VCL: when the menu returns; GTK: its toggle signal).
+- Writer's shortcuts (TextDocument and GlobalDocument): F10_SHIFT_MOD2 = Alt+Shift+F10 (Option+Shift+F10 on macOS),
+  free before in every module and globally. Shift+F10 stays the context menu (VCL turns it into a context menu
+  command only without Alt), F10 alone stays the menu bar or the KeyTips (hst-ribbon-keytips-office.patch tests F10
+  without modifiers), and Alt with another key never shows the KeyTips.
+- SwEditWin::KeyInput no longer hides the button for the key of that command (looked up in the shortcut
+  configuration, so a customized key works too); every other key still hides it first.
+- The button's tooltip names the key: "Tùy chọn tự sửa (Alt+Shift+F10)". The command's label and tooltip (vi: Menu
+  tùy chọn tự sửa / Mở menu của nút Tùy chọn tự sửa cạnh danh sách vừa tự tạo khi nhập); menus and feature search
+  add the key to the tooltip.
+Needs hst-autocorrect-options-button.patch (the button) and hst-autocorrect-ribbon-switch.patch.
+License: modified upstream files keep their license (MPL-2.0); HstAutoCorrectOptionsWin.{hxx,cxx} are
+LicenseRef-HST-Proprietary.
+Test: make CppunitTest_sw_core_doc (testHstAutoCorrectOptionsMenuFromKeyboard, testHstAutoCorrectOptionsMenuEscape);
+tests/unit/test_autocorrect_options_keyboard.py; scripts/check-keytips-parity.py.
+---
+--- a/officecfg/registry/data/org/openoffice/Office/Accelerators.xcu
++++ b/officecfg/registry/data/org/openoffice/Office/Accelerators.xcu
+@@ -2354,6 +2354,14 @@ Ctrl+Shift+u aka U_SHIFT_MOD1 under GTK/IBUS is for unicode key input
+         </node>
+       </node>
+       <node oor:name="com.sun.star.text.GlobalDocument" oor:op="replace">
++        <!-- HST Office: Alt+Shift+F10 opens the menu of the AutoCorrect Options button beside a list just made while
++             typing, as the reference suite's "menu for an available action" key (Option+Shift+F10 on macOS) -->
++        <node oor:name="F10_SHIFT_MOD2" oor:op="replace">
++          <prop oor:name="Command">
++            <value xml:lang="x-no-translate">L10N SHORTCUTS - NO TRANSLATE</value>
++            <value xml:lang="en-US">.uno:HstAutoCorrectOptionsMenu</value>
++          </prop>
++        </node>
+         <!-- HST Office: Ctrl+Alt+Q starts a new equation, MathType's key in Word: a MathType equation
+              where MathType is installed, else a new HST formula (hst-vietnamese-tools NewEquation) -->
+         <node oor:name="Q_MOD1_MOD2" oor:op="replace">
+@@ -6457,6 +6465,14 @@ Ctrl+Shift+u aka U_SHIFT_MOD1 under GTK/IBUS is for unicode key input
+         </node>
+       </node>
+       <node oor:name="com.sun.star.text.TextDocument" oor:op="replace">
++        <!-- HST Office: Alt+Shift+F10 opens the menu of the AutoCorrect Options button beside a list just made while
++             typing, as the reference suite's "menu for an available action" key (Option+Shift+F10 on macOS) -->
++        <node oor:name="F10_SHIFT_MOD2" oor:op="replace">
++          <prop oor:name="Command">
++            <value xml:lang="x-no-translate">L10N SHORTCUTS - NO TRANSLATE</value>
++            <value xml:lang="en-US">.uno:HstAutoCorrectOptionsMenu</value>
++          </prop>
++        </node>
+         <!-- HST Office: Ctrl+Alt+Q starts a new equation, MathType's key in Word: a MathType equation
+              where MathType is installed, else a new HST formula (hst-vietnamese-tools NewEquation) -->
+         <node oor:name="Q_MOD1_MOD2" oor:op="replace">
+--- a/officecfg/registry/data/org/openoffice/Office/UI/WriterCommands.xcu
++++ b/officecfg/registry/data/org/openoffice/Office/UI/WriterCommands.xcu
+@@ -1323,6 +1323,14 @@
+           <value xml:lang="en-US">Make bulleted and numbered lists while typing</value>
+         </prop>
+       </node>
++      <node oor:name=".uno:HstAutoCorrectOptionsMenu" oor:op="replace">
++        <prop oor:name="Label" oor:type="xs:string">
++          <value xml:lang="en-US">AutoCorrect Options Menu</value>
++        </prop>
++        <prop oor:name="TooltipLabel" oor:type="xs:string">
++          <value xml:lang="en-US">Open the menu of the AutoCorrect Options button beside a list just made while typing</value>
++        </prop>
++      </node>
+       <node oor:name=".uno:StatePageNumber" oor:op="replace">
+         <prop oor:name="Label" oor:type="xs:string">
+           <value xml:lang="en-US">Page Number</value>
+--- a/sw/inc/cmdid.h
++++ b/sw/inc/cmdid.h
+@@ -973,6 +973,8 @@ class SwUINumRuleItem;
+ #define FN_HST_SET_ALL_CAPS         (FN_FORMAT + 19)
+ // HST: Xem lại > Soát lỗi > Tự sửa: bulleted and numbered lists made while typing (AutoCorrect's ApplyNumbering)
+ #define FN_HST_AUTO_LIST_WHILE_TYPING (FN_FORMAT + 20)
++// HST: Alt+Shift+F10 opens the menu of the AutoCorrect Options button beside a list just made while typing
++#define FN_HST_AUTOCORRECT_OPTIONS_MENU (FN_FORMAT + 21)
+ 
+ #endif // INCLUDED_SW_INC_CMDID_H
+ 
+--- a/sw/qa/core/doc/doc.cxx
++++ b/sw/qa/core/doc/doc.cxx
+@@ -77,6 +77,9 @@
+ #include <sfx2/bindings.hxx>
+ #include <svl/eitem.hxx>
+ #include <HstAutoCorrectOptionsWin.hxx>
++#include <vcl/keycodes.hxx>
++#include <vcl/menu.hxx>
++#include <vcl/svapp.hxx>
+ 
+ /// Covers sw/source/core/doc/ fixes.
+ class SwCoreDocTest : public SwModelTestBase
+@@ -1744,6 +1747,132 @@ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoCorrectOptionsButtonOnlyForNewLis
+     ErrorRegistry::Reset();
+ }
+ 
++namespace
++{
++/// Works the AutoCorrect Options menu from the keyboard as a user does: once the menu is open (it opens from the main
++/// loop), its keys go to it. A menu that the keys leave open is closed and reported, so a test never hangs.
++class HstMenuKeyboard
++{
++    std::vector<sal_uInt16> m_aKeys;
++    int m_nTries = 0;
++    DECL_LINK(KeysHdl, void*, void);
++    DECL_LINK(CheckHdl, void*, void);
++
++public:
++    bool m_bMenuSeen = false;
++    bool m_bLeftOpen = false;
++    explicit HstMenuKeyboard(std::vector<sal_uInt16> aKeys)
++        : m_aKeys(std::move(aKeys))
++    {
++        Application::PostUserEvent(LINK(this, HstMenuKeyboard, KeysHdl));
++    }
++};
++
++IMPL_LINK_NOARG(HstMenuKeyboard, KeysHdl, void*, void)
++{
++    PopupMenu* pMenu = PopupMenu::GetActivePopupMenu();
++    if (!pMenu || !pMenu->GetWindow())
++    {
++        if (++m_nTries < 100)
++            Application::PostUserEvent(LINK(this, HstMenuKeyboard, KeysHdl));
++        return;
++    }
++    m_bMenuSeen = true;
++    VclPtr<vcl::Window> pWindow(pMenu->GetWindow());
++    for (sal_uInt16 nKey : m_aKeys)
++        pWindow->KeyInput(KeyEvent(0, vcl::KeyCode(nKey)));
++    // runs inside the menu's loop only when the keys did not close it
++    Application::PostUserEvent(LINK(this, HstMenuKeyboard, CheckHdl));
++}
++
++IMPL_LINK_NOARG(HstMenuKeyboard, CheckHdl, void*, void)
++{
++    if (PopupMenu* pMenu = PopupMenu::GetActivePopupMenu())
++    {
++        m_bLeftOpen = true;
++        pMenu->EndExecute();
++    }
++}
++}
++
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoCorrectOptionsMenuFromKeyboard)
++{
++    // Given a numbered list just made while typing, with its AutoCorrect Options button:
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++    createSwDoc();
++    SwDocShell* pDocShell = getSwDocShell();
++    SwView* pView = pDocShell->GetView();
++    SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++    SwEditWin& rEditWin = pView->GetEditWin();
++    lcl_typeIntoEditWin(rEditWin, u"1. abc\n");
++    CPPUNIT_ASSERT(rEditWin.GetHstAutoCorrectOptions());
++    const SwNodeOffset nFirst = pWrtShell->GetCursor()->GetPointNode().GetIndex() - SwNodeOffset(1);
++
++    // Writer's Alt+Shift+F10 is the key of the menu (Shift+F10 stays the context menu), and the command is on:
++    const vcl::KeyCode aMenuKey(KEY_F10, KEY_SHIFT | KEY_MOD2);
++    CPPUNIT_ASSERT(SwHstAutoCorrectOptionsWin::IsMenuKey(*pView, aMenuKey));
++    CPPUNIT_ASSERT(!SwHstAutoCorrectOptionsWin::IsMenuKey(*pView, vcl::KeyCode(KEY_F10, KEY_SHIFT)));
++    std::unique_ptr<SfxPoolItem> pState;
++    CPPUNIT_ASSERT(pView->GetViewFrame().GetBindings().QueryState(FN_HST_AUTOCORRECT_OPTIONS_MENU, pState)
++                   != SfxItemState::DISABLED);
++
++    // When Alt+Shift+F10 is pressed, then Down and Enter in the menu it opens:
++    HstMenuKeyboard aKeyboard({ KEY_DOWN, KEY_RETURN });
++    rEditWin.KeyInput(KeyEvent(0, aMenuKey));
++    // the key itself keeps the button: its menu is about that list
++    CPPUNIT_ASSERT(rEditWin.GetHstAutoCorrectOptions());
++    Scheduler::ProcessEventsToIdle();
++
++    // Then the menu was open, its first item "Undo Automatic Numbering" ran: the typed text is back without a list,
++    // the button is gone and nothing is selected
++    CPPUNIT_ASSERT_MESSAGE("Alt+Shift+F10 did not open the menu", aKeyboard.m_bMenuSeen);
++    CPPUNIT_ASSERT_MESSAGE("Down and Enter did not run a menu item", !aKeyboard.m_bLeftOpen);
++    SwTextNode* pFirst = getSwDoc()->GetNodes()[nFirst]->GetTextNode();
++    CPPUNIT_ASSERT_EQUAL(u"1. abc"_ustr, pFirst->GetText());
++    CPPUNIT_ASSERT(!pFirst->GetNumRule());
++    CPPUNIT_ASSERT(!rEditWin.GetHstAutoCorrectOptions());
++    CPPUNIT_ASSERT(!pWrtShell->HasSelection());
++    ErrorRegistry::Reset();
++}
++
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoCorrectOptionsMenuEscape)
++{
++    // Given a bulleted list just made while typing:
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++    createSwDoc();
++    SwView* pView = getSwDocShell()->GetView();
++    SwEditWin& rEditWin = pView->GetEditWin();
++    lcl_typeIntoEditWin(rEditWin, u"- abc\n");
++    CPPUNIT_ASSERT(rEditWin.GetHstAutoCorrectOptions());
++    const SwNodeOffset nFirst
++        = getSwDocShell()->GetWrtShell()->GetCursor()->GetPointNode().GetIndex() - SwNodeOffset(1);
++
++    // When the command opens the menu and Esc closes it:
++    HstMenuKeyboard aKeyboard({ KEY_ESCAPE });
++    dispatchCommand(mxComponent, u".uno:HstAutoCorrectOptionsMenu"_ustr, {});
++    Scheduler::ProcessEventsToIdle();
++
++    // Then nothing ran: the list stays and so does the button, until the next key
++    CPPUNIT_ASSERT(aKeyboard.m_bMenuSeen);
++    CPPUNIT_ASSERT(!aKeyboard.m_bLeftOpen);
++    CPPUNIT_ASSERT(getSwDoc()->GetNodes()[nFirst]->GetTextNode()->GetNumRule());
++    SwHstAutoCorrectOptionsWin* pButton = rEditWin.GetHstAutoCorrectOptions();
++    CPPUNIT_ASSERT(pButton);
++    CPPUNIT_ASSERT(!pButton->IsMenuOpen());
++    lcl_typeIntoEditWin(rEditWin, u"x");
++    CPPUNIT_ASSERT(!rEditWin.GetHstAutoCorrectOptions());
++
++    // And without a button the command is off and opens nothing
++    std::unique_ptr<SfxPoolItem> pState;
++    CPPUNIT_ASSERT(pView->GetViewFrame().GetBindings().QueryState(FN_HST_AUTOCORRECT_OPTIONS_MENU, pState)
++                   == SfxItemState::DISABLED);
++    HstMenuKeyboard aNoMenu({ KEY_ESCAPE });
++    rEditWin.KeyInput(KeyEvent(0, vcl::KeyCode(KEY_F10, KEY_SHIFT | KEY_MOD2)));
++    Scheduler::ProcessEventsToIdle();
++    CPPUNIT_ASSERT(!aNoMenu.m_bMenuSeen);
++    ErrorRegistry::Reset();
++}
++
+ CPPUNIT_PLUGIN_IMPLEMENT();
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sw/sdi/_textsh.sdi
++++ b/sw/sdi/_textsh.sdi
+@@ -750,6 +750,11 @@ FN_INSERT_LANDSCAPE_PAGE // status(final|play)
+         StateMethod = GetState ;
+         DisableFlags="SfxDisableFlags::SwOnProtectedCursor";
+     ]
++    FN_HST_AUTOCORRECT_OPTIONS_MENU
++    [
++        ExecMethod = Execute ;
++        StateMethod = GetState ;
++    ]
+     FN_AUTOFORMAT_APPLY // status(final|play)
+     [
+         ExecMethod = Execute ;
+--- a/sw/sdi/swriter.sdi
++++ b/sw/sdi/swriter.sdi
+@@ -6528,6 +6528,24 @@ SfxBoolItem HstAutoListWhileTyping FN_HST_AUTO_LIST_WHILE_TYPING
+     GroupId = SfxGroupId::Format;
+ ]
+ 
++SfxVoidItem HstAutoCorrectOptionsMenu FN_HST_AUTOCORRECT_OPTIONS_MENU
++()
++[
++    AutoUpdate = FALSE,
++    FastCall = FALSE,
++    ReadOnlyDoc = FALSE,
++    Toggle = FALSE,
++    Container = FALSE,
++    RecordAbsolute = FALSE,
++    RecordPerSet;
++
++
++    AccelConfig = TRUE,
++    MenuConfig = FALSE,
++    ToolBoxConfig = FALSE,
++    GroupId = SfxGroupId::Edit;
++]
++
+ SfxVoidItem SwBrwInsert FN_SBA_BRW_INSERT
+ ()
+ [
+--- a/sw/source/uibase/docvw/HstAutoCorrectOptionsWin.cxx
++++ b/sw/source/uibase/docvw/HstAutoCorrectOptionsWin.cxx
+@@ -15,12 +15,27 @@
+ #include <wrtsh.hxx>
+ 
+ #include <sfx2/dispatch.hxx>
++#include <sfx2/frame.hxx>
+ #include <sfx2/viewfrm.hxx>
+ #include <svl/eitem.hxx>
+ #include <svx/svxids.hrc>
++#include <vcl/commandinfoprovider.hxx>
++#include <vcl/keycod.hxx>
++#include <vcl/svapp.hxx>
+ #include <vcl/weld/Builder.hxx>
+ #include <vcl/weld/MenuButton.hxx>
+ 
++namespace
++{
++/// the command that opens the menu from the keyboard (Writer's shortcuts: Alt+Shift+F10)
++constexpr OUString MENU_COMMAND = u".uno:HstAutoCorrectOptionsMenu"_ustr;
++
++css::uno::Reference<css::frame::XFrame> lcl_frame(const SwView& rView)
++{
++    return rView.GetViewFrame().GetFrame().GetFrameInterface();
++}
++}
++
+ SwHstAutoCorrectOptionsWin::SwHstAutoCorrectOptionsWin(SwEditWin* pEditWin, bool bBullet,
+                                                        size_t nUndoCount)
+     : InterimItemWindow(pEditWin, u"modules/swriter/ui/hstautocorrectoptions.ui"_ustr,
+@@ -34,6 +49,11 @@ SwHstAutoCorrectOptionsWin::SwHstAutoCorrectOptionsWin(SwEditWin* pEditWin, bool
+     m_xMenuButton->set_item_visible(u"undonumbering"_ustr, !bBullet);
+     m_xMenuButton->set_item_visible(u"undobullets"_ustr, bBullet);
+     m_xMenuButton->connect_selected(LINK(this, SwHstAutoCorrectOptionsWin, SelectHdl));
++    m_xMenuButton->connect_toggled(LINK(this, SwHstAutoCorrectOptionsWin, ToggleHdl));
++    // the tooltip names the key that opens the menu: "Tùy chọn tự sửa (Alt+Shift+F10)"
++    const OUString aKey = vcl::CommandInfoProvider::GetCommandShortcut(MENU_COMMAND, lcl_frame(pEditWin->GetView()));
++    if (!aKey.isEmpty())
++        m_xMenuButton->set_tooltip_text(m_xMenuButton->get_tooltip_text() + u" (" + aKey + u")");
+     SetSizePixel(GetOptimalSize());
+ }
+ 
+@@ -41,6 +61,11 @@ SwHstAutoCorrectOptionsWin::~SwHstAutoCorrectOptionsWin() { disposeOnce(); }
+ 
+ void SwHstAutoCorrectOptionsWin::dispose()
+ {
++    if (m_pOpenMenuEvent)
++    {
++        Application::RemoveUserEvent(m_pOpenMenuEvent);
++        m_pOpenMenuEvent = nullptr;
++    }
+     m_xMenuButton.reset();
+     m_pEditWin.reset();
+     InterimItemWindow::dispose();
+@@ -83,4 +108,46 @@ void SwHstAutoCorrectOptionsWin::Execute(std::u16string_view rIdent)
+     pEditWin->GrabFocus();
+ }
+ 
++bool SwHstAutoCorrectOptionsWin::IsMenuKey(const SwView& rView, const vcl::KeyCode& rKey)
++{
++    const vcl::KeyCode aMenuKey = vcl::CommandInfoProvider::GetCommandKeyCodeShortcut(MENU_COMMAND, lcl_frame(rView));
++    return aMenuKey.GetCode() != 0 && aMenuKey.GetFullCode() == rKey.GetFullCode();
++}
++
++void SwHstAutoCorrectOptionsWin::OpenMenu()
++{
++    // after the shortcut's request: the reference suite's menu runs from the main loop, as after a click
++    if (!m_pOpenMenuEvent && m_xMenuButton)
++        m_pOpenMenuEvent = Application::PostUserEvent(LINK(this, SwHstAutoCorrectOptionsWin, OpenMenuHdl));
++}
++
++bool SwHstAutoCorrectOptionsWin::IsMenuOpen() const { return m_xMenuButton && m_xMenuButton->get_active(); }
++
++IMPL_LINK_NOARG(SwHstAutoCorrectOptionsWin, OpenMenuHdl, void*, void)
++{
++    m_pOpenMenuEvent = nullptr;
++    // a key, a click or a scroll since the shortcut ended the button: nothing to open
++    if (!m_pEditWin || !m_xMenuButton || !IsVisible() || m_xMenuButton->get_active())
++        return;
++    VclPtr<SwHstAutoCorrectOptionsWin> xThis(this);
++    // VCL runs the menu here and returns when it is closed (its toggle signal is blocked meanwhile); GTK shows it
++    // and returns, and ToggleHdl follows when it closes. Up/Down move, Enter runs an item, Esc closes.
++    m_xMenuButton->set_active(true);
++    if (!xThis->isDisposed() && !m_xMenuButton->get_active())
++        ReturnFocus();
++}
++
++IMPL_LINK_NOARG(SwHstAutoCorrectOptionsWin, ToggleHdl, weld::Toggleable&, void)
++{
++    if (m_xMenuButton && !m_xMenuButton->get_active())
++        ReturnFocus();
++}
++
++void SwHstAutoCorrectOptionsWin::ReturnFocus()
++{
++    // the menu closed (an item run, Esc, a click elsewhere): typing goes on in the text
++    if (m_pEditWin && !m_pEditWin->isDisposed())
++        m_pEditWin->GrabFocus();
++}
++
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sw/source/uibase/docvw/edtwin.cxx
++++ b/sw/source/uibase/docvw/edtwin.cxx
+@@ -1409,8 +1409,10 @@ void SwEditWin::KeyInput(const KeyEvent &rKEvt)
+     // Do not show autotext / word completion tooltips in intermediate flushes
+     m_bMaybeShowTooltipAfterBufferFlush = false;
+ 
+-    // HST: any key ends the AutoCorrect Options button of the list made before it
+-    HideHstAutoCorrectOptions();
++    // HST: any key ends the AutoCorrect Options button of the list made before it, but the key of its menu
++    // (Alt+Shift+F10, .uno:HstAutoCorrectOptionsMenu), which the view's shortcuts run after this
++    if (!GetHstAutoCorrectOptions() || !SwHstAutoCorrectOptionsWin::IsMenuKey(m_rView, rKEvt.GetKeyCode()))
++        HideHstAutoCorrectOptions();
+ 
+     sal_uInt16 nKey = rKEvt.GetKeyCode().GetCode();
+ 
+--- a/sw/source/uibase/inc/HstAutoCorrectOptionsWin.hxx
++++ b/sw/source/uibase/inc/HstAutoCorrectOptionsWin.hxx
+@@ -13,9 +13,16 @@
+ #include <string_view>
+ 
+ class SwEditWin;
++class SwView;
++struct ImplSVEvent;
++namespace vcl
++{
++class KeyCode;
++}
+ namespace weld
+ {
+ class MenuButton;
++class Toggleable;
+ }
+ 
+ /**
+@@ -27,6 +34,10 @@ class MenuButton;
+  * Its menu: Undo Automatic Numbering / Undo Automatic Bullets (the same as Ctrl+Z: the typed text
+  * comes back), Stop Automatically Creating Lists (turns off .uno:HstAutoListWhileTyping) and
+  * Control AutoCorrect Options (.uno:AutoCorrectDlg).
++ *
++ * Alt+Shift+F10 (.uno:HstAutoCorrectOptionsMenu, Writer's shortcuts) opens that menu from the keyboard while the button
++ * is shown: SwEditWin keeps the button for that key, the arrow keys, Enter and Esc work the menu, and the focus goes
++ * back to the text when it closes.
+  */
+ class SW_DLLPUBLIC SwHstAutoCorrectOptionsWin final : public InterimItemWindow
+ {
+@@ -35,8 +46,13 @@ class SW_DLLPUBLIC SwHstAutoCorrectOptionsWin final : public InterimItemWindow
+     /// the undo actions when the list was made: the list is the top one while this count stands
+     size_t m_nUndoCount;
+     bool m_bBullet;
++    /// the menu opening asked by OpenMenu(), run from the main loop
++    ImplSVEvent* m_pOpenMenuEvent = nullptr;
+ 
+     DECL_LINK(SelectHdl, const OUString&, void);
++    DECL_LINK(ToggleHdl, weld::Toggleable&, void);
++    DECL_LINK(OpenMenuHdl, void*, void);
++    void ReturnFocus();
+ 
+ public:
+     SwHstAutoCorrectOptionsWin(SwEditWin* pEditWin, bool bBullet, size_t nUndoCount);
+@@ -47,6 +63,12 @@ public:
+     bool IsBullet() const { return m_bBullet; }
+     /// runs a menu item: "undonumbering", "undobullets", "stop" or "options"
+     void Execute(std::u16string_view rIdent);
++    /// opens the menu, as the keyboard does (Alt+Shift+F10), once the current event is done
++    void OpenMenu();
++    /// true while the menu is open
++    bool IsMenuOpen() const;
++    /// true when rKey is the shortcut of .uno:HstAutoCorrectOptionsMenu in rView (Alt+Shift+F10 unless customized)
++    static bool IsMenuKey(const SwView& rView, const vcl::KeyCode& rKey);
+ };
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/sw/source/uibase/shells/textsh1.cxx
++++ b/sw/source/uibase/shells/textsh1.cxx
+@@ -81,6 +81,7 @@
+ #include <fmtcol.hxx>
+ #include <cellatr.hxx>
+ #include <edtwin.hxx>
++#include <HstAutoCorrectOptionsWin.hxx>
+ #include <fldmgr.hxx>
+ #include <ndtxt.hxx>
+ #include <strings.hrc>
+@@ -1598,6 +1599,15 @@ void SwTextShell::Execute(SfxRequest &rReq)
+             rReq.Done();
+         }
+         break;
++        case FN_HST_AUTOCORRECT_OPTIONS_MENU:
++        {
++            // Alt+Shift+F10, as in the reference suite: the menu of the AutoCorrect Options button beside the list
++            // just made (disabled while no button is shown); it opens after this request, from the main loop
++            if (SwHstAutoCorrectOptionsWin* pButton = GetView().GetEditWin().GetHstAutoCorrectOptions())
++                pButton->OpenMenu();
++            rReq.Done();
++        }
++        break;
+         case FN_AUTO_CORRECT:
+         {
+             // At first set to blank as default.
+@@ -3891,6 +3901,10 @@ void SwTextShell::GetState( SfxItemSet &rSet )
+                     rSet.DisableItem(nWhich);
+             }
+             break;
++        case FN_HST_AUTOCORRECT_OPTIONS_MENU:
++            if (!GetView().GetEditWin().GetHstAutoCorrectOptions())
++                rSet.DisableItem(nWhich);
++            break;
+ 
+         case SID_DEC_INDENT:
+         case SID_INC_INDENT:
+--- a/translations/source/vi/officecfg/registry/data/org/openoffice/Office/UI.po
++++ b/translations/source/vi/officecfg/registry/data/org/openoffice/Office/UI.po
+@@ -36951,6 +36951,26 @@ msgctxt ""
+ msgid "All Caps"
+ msgstr "Viết hoa toàn bộ"
+ 
++#. hstAC
++#: WriterCommands.xcu
++msgctxt ""
++"WriterCommands.xcu\n"
++"..WriterCommands.UserInterface.Commands..uno:HstAutoCorrectOptionsMenu\n"
++"Label\n"
++"value.text"
++msgid "AutoCorrect Options Menu"
++msgstr "Menu tùy chọn tự sửa"
++
++#. hstAC
++#: WriterCommands.xcu
++msgctxt ""
++"WriterCommands.xcu\n"
++"..WriterCommands.UserInterface.Commands..uno:HstAutoCorrectOptionsMenu\n"
++"TooltipLabel\n"
++"value.text"
++msgid "Open the menu of the AutoCorrect Options button beside a list just made while typing"
++msgstr "Mở menu của nút Tùy chọn tự sửa cạnh danh sách vừa tự tạo khi nhập"
++
+ #. hstHF
+ #: WriterCommands.xcu
+ msgctxt ""
