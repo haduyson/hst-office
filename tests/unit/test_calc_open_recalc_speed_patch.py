@@ -84,7 +84,7 @@ class CalcOpenRecalcSpeedPatch(unittest.TestCase):
     def test_cppunit_compares_with_the_scan(self):
         test = "\n".join(self.ch[TEST][1])
         self.assertIn("testHstEqualMatchIndexSameAsScan", test)
-        self.assertIn("setThreadingFlag(false);", test)
+        self.assertIn("lcl_hstSetThreadedCalculation(false);", test)
         self.assertIn("CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg.getStr(), aScanned[i].first, aIndexed[i].first);", test)
         for function in ("=SUMIF(", "=COUNTIF(", "=COUNTIFS(", "=SUMIFS(", "=AVERAGEIF("):
             self.assertIn(function, test)
