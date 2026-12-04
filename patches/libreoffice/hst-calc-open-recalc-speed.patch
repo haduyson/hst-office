@@ -30,8 +30,7 @@ Rows proposed for a criterion (32 or more) are remembered per index, for criteri
 
 With hst-calc-xlsx-recalc-progress.patch (before this one in the series) a group is calculated in chunks during
 a load and the window is serviced between them. The indexes are kept over the chunks of one group: built per chunk,
-an index of a long column would cost more than the chunk (the chunk size adapts to the time a chunk took and
-would collapse). This relies on what that patch relies on: the events handled between two chunks do not change
+an index of a long column would cost more than the chunk. This relies on what that patch relies on: the events handled between two chunks do not change
 the cells of the document that is being loaded. A calculation nested in those events drops the indexes.
 
 Not changed: formulas calculated without threads (single formulas, threading switched off) scan as before.
@@ -219,8 +218,8 @@ tests/unit/test_calc_open_recalc_speed_patch.py.
  #include <grouptokenconverter.hxx>
  
  #include <compiler.hxx>
-@@ -5332,6 +5333,13 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
-                                                        aStartPos.Tab(), aInterpreters[0].get());
+@@ -5398,6 +5399,13 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+         return nToOffset;
          };
  
 +        // HST Office: the indexes the SUMIF/COUNTIFS... of this group share (sc::hst::FindEqualMatchRows)
@@ -233,7 +232,7 @@ tests/unit/test_calc_open_recalc_speed_patch.py.
          // HST Office: during a full recalculation at load (sc::LoadRecalcProgress), the rows are
          // calculated in chunks of about one tick interval, and the main thread services the window
          // between them, when no threaded calculation is in progress. The cells and their
-@@ -5354,6 +5362,7 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+@@ -5419,6 +5427,7 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
                  nFrom = nTo + 1;
              }
          }

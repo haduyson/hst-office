@@ -16,11 +16,16 @@ empty (black in the dark appearance) and Windows marked it "Not responding". The
   threads own the interpreter contexts. Afterwards the bar goes back to "Load document"; a recalculation of 3 s or
   more leaves an information bar (AppendInfoBarWhenReady): "Tệp không có kết quả công thức lưu sẵn nên đã được tính
   lại (X công thức, Y giây). Lưu lại tệp để lần sau mở nhanh hơn."
-- formulacell.cxx: InterpretFormulaGroupThreading calculates the rows of the group(s) in chunks while the document
-  has a LoadRecalcProgress (the first chunk a few rows per thread, then about 200 ms each, growing at most fourfold),
-  with the same per-cell calculation, contexts set up and merged back, and post-processing per chunk; the progress is
-  serviced between chunks. Without one, the group runs in one piece as before. InterpretTail reports each cell
-  calculated on the main thread.
+- formulacell.cxx: InterpretFormulaGroupThreading calculates the rows of the group(s) in chunks of about 200 ms
+  while the document has a LoadRecalcProgress, with the same per-cell calculation, contexts set up and merged back,
+  and post-processing per chunk; the progress is serviced between chunks. A chunk is not a fixed share of rows per
+  thread: every chunk would then end with the threads idle until the slowest one is done (measured: 22 of 32
+  threads busy on average, the load a half slower). The threads take the rows in small blocks (HstRowQueue: an
+  atomic row counter, blocks of about a millisecond of work) and stop taking when the time of the chunk is up, so a
+  chunk ends within one block of its time and a slow thread holds back only its current block. Every row is still
+  calculated exactly once; which thread calculates it does not enter any result. Without a LoadRecalcProgress the
+  group runs in one piece with the fixed division as before. InterpretTail reports each cell calculated on the main
+  thread. HST_LOAD_RECALC_TICK_MS in the environment overrides the 200 ms, to measure what the interval costs.
 - workbookfragment.cxx: the hard recalculation at load runs under a LoadRecalcProgress.
 - strings.hrc, vi sc messages.po: the two texts.
 
@@ -42,7 +47,7 @@ results and watch IsHungAppWindow and the status bar.
      sc/source/core/tool/defaultsoptions \
 --- /dev/null
 +++ b/sc/inc/hstloadrecalcprogress.hxx
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,105 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This Source Code Form is subject to the terms of the Mozilla Public
@@ -76,8 +81,9 @@ results and watch IsHungAppWindow and the status bar.
 +    calculation the whole time: the window did not paint and Windows marked it "Not responding".
 +
 +    While an instance is alive (created on the main thread; one at a time):
-+    - the threaded formula groups of the document are calculated in chunks of rows of about one tick
-+      interval each (ScFormulaCell::InterpretFormulaGroupThreading);
++    - the threaded formula groups of the document are calculated in chunks of about one tick interval
++      each (ScFormulaCell::InterpretFormulaGroupThreading): the threads take the rows in small blocks
++      and stop taking when the time of the chunk is up, so no thread idles behind a slower one;
 +    - after each chunk, and after each formula cell calculated on the main thread, CellsDone() lets the
 +      main thread handle its pending events (paint, timers) at most once per tick interval. It never
 +      does so while a threaded calculation runs: that state is global (ScGlobal), and the worker threads
@@ -87,8 +93,8 @@ results and watch IsHungAppWindow and the status bar.
 +      shows "Recalculating formulas…" with the share of formula cells done;
 +    - Finished() leaves an information bar on the document when the recalculation took long.
 +
-+    Results do not change: every formula cell is calculated as before, only the threaded groups are
-+    split into consecutive row ranges with the same per-cell calculation. */
++    Results do not change: every formula cell is calculated once as before, with the same per-cell
++    calculation; only which thread calculates which row of a threaded group differs. */
 +class SC_DLLPUBLIC LoadRecalcProgress
 +{
 +public:
@@ -109,11 +115,11 @@ results and watch IsHungAppWindow and the status bar.
 +    /** nCells formula cells were calculated. Main thread, outside a threaded calculation. */
 +    void CellsDone(sal_uInt64 nCells);
 +
-+    /** Rows of the first chunk of a threaded group: groups up to a few rows per thread stay whole. */
-+    static SCROW FirstChunkRows(unsigned nThreads, sal_uInt64 nCols);
-+    /** Rows of the next chunk after nRows rows took aTook: about one tick interval, at most four
-+        times the previous chunk. */
-+    SCROW NextChunkRows(SCROW nRows, std::chrono::steady_clock::duration aTook, unsigned nThreads);
++    /** How long the threads of a group calculate before the main thread is serviced again. */
++    std::chrono::steady_clock::duration GetChunkTime() const { return maTickInterval; }
++    /** A chunk of a threaded group is over: nCells formula cells were calculated in it. Main thread,
++        outside a threaded calculation. */
++    void ChunkDone(sal_uInt64 nCells);
 +
 +    /** The recalculation is over: notes on the document when it took 3 seconds or more. */
 +    void Finished();
@@ -253,16 +259,17 @@ results and watch IsHungAppWindow and the status bar.
  #include <scmatrix.hxx>
  #include <rechead.hxx>
  #include <scitems.hxx>
-@@ -74,6 +75,8 @@
+@@ -74,6 +75,9 @@
  #include <opencl/openclwrapper.hxx>
  #endif
  
 +#include <algorithm>
++#include <atomic>
 +#include <chrono>
  #include <memory>
  #include <map>
  
-@@ -2474,6 +2477,14 @@ void ScFormulaCell::InterpretTail( ScInterpreterContext& rContext, ScInterpretTa
+@@ -2474,6 +2478,14 @@ void ScFormulaCell::InterpretTail( ScInterpreterContext& rContext, ScInterpretTa
      }
  
      pCode->ClearRecalcModeMustAfterImport();
@@ -277,28 +284,130 @@ results and watch IsHungAppWindow and the status bar.
  }
  
  void ScFormulaCell::HandleStuffAfterParallelCalculation(ScInterpreter* pInterpreter)
-@@ -5255,6 +5266,9 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+@@ -5155,6 +5167,25 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+ 
+         // Then do the threaded calculation
+ 
++        // HST Office: the rows of one chunk of a recalculation at load (sc::LoadRecalcProgress). The threads
++        // take them in small blocks, whichever thread is free takes the next one, until the time of the
++        // chunk is up: no thread waits for a slower one longer than that one's current block takes.
++        struct HstRowQueue
++        {
++            std::atomic<SCROW> mnNextOffset;
++            const SCROW mnEndOffset;
++            const std::chrono::steady_clock::time_point maDeadline;
++            std::atomic<bool> mbStop;
++
++            HstRowQueue(SCROW nFirstOffset, SCROW nEndOff, std::chrono::steady_clock::time_point aDeadline)
++                : mnNextOffset(nFirstOffset)
++                , mnEndOffset(nEndOff)
++                , maDeadline(aDeadline)
++                , mbStop(false)
++            {
++            }
++        };
++
+         class Executor : public comphelper::ThreadTask
+         {
+         private:
+@@ -5167,6 +5198,37 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+             SCCOL mnEndCol;
+             SCROW mnStartOffset;
+             SCROW mnEndOffset;
++            HstRowQueue* mpHstQueue;
++
++            // Every row is calculated by exactly one thread, as in the fixed division below; only which
++            // thread calculates which row differs, and no result depends on that.
++            void doHstQueuedWork()
++            {
++                // rows per block: about a millisecond of work, so that a chunk ends promptly
++                SCROW nBlockRows = 4;
++                while (!mpHstQueue->mbStop.load(std::memory_order_relaxed))
++                {
++                    const SCROW nFrom = mpHstQueue->mnNextOffset.fetch_add(nBlockRows);
++                    if (nFrom > mpHstQueue->mnEndOffset)
++                        break;
++                    const SCROW nTo = std::min<SCROW>(mpHstQueue->mnEndOffset, nFrom + nBlockRows - 1);
++                    const auto aBlockStart = std::chrono::steady_clock::now();
++                    ScRange aCalcRange(mnStartCol, mrTopPos.Row() + nFrom, mrTopPos.Tab(),
++                                       mnEndCol, mrTopPos.Row() + nTo, mrTopPos.Tab());
++                    mpDocument->CalculateInColumnInThread(*mpContext, aCalcRange, 0, 1);
++                    const auto aBlockEnd = std::chrono::steady_clock::now();
++                    if (aBlockEnd >= mpHstQueue->maDeadline)
++                    {
++                        mpHstQueue->mbStop.store(true, std::memory_order_relaxed);
++                        break;
++                    }
++                    const auto aTook = aBlockEnd - aBlockStart;
++                    if (aTook < std::chrono::microseconds(500))
++                        nBlockRows = std::min<SCROW>(nBlockRows * 2, 4096);
++                    else if (aTook > std::chrono::milliseconds(2))
++                        nBlockRows = std::max<SCROW>(nBlockRows / 2, 1);
++                }
++            }
+ 
+         public:
+             Executor(const std::shared_ptr<comphelper::ThreadTaskTag>& rTag,
+@@ -5178,7 +5240,8 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+                      SCCOL nStartCol,
+                      SCCOL nEndCol,
+                      SCROW nStartOff,
+-                     SCROW nEndOff) :
++                     SCROW nEndOff,
++                     HstRowQueue* pHstQueue) :
+                 comphelper::ThreadTask(rTag),
+                 mnThisThread(nThisThread),
+                 mnThreadsTotal(nThreadsTotal),
+@@ -5188,12 +5251,18 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+                 mnStartCol(nStartCol),
+                 mnEndCol(nEndCol),
+                 mnStartOffset(nStartOff),
+-                mnEndOffset(nEndOff)
++                mnEndOffset(nEndOff),
++                mpHstQueue(pHstQueue)
+             {
+             }
+ 
+             virtual void doWork() override
+             {
++                if (mpHstQueue)
++                {
++                    doHstQueuedWork();
++                    return;
++                }
+                 ScRange aCalcRange(mnStartCol, mrTopPos.Row() + mnStartOffset, mrTopPos.Tab(),
+                                    mnEndCol, mrTopPos.Row() + mnEndOffset, mrTopPos.Tab());
+                 mpDocument->CalculateInColumnInThread(*mpContext, aCalcRange, mnThisThread, mnThreadsTotal);
+@@ -5255,6 +5324,11 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
              (void)bRedoEntryCheckSucceeded;
          }
  
-+        // Calculates the rows nFromOffset..nToOffset of the group(s) in the threads.
-+        auto aCalculateRows = [&](SCROW nFromOffset, SCROW nToOffset)
++        // Calculates the rows nFromOffset..nToOffset of the group(s) in the threads; with pHstQueue,
++        // the rows from nFromOffset on that the threads take from it before its time is up.
++        // Returns the last row offset calculated.
++        auto aCalculateRows = [&](SCROW nFromOffset, SCROW nToOffset, HstRowQueue* pHstQueue)
 +        {
          std::vector<std::unique_ptr<ScInterpreter>> aInterpreters(nThreadCount);
          {
              assert(!rDocument.IsThreadedGroupCalcInProgress());
-@@ -5282,7 +5296,7 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+@@ -5282,7 +5356,8 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
                  context->pInterpreter = aInterpreters[i].get();
                  rDocument.SetupContextFromNonThreadedContext(*context, i);
                  rThreadPool.pushTask(std::make_unique<Executor>(aTag, i, nThreadCount, &rDocument, context, mxGroup->mpTopCell->aPos,
 -                                                                nColStart, nColEnd, nStartOffset, nEndOffset));
-+                                                                nColStart, nColEnd, nFromOffset, nToOffset));
++                                                                nColStart, nColEnd, nFromOffset, nToOffset,
++                                                                pHstQueue));
              }
  
              SAL_INFO("sc.threaded", "Waiting for threads to finish work");
-@@ -5311,11 +5325,35 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+@@ -5310,12 +5385,40 @@ bool ScFormulaCell::InterpretFormulaGroupThreading(sc::FormulaLogger::GroupScope
+             SAL_INFO("sc.threaded", "Done");
          }
  
++        // every block a thread took is calculated: all rows before the next one to hand out
++        if (pHstQueue)
++            nToOffset = std::min<SCROW>(nToOffset, pHstQueue->mnNextOffset.load() - 1);
++
          ScAddress aStartPos(mxGroup->mpTopCell->aPos);
 -        SCROW nSpanLen = nEndOffset - nStartOffset + 1;
 -        aStartPos.SetRow(aStartPos.Row() + nStartOffset);
@@ -307,27 +416,27 @@ results and watch IsHungAppWindow and the status bar.
          // Reuse one of the previously allocated interpreter objects here.
          rDocument.HandleStuffAfterParallelCalculation(nColStart, nColEnd, aStartPos.Row(), nSpanLen,
                                                         aStartPos.Tab(), aInterpreters[0].get());
++        return nToOffset;
 +        };
 +
 +        // HST Office: during a full recalculation at load (sc::LoadRecalcProgress), the rows are
 +        // calculated in chunks of about one tick interval, and the main thread services the window
 +        // between them, when no threaded calculation is in progress. The cells and their
-+        // calculation are the same; only the row ranges handed to the threads are smaller.
++        // calculation are the same. A chunk is not a fixed share of rows per thread, which would
++        // leave the threads idle until the slowest one is done, every chunk: the threads take the
++        // rows in small blocks (HstRowQueue) and the chunk ends when its time is up.
 +        sc::LoadRecalcProgress* pLoadProgress = sc::LoadRecalcProgress::Get(rDocument);
 +        if (!pLoadProgress)
-+            aCalculateRows(nStartOffset, nEndOffset);
++            aCalculateRows(nStartOffset, nEndOffset, nullptr);
 +        else
 +        {
 +            const sal_uInt64 nCols = nColEnd - nColStart + 1;
-+            SCROW nChunkRows = sc::LoadRecalcProgress::FirstChunkRows(nThreadCount, nCols);
 +            for (SCROW nFrom = nStartOffset; nFrom <= nEndOffset;)
 +            {
-+                const SCROW nTo = std::min<SCROW>(nEndOffset, nFrom + std::max<SCROW>(nChunkRows, 1) - 1);
-+                const auto aChunkStart = std::chrono::steady_clock::now();
-+                aCalculateRows(nFrom, nTo);
-+                const auto aTook = std::chrono::steady_clock::now() - aChunkStart;
-+                nChunkRows = pLoadProgress->NextChunkRows(nTo - nFrom + 1, aTook, nThreadCount);
-+                pLoadProgress->CellsDone(sal_uInt64(nTo - nFrom + 1) * nCols);
++                HstRowQueue aQueue(nFrom, nEndOffset,
++                                   std::chrono::steady_clock::now() + pLoadProgress->GetChunkTime());
++                const SCROW nTo = aCalculateRows(nFrom, nEndOffset, &aQueue);
++                pLoadProgress->ChunkDone(sal_uInt64(nTo - nFrom + 1) * nCols);
 +                nFrom = nTo + 1;
 +            }
 +        }
@@ -336,7 +445,7 @@ results and watch IsHungAppWindow and the status bar.
      }
 --- /dev/null
 +++ b/sc/source/core/tool/hstloadrecalcprogress.cxx
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,205 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * This Source Code Form is subject to the terms of the Mozilla Public
@@ -347,6 +456,7 @@ results and watch IsHungAppWindow and the status bar.
 +#include <hstloadrecalcprogress.hxx>
 +
 +#include <algorithm>
++#include <cstdlib>
 +
 +#include <comphelper/scopeguard.hxx>
 +#include <comphelper/diagnose_ex.hxx>
@@ -389,6 +499,15 @@ results and watch IsHungAppWindow and the status bar.
 +    }
 +    return nCount;
 +}
++
++/// HST_LOAD_RECALC_TICK_MS overrides the tick interval, to measure what it costs.
++std::chrono::milliseconds TickInterval(std::chrono::milliseconds aDefault)
++{
++    static const char* pOverride = std::getenv("HST_LOAD_RECALC_TICK_MS");
++    if (!pOverride)
++        return aDefault;
++    return std::chrono::milliseconds(std::clamp(std::atoi(pOverride), 0, 10000));
++}
 +}
 +
 +std::atomic<LoadRecalcProgress*> LoadRecalcProgress::s_pActive(nullptr);
@@ -398,7 +517,7 @@ results and watch IsHungAppWindow and the status bar.
 +                                       std::chrono::milliseconds aTickInterval)
 +    : mrDoc(rDoc)
 +    , mxIndicator(std::move(xIndicator))
-+    , maTickInterval(aTickInterval)
++    , maTickInterval(TickInterval(aTickInterval))
 +    , maStart(std::chrono::steady_clock::now())
 +    , maLastTick(maStart)
 +{
@@ -505,24 +624,10 @@ results and watch IsHungAppWindow and the status bar.
 +    return static_cast<sal_Int32>(static_cast<double>(nDone) / mnFormulaCells * INDICATOR_RANGE);
 +}
 +
-+SCROW LoadRecalcProgress::FirstChunkRows(unsigned nThreads, sal_uInt64 nCols)
-+{
-+    const sal_uInt64 nCells = std::max<sal_uInt64>(sal_uInt64(nThreads) * 64, 1024);
-+    return static_cast<SCROW>(std::max<sal_uInt64>(1, nCells / std::max<sal_uInt64>(nCols, 1)));
-+}
-+
-+SCROW LoadRecalcProgress::NextChunkRows(SCROW nRows, std::chrono::steady_clock::duration aTook,
-+                                        unsigned nThreads)
++void LoadRecalcProgress::ChunkDone(sal_uInt64 nCells)
 +{
 +    ++mnChunks;
-+    const double fTarget = static_cast<double>(
-+        std::max<std::chrono::steady_clock::duration>(maTickInterval, std::chrono::milliseconds(10))
-+            .count());
-+    const double fTook = std::max(static_cast<double>(aTook.count()), 1.0);
-+    const double fRows = static_cast<double>(std::max<SCROW>(nRows, 1));
-+    const double fMin = static_cast<double>(std::max(nThreads, 1u));
-+    const double fNext = std::clamp(fRows * fTarget / fTook, fMin, std::max(fRows * 4, fMin));
-+    return static_cast<SCROW>(std::min(fNext, static_cast<double>(mrDoc.MaxRow() + 1)));
++    CellsDone(nCells);
 +}
 +
 +void LoadRecalcProgress::Finished()
