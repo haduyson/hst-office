@@ -42,6 +42,14 @@ TEMPLATE_GROUPS = (
 )
 
 
+def official_template_groups():
+    """(folder, extension folder, name shown) of the forms issued by a state agency, from templates/catalog.json:
+    one group per application, audience and kind (the BHXH forms of Quyết định 366/QĐ-BHXH)."""
+    with open(os.path.join(ROOT, "templates", "catalog.json"), encoding="utf-8") as handle:
+        groups = json.load(handle).get("officialGroups", [])
+    return tuple((g["folder"], "hst-" + g["folder"], g["title"]) for g in groups)
+
+
 def _versions():
     """scripts/write-hst-version.py as a module (its release_build numbers a release id)."""
     spec = importlib.util.spec_from_file_location("write_hst_version", os.path.join(ROOT, "scripts", "write-hst-version.py"))
@@ -87,7 +95,7 @@ def template_files():
         subprocess.run([sys.executable, "-B", os.path.join(ROOT, "scripts", "generate-templates.py"), "--out", out],
                        check=True, env=env, stdout=subprocess.DEVNULL)
         groups = []
-        for module, folder, ui_name in TEMPLATE_GROUPS:
+        for module, folder, ui_name in TEMPLATE_GROUPS + official_template_groups():
             for name in sorted(os.listdir(os.path.join(out, module))):
                 if name.endswith((".ott", ".ots", ".otp")):
                     files["template/%s/%s" % (folder, name)] = open(os.path.join(out, module, name), "rb").read()

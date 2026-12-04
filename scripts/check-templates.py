@@ -9,7 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from templates.catalog import EXPECTED_COUNTS, load, validate
+from templates.catalog import EXPECTED_COUNTS, load, official, validate
+from templates.official import check_official_archive
 from templates.odf import BASE, read_json
 from templates.validation import check_archive, require
 from templates.writer_layout import rules_for
@@ -28,9 +29,11 @@ def check(directory, catalog_path):
     require(manifest["nd30Sha256"] == digest(BASE / "data/vietnamese/nd30.json"), "stale ND30 contract")
     require(manifest["numberFormatsSha256"] == digest(BASE / "data/vietnamese/number-formats.json"), "stale format contract")
     require([e["id"] for e in catalog["templates"]] == [e["id"] for e in manifest["templates"]], "manifest IDs differ")
-    expected = {e["output"] for e in catalog["templates"]}
+    forms = official(catalog, catalog_path)
+    require([e["id"] for e in forms] == [e["id"] for e in manifest["official"]], "manifest official IDs differ")
+    expected = {e["output"] for e in catalog["templates"] + forms}
     actual = {str(p.relative_to(directory)) for p in directory.rglob("*") if p.suffix in {".ott", ".ots", ".otp"}}
-    require(actual == expected and len(actual) == sum(EXPECTED_COUNTS.values()), "unexpected set of ODF templates")
+    require(actual == expected and len(actual) == sum(EXPECTED_COUNTS.values()) + len(forms), "unexpected set of ODF templates")
     for authored, entry in zip(catalog["templates"], manifest["templates"]):
         require(all(entry[k] == v for k, v in authored.items()), "manifest catalog differs")
         require(entry["sourceSha256"] == digest(catalog_path.parent / entry["source"]), "stale source " + entry["id"])
@@ -39,6 +42,16 @@ def check(directory, catalog_path):
         profile = rules_for(source["documentType"]) if entry["module"] == "writer" else rules
         result = check_archive(directory / entry["output"], entry, source, profile)
         require(entry["outputSha256"] == result, "template hash mismatch")
+    for authored, entry in zip(forms, manifest["official"]):
+        require(all(entry[k] == v for k, v in authored.items()), "manifest official entry differs")
+        output = directory / entry["output"]
+        require(entry["sourceSha256"] == digest(catalog_path.parent / entry["source"]) == entry["outputSha256"]
+                == digest(output), "official form differs from its committed file " + entry["id"])
+        require(entry["previewSha256"] == digest(directory / entry["preview"]), "preview hash mismatch")
+        try:
+            check_official_archive(output, entry)
+        except ValueError as error:
+            raise ValueError(f'{entry["id"]}: {error}') from error
     return manifest
 
 
@@ -59,7 +72,8 @@ def main():
             for path in Path(tmp).rglob("*"):
                 if path.is_file():
                     require(path.read_bytes() == (directory / path.relative_to(tmp)).read_bytes(), "rebuild mismatch " + str(path))
-    print(f"PASS: {len(manifest['templates'])} ODF templates; structure, Unicode, formulas, links and hashes" +
+    print(f"PASS: {len(manifest['templates'])} ODF templates and {len(manifest['official'])} official forms; "
+          "structure, Unicode, formulas, links and hashes" +
           ("; byte-identical rebuild" if args.rebuild_check else ""))
 
 
