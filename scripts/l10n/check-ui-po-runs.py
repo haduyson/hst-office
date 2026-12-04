@@ -90,16 +90,18 @@ def entry_keys(lines):
     return [line for line in lines if line.startswith('"..')]
 
 
-def replay(baseline, series_dir):
-    """Problems of entries that end up beside entries of another source file."""
+def placements(baseline, series_dir):
+    """{entry path line: (patch, source, source of its neighbour)} of the entries the series leaves added."""
     anchors = {value: source for source, values in baseline.items() for value in values.split()}
-    placed = {}  # entry path line -> (patch, source, source of its neighbour)
+    placed = {}
     with open(os.path.join(series_dir, "series"), encoding="utf-8") as handle:
         names = [line.strip() for line in handle if line.strip() and not line.startswith("#")]
     for name in names:
-        for context, removed, added in patch_hunks(os.path.join(series_dir, name)):
+        hunks = patch_hunks(os.path.join(series_dir, name))
+        for _context, removed, _added in hunks:  # removals first: a patch may move an entry to an earlier line
             for key in entry_keys(removed):
                 placed.pop(key, None)
+        for context, _removed, added in hunks:
             neighbour = next((anchors[c[3:].strip()] for c in context if c.startswith("#. ") and c[3:].strip() in anchors), None)
             if neighbour is None:  # no known comment hash (HST hashes repeat across files): the neighbour's
                 # source marker or its "#: <file>.xcu" reference line, else nothing to go by
@@ -115,8 +117,13 @@ def replay(baseline, series_dir):
             for key, entry_source in keys:
                 placed[key] = (name, entry_source, neighbour)
             anchors.update({k: v for k, v in anchors_of(added).items() if not k.startswith("hst")})
+    return placed
+
+
+def replay(baseline, series_dir):
+    """Problems of entries that end up beside entries of another source file."""
     return [f"{name}: {key[1:-3]} of {source} is added beside {neighbour or 'nothing known'}"
-            for key, (name, source, neighbour) in placed.items() if neighbour != source]
+            for key, (name, source, neighbour) in placements(baseline, series_dir).items() if neighbour != source]
 
 
 def tree_problems(tree):
