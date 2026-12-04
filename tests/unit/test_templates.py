@@ -167,10 +167,18 @@ class OfficialFormsTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.temp.cleanup()
 
-    def test_every_issued_file_is_one_template_of_its_application(self):
-        self.assertEqual(len(self.forms), len(self.records), "57 files: 32 Văn bản, 25 Bảng tính")
+    def test_every_form_to_fill_in_is_one_template_of_its_application(self):
+        packaged = [r for r in self.records if not r.get("loai_khoi_goi")]
+        left_out = [r for r in self.records if r.get("loai_khoi_goi")]
+        # the forms (bieu-mau) and the reminder letter Mẫu 01-ĐĐ; the instructions and the list of forms are no template
+        self.assertEqual(len(self.forms), len(packaged), "33 files: 9 Văn bản, 24 Bảng tính")
+        self.assertEqual(sorted({r["loai_van_ban"] for r in left_out}), ["danh-muc", "huong-dan-lap"])
+        self.assertEqual(len(left_out), 24)
+        self.assertTrue(all(r["ly_do_loai_khoi_goi"] for r in left_out))
+        packaged_files = {p.name for p in (BASE / "templates/bhxh").glob("*.ot?")}
+        self.assertEqual(packaged_files, {e["source"].split("/")[1] for e in self.forms})
         by_title = {e["title"]["vi"]: e for e in self.forms}
-        for record in self.records:
+        for record in packaged:
             title = record["ky_hieu"].strip() + " – " + record["ten"].strip()
             with self.subTest(file=record["tep"]):
                 entry = by_title[title]
@@ -180,7 +188,9 @@ class OfficialFormsTest(unittest.TestCase):
                 self.assertIn("BHXH", entry["keywords"])
         groups = {g["folder"]: g for g in self.catalog["officialGroups"]}
         counts = {g["title"]: sum(e["group"] == f for e in self.forms) for f, g in groups.items()}
-        self.assertEqual(sorted(counts.values()), sorted([5, 6, 3, 18, 5, 19, 1]))
+        self.assertEqual(counts, {"Biểu mẫu BHXH — Đơn vị, người tham gia": 6, "Biểu mẫu BHXH — Nội bộ": 3,
+                                  "Biểu mẫu BHXH — Bảng tính đơn vị, người tham gia": 5,
+                                  "Biểu mẫu BHXH — Bảng tính nội bộ": 19})
         for entry in self.forms:  # a spreadsheet never sits in a group of Văn bản, nor the reverse
             self.assertEqual(groups[entry["group"]]["module"], entry["module"])
 

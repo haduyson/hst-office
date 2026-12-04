@@ -17,7 +17,7 @@ from .odf import EXT, MIME, NS, epoch, q
 GENERATOR = "HST Office template generator"
 CREATOR = "Bảo hiểm xã hội Việt Nam"
 # Counts per application of the "official" list in templates/catalog.json.
-OFFICIAL_COUNTS = {"writer": 32, "sheets": 25}
+OFFICIAL_COUNTS = {"writer": 9, "sheets": 24}
 # What an imported package may contain besides the four ODF parts; nothing executable, no embedded fonts.
 ALLOWED_MEMBER = re.compile(r"^(?:mimetype|META-INF/manifest\.xml|(?:content|styles|meta|settings)\.xml|manifest\.rdf"
                             r"|Thumbnails/thumbnail\.png|Pictures/[^/]+\.(?:png|jpe?g|gif|svg|svm|wmf|emf|bmp|tiff?)"

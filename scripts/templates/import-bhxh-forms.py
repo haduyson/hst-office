@@ -7,10 +7,13 @@ Usage (the office's own Python, which has UNO):
         --classification phan-loai-bhxh.json --soffice <instdir>/program/soffice --work DIR
 
 The classification (one record per file: form code, official name, application, audience group, "bieu-mau" form or
-"van-ban" accompanying text) is copied to templates/bhxh/phan-loai-bhxh.json. Each file is opened by HST Office and
+"van-ban" accompanying text) is written to templates/bhxh/phan-loai-bhxh.json; pass that file again on a later run. A
+record with "loai_khoi_goi": true is not packaged: the templates are forms to fill in, so the instructions for filling
+them (Hướng dẫn lập) and the list of forms stay out, kept in the classification for a separate guide. Each other file is
+opened by HST Office and
 stored as .ott (Văn bản) or .ots (Bảng tính), so the issued layout stays (row heights are fixed at the heights the
-issued file shows); the only content changes are listed in the log: hidden scratch sheets, defined names no formula uses, links to other workbooks, formulas the issuer left as
-#REF!, comments. scripts/templates/official.normalize then writes templates/bhxh/<id>.<ext> with neutral metadata,
+issued file shows); the only content changes are listed in the log: hidden scratch sheets, defined names no
+formula uses, links to other workbooks, formulas the issuer left as #REF!, comments. scripts/templates/official.normalize then writes templates/bhxh/<id>.<ext> with neutral metadata,
 and the "official" list of templates/catalog.json is rewritten. The generator and checker never need the office.
 """
 import argparse
@@ -33,30 +36,29 @@ BASIS = "Quyết định 366/QĐ-BHXH ngày 29/4/2026 của BHXH Việt Nam"
 LICENSE = "LicenseRef-VN-Official-Document"
 MODULE = {"Văn bản": "writer", "Bảng tính": "sheets"}
 FILTER = {"writer": "writer8_template", "sheets": "calc8_template"}
-# (application, audience group, kind) -> output folder; the folder names, titles and order are in catalog.json.
-GROUP = {("writer", "Mẫu biểu liên quan đến đơn vị, người tham gia", "bieu-mau"): "bhxh-don-vi",
-         ("writer", "Mẫu biểu liên quan đến đơn vị, người tham gia", "van-ban"): "bhxh-don-vi-huong-dan",
-         ("writer", "Mẫu biểu nội bộ", "bieu-mau"): "bhxh-noi-bo",
-         ("writer", "Mẫu biểu nội bộ", "van-ban"): "bhxh-noi-bo-huong-dan",
-         ("sheets", "Mẫu biểu liên quan đến đơn vị, người tham gia", "bieu-mau"): "bhxh-bang-tinh-don-vi",
-         ("sheets", "Mẫu biểu nội bộ", "bieu-mau"): "bhxh-bang-tinh-noi-bo",
-         ("sheets", "Danh mục", "van-ban"): "bhxh-danh-muc"}
+# Output folder -> (application, group name shown), in the order of catalog.json; a form goes to the group of its
+# application and audience (the reminder letter Mẫu 01-ĐĐ, a letter to fill in, with the forms of its audience).
+GROUPS = {"bhxh-don-vi": ("writer", "Biểu mẫu BHXH — Đơn vị, người tham gia"),
+          "bhxh-noi-bo": ("writer", "Biểu mẫu BHXH — Nội bộ"),
+          "bhxh-bang-tinh-don-vi": ("sheets", "Biểu mẫu BHXH — Bảng tính đơn vị, người tham gia"),
+          "bhxh-bang-tinh-noi-bo": ("sheets", "Biểu mẫu BHXH — Bảng tính nội bộ")}
+AUDIENCE = {"Mẫu biểu liên quan đến đơn vị, người tham gia": "don-vi", "Mẫu biểu nội bộ": "noi-bo"}
 CLEAR = 1 | 2 | 4 | 16  # VALUE | DATETIME | STRING | FORMULA (com.sun.star.sheet.CellFlags); formats stay
 
 
 def entry_for(record):
     code, name, module = record["ky_hieu"].strip(), record["ten"].strip(), MODULE[record["ung_dung"]]
-    guide = record["phan_loai"] == "van-ban"
-    kind = record["loai_van_ban"]
-    ident = "bhxh-" + ("danh-muc" if kind == "danh-muc" else slug(code) + ("-hd" if kind == "huong-dan-lap" else ""))
-    folder = GROUP[(module, record["nhom_doi_tuong"], record["phan_loai"])]
+    letter = record["loai_van_ban"] == "van-ban-don-doc"
+    ident = "bhxh-" + slug(code)
+    folder = "bhxh-" + ("bang-tinh-" if module == "sheets" else "") + AUDIENCE[record["nhom_doi_tuong"]]
+    if GROUPS[folder][0] != module:
+        raise ValueError("group of another application: " + record["tep"])
     detail = record["ky_hieu_chi_tiet"]
-    english = {"huong-dan-lap": f"Instructions for social insurance form {slug(code).upper()}",
-               "van-ban-don-doc": "Reminder letter (form 01-DD)", "danh-muc": "List of social insurance forms"}
-    what = "Văn bản kèm theo" if guide else "Biểu mẫu"
+    english = {"van-ban-don-doc": "Reminder letter (form 01-DD)"}
+    what = "Mẫu văn bản" if letter else "Biểu mẫu"
     return {
         "id": ident, "module": module, "group": folder,
-        "title": {"vi": f"{code} – {name}", "en": english.get(kind, f"Social insurance form {slug(code).upper()}")},
+        "title": {"vi": f"{code} – {name}", "en": english.get(record["loai_van_ban"], f"Social insurance form {slug(code).upper()}")},
         "description": {"vi": f"{what} {code}: {name}. {BASIS}; nhóm: {record['nhom_doi_tuong']}"
                               + (f"; gồm {', '.join(detail)}" if detail else "")
                               + (f"; thời gian lập: {record['thoi_gian_lap']}" if record.get("thoi_gian_lap") else "")
@@ -214,6 +216,13 @@ def safe_extract(archive, target):
     return tops[0] if len(tops) == 1 else Path(target)
 
 
+def catalog_lists(entries):
+    """(entries in group order then by title, the groups)."""
+    order = list(GROUPS)
+    entries = sorted(entries, key=lambda e: (order.index(e["group"]), e["title"]["vi"]))
+    return entries, [{"folder": f, "module": m, "title": t} for f, (m, t) in GROUPS.items()]
+
+
 def write_catalog(entries, groups):
     """Replace the "officialGroups" and "official" lists of catalog.json, one record per line like the rest."""
     path = BASE / "templates/catalog.json"
@@ -241,12 +250,15 @@ def main():
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    shutil.copyfile(args.classification, out / "phan-loai-bhxh.json")
+    # written from memory: the classification may be the copy in the folder just emptied
+    (out / "phan-loai-bhxh.json").write_text(json.dumps(classification, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     office = Office(args.soffice, work)
     entries, report = [], {}
     try:
         import uno
         for record in classification["tep"]:
+            if record.get("loai_khoi_goi"):
+                continue
             entry, codes = entry_for(record)
             path = source / record["tep"]
             if not path.is_file():
@@ -269,17 +281,7 @@ def main():
             print(f'{entry["id"]}: {formulas} công thức; {"; ".join(log) or "không sửa"}', file=sys.stderr)
     finally:
         office.stop()
-    order = list(dict.fromkeys(GROUP.values()))
-    entries.sort(key=lambda e: (order.index(e["group"]), e["title"]["vi"]))
-    groups = [{"folder": f, "module": m, "title": t} for f, (m, t) in zip(order, (
-        ("writer", "Biểu mẫu BHXH — Đơn vị, người tham gia"),
-        ("writer", "Biểu mẫu BHXH — Hướng dẫn lập, văn bản kèm theo (đơn vị, người tham gia)"),
-        ("writer", "Biểu mẫu BHXH — Nội bộ"),
-        ("writer", "Biểu mẫu BHXH — Hướng dẫn lập (nội bộ)"),
-        ("sheets", "Biểu mẫu BHXH — Bảng tính đơn vị, người tham gia"),
-        ("sheets", "Biểu mẫu BHXH — Bảng tính nội bộ"),
-        ("sheets", "Biểu mẫu BHXH — Danh mục biểu mẫu")))]
-    write_catalog(entries, groups)
+    write_catalog(*catalog_lists(entries))
     (work / "import-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(entries)} templates in {out}; report {work / 'import-report.json'}", file=sys.stderr)
 

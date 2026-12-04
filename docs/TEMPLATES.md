@@ -1,7 +1,7 @@
 # Mẫu tiếng Việt của HST Office
 
-Bộ mẫu gồm **68 Writer `.ott`, 11 Sheets `.ots`, 5 Slides `.otp`** (84 mẫu HST), cộng **57 biểu mẫu BHXH** do cơ quan
-nhà nước ban hành (32 `.ott`, 25 `.ots`, xem [Biểu mẫu BHXH](#biểu-mẫu-bhxh-quyết-định-366qđ-bhxh)). Nguồn nội dung
+Bộ mẫu gồm **68 Writer `.ott`, 11 Sheets `.ots`, 5 Slides `.otp`** (84 mẫu HST), cộng **33 biểu mẫu BHXH** do cơ quan
+nhà nước ban hành (9 `.ott`, 24 `.ots`, xem [Biểu mẫu BHXH](#biểu-mẫu-bhxh-quyết-định-366qđ-bhxh)). Nguồn nội dung
 là JSON; bộ sinh dùng Python standard library (`zipfile` và XML), không chạy
 LibreOffice, không tải tài nguyên và không nhúng phông chữ. Nội dung mẫu có giấy
 phép **CC BY 4.0**, ghi nhận HST Office; mã bộ sinh và kiểm tra là mã độc quyền của HASON TECH
@@ -18,7 +18,7 @@ phép **CC BY 4.0**, ghi nhận HST Office; mã bộ sinh và kiểm tra là mã
 | Sheets: sổ văn thư (5) | Sổ đăng ký văn bản đi, đến; sổ gửi bưu điện; sổ sử dụng bản lưu; sổ theo dõi giải quyết; mỗi tệp có trang bìa và trang sổ theo Phụ lục IV |
 | Sheets | Chấm công, Bảng lương, Dự toán, Thu chi, Thống kê, Danh sách |
 | Slides | Họp cơ quan, Báo cáo đơn vị, Giảng dạy, Hội nghị, Báo cáo doanh nghiệp |
-| Writer, Sheets: Biểu mẫu BHXH (57) | Quyết định 366/QĐ-BHXH: 8 biểu mẫu Văn bản, 24 biểu mẫu Bảng tính, 23 hướng dẫn lập, văn bản đôn đốc 01-ĐĐ, danh mục biểu mẫu |
+| Writer, Sheets: Biểu mẫu BHXH (33) | Quyết định 366/QĐ-BHXH: 8 biểu mẫu Văn bản và văn bản đôn đốc 01-ĐĐ, 24 biểu mẫu Bảng tính |
 
 Mỗi hồ sơ quy tắc là một tệp riêng: [nd30.json](../data/vietnamese/nd30.json), [qppl.json](../data/vietnamese/qppl.json) (lề trên, dưới, phải 15–20, trái 30–35; số có năm; chức vụ và số trang cỡ 13), [dang.json](../data/vietnamese/dang.json) (lề cố định, giãn dòng 20 pt, tiêu đề “ĐẢNG CỘNG SẢN VIỆT NAM”, dấu sao, 5 gạch nối, số “Số 05-QĐ/TU”). `nd30.validate_margins` kiểm theo hồ sơ của loại văn bản. Loại văn bản và chỗ giữ chỗ ở [document-types.json](../data/vietnamese/document-types.json) và `data/vietnamese/skeletons-*.json`.
 
@@ -204,7 +204,11 @@ không chứng minh tương thích với Microsoft Office.
 
 ## Biểu mẫu BHXH (Quyết định 366/QĐ-BHXH)
 
-57 tệp kèm Quyết định 366/QĐ-BHXH ngày 29/4/2026 của BHXH Việt Nam (32 DOCX, 24 XLSX, 1 XLS). Khác mẫu HST, chúng
+Quyết định 366/QĐ-BHXH ngày 29/4/2026 của BHXH Việt Nam kèm 57 tệp (32 DOCX, 24 XLSX, 1 XLS). Gói mẫu chỉ gồm **33 mẫu để
+điền**: 32 biểu mẫu (8 Văn bản, 24 Bảng tính) và văn bản đôn đốc Mẫu 01-ĐĐ (công văn có chỗ trống: số, ngày, đơn vị, số
+tiền, số ngày). 23 “Hướng dẫn lập” và Phụ lục danh mục biểu mẫu là tài liệu tra cứu, không phải mẫu để điền (chủ dự án
+2026-12-04): chúng có `"loai_khoi_goi": true` kèm lý do trong bảng phân loại, bước nhập bỏ qua, để sau này làm mục hướng
+dẫn riêng. Khác mẫu HST, các mẫu
 **không sinh từ JSON**: [import-bhxh-forms.py](../scripts/templates/import-bhxh-forms.py) mở từng tệp gốc bằng chính HST
 Office (headless) và lưu thành `.ott` (Văn bản) hoặc `.ots` (Bảng tính), nên phông, lề, bảng, ô gộp, vùng in và công thức
 giữ như bản ban hành. Kết quả nằm trong `templates/bhxh/` (đã commit), kèm bảng phân loại
@@ -214,7 +218,7 @@ không cần LibreOffice khi sinh hay kiểm. Chỉ chạy lại bước nhập 
 
 ```bash
 <instdir>/program/python scripts/templates/import-bhxh-forms.py --zip bieumauBHXH.zip \
-  --classification phan-loai-bhxh.json --soffice <instdir>/program/soffice --work /tmp/bhxh
+  --classification templates/bhxh/phan-loai-bhxh.json --soffice <instdir>/program/soffice --work /tmp/bhxh
 ```
 
 Khi nhập, chỉ những thay đổi sau được thực hiện, mỗi tệp ghi lại trong `import-report.json`: xóa trang tính ẩn (bảng nháp
@@ -228,17 +232,14 @@ siêu dữ liệu mới (tiêu đề “`<Ký hiệu> – <tên chính thức>`�
 
 Danh mục khai báo ở `catalog.json`: `officialGroups` (thư mục, ứng dụng, tên nhóm) và `official` (mỗi mẫu: `group`,
 `basis` = nguồn, `keywords`, `license`). Chia nhóm theo cột `ung_dung` (Bảng tính vào HST Sheets, Văn bản vào Writer),
-rồi theo `nhom_doi_tuong` và `phan_loai` (biểu mẫu để điền, văn bản kèm theo):
+rồi theo `nhom_doi_tuong` (Mẫu 01-ĐĐ vào nhóm đơn vị, người tham gia của Văn bản):
 
 | Nhóm (Trình quản lý mẫu) | Ứng dụng | Số mẫu |
 |---|---|---|
-| Biểu mẫu BHXH — Đơn vị, người tham gia | Văn bản | 5 |
-| Biểu mẫu BHXH — Hướng dẫn lập, văn bản kèm theo (đơn vị, người tham gia) | Văn bản | 6 |
+| Biểu mẫu BHXH — Đơn vị, người tham gia | Văn bản | 6 |
 | Biểu mẫu BHXH — Nội bộ | Văn bản | 3 |
-| Biểu mẫu BHXH — Hướng dẫn lập (nội bộ) | Văn bản | 18 |
 | Biểu mẫu BHXH — Bảng tính đơn vị, người tham gia | Bảng tính | 5 |
 | Biểu mẫu BHXH — Bảng tính nội bộ | Bảng tính | 19 |
-| Biểu mẫu BHXH — Danh mục biểu mẫu | Bảng tính | 1 |
 
 **Giấy phép, ghi nhận:** nội dung là văn bản hành chính do BHXH Việt Nam ban hành, **không thuộc phần CC BY 4.0** của
 HST và không phải tác phẩm của HASON TECH. Mỗi mẫu ghi `license: LicenseRef-VN-Official-Document` và nguồn trong
@@ -267,7 +268,7 @@ Trình hướng dẫn **HST → Văn bản hành chính**: ô *Loại văn bản
 Kiểm tra: `tests/unit/test_nd30_search.py`, `tests/runtime/check-nd30-search.py`.
 
 Ô tìm của **Trình quản lý mẫu** so khớp tên mẫu và, từ `hst-template-search-group-name.patch`, cả tên nhóm: gõ `BHXH`
-ra đủ 57 biểu mẫu BHXH; ký hiệu chính (`TK1-TS`, `D02-LT`, không phải ký hiệu từng trang như `C21a-TS`) hoặc chữ trong
+ra đủ 33 biểu mẫu BHXH; ký hiệu chính (`TK1-TS`, `D02-LT`, không phải ký hiệu từng trang như `C21a-TS`) hoặc chữ trong
 tên chính thức (`bảo hiểm xã hội`, `tờ khai`) tìm được các mẫu có chữ đó trong tên. Phép so khớp phân biệt dấu tiếng Việt (chỉ hạ chữ hoa ASCII). **Tìm tính năng** có từ khóa
 `biểu mẫu`, `BHXH`, `bảo hiểm xã hội` cho lệnh Mẫu tài liệu (`.uno:TemplateManager`).
 
