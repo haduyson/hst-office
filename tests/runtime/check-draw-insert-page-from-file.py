@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-HST-Proprietary
 # Copyright (C) 2026 HASON TECH
-"""Draw and Impress "Insert Page from File" (.uno:ImportFromFile) inserts every page of .odg, .odp, .pptx and .pdf.
+"""Draw and Impress "Insert Page from File" (.uno:ImportFromFile) inserts every page of .odg, .odp, .pptx, .pdf and .fodg.
 
 Usage: check-draw-insert-page-from-file.py [--instdir DIR] [--work DIR]
 For each module and format: a new document, the command as the ribbon button sends it (no arguments), the file typed
@@ -17,7 +17,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hst_dialog_uitest import Checks, DialogHarness, click, has_child, props, state  # noqa: E402
+from hst_dialog_uitest import Checks, DialogHarness, has_child, props, state  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SOURCES = {  # extension: (module that writes it, export filter)
@@ -25,6 +25,7 @@ SOURCES = {  # extension: (module that writes it, export filter)
     "odp": ("simpress", "impress8"),
     "pptx": ("simpress", "Impress MS PowerPoint 2007 XML"),
     "pdf": ("sdraw", "draw_pdf_Export"),
+    "fodg": ("sdraw", "OpenDocument Drawing Flat XML"),
 }
 SOURCE_PAGES = 3
 
@@ -49,13 +50,24 @@ def make_sources(h):
     return paths
 
 
-def top_with(h, widget, timeout=30):
-    """The focused top window once it holds `widget` (a dialog id or one of its widgets), else None."""
+def click_later(dialog, widget):
+    """Click from another thread: the click can end in the next modal dialog of the same command."""
+    button = dialog.getChild(widget)
+    threading.Thread(target=lambda: button.executeAction("CLICK", ()), daemon=True).start()
+    time.sleep(1)
+
+
+def top_with(h, widget, timeout=30, dismiss_messages=False):
+    """The focused top window once it holds `widget` (a dialog id or one of its widgets), else None. With
+    `dismiss_messages`, a bare message box is closed on the way (the file picker's start folder of the fresh test
+    profile does not exist)."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         top = h.ui.getTopFocusWindow()
         if state(top).get("ID") == widget or has_child(top, widget):
             return top
+        if dismiss_messages and set(top.getChildren()) <= {"", "ok"} and has_child(top, "ok"):
+            click_later(top, "ok")
         time.sleep(0.5)
     return None
 
@@ -68,12 +80,12 @@ def finish_page_picker(h):
         top = h.ui.getTopFocusWindow()
         text = state(top).get("Text", "")
         if has_child(top, "ok"):
-            click(top, "ok")
+            click_later(top, "ok")
         return text or f"no page picker (focus {state(top).get('ID')!r})"
-    click(top, "ok")
+    click_later(top, "ok")
     question = top_with(h, "no", 8)  # pages of another size: "scale the objects?"
     if question is not None:
-        click(question, "no")
+        click_later(question, "no")
     time.sleep(2)
     return ""
 
@@ -82,11 +94,11 @@ def insert_through_dialog(h, doc, path):
     frame = doc.CurrentController.Frame
     frame.ContainerWindow.setFocus()
     h.ui.executeDialog(".uno:ImportFromFile")
-    picker = top_with(h, "file_name")
+    picker = top_with(h, "file_name", dismiss_messages=True)
     if picker is None:
         return f"no file dialog (focus {state(h.ui.getTopFocusWindow()).get('ID')!r})"
     picker.getChild("file_name").executeAction("TYPE", props(TEXT=path))
-    click(picker, "open")
+    click_later(picker, "open")
     return finish_page_picker(h)
 
 
@@ -107,8 +119,9 @@ def check_macro_argument(h, c, path):
     try:
         before = doc.DrawPages.Count
         frame = doc.CurrentController.Frame
+        url = "file://" + path
         worker = threading.Thread(target=lambda: h.office.dispatch(frame, ".uno:ImportFromFile",
-                                                                   props(FileName=path)), daemon=True)
+                                                                   props(FileName=url)), daemon=True)
         worker.start()
         error = finish_page_picker(h)
         worker.join(30)
