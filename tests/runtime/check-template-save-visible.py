@@ -9,9 +9,11 @@ Usage (the build's own Python, an X display that already runs, e.g. Xvfb :151):
 
 What a user does, through the UITest service on the "gen" plugin (real windows, screenshots of each step):
 - a new profile: the New page of the File panel (Writer, Sheets, Slides) starts with the "Mẫu của tôi" group;
-- File > Save As: click a template format (Writer .ott/.dotx, Sheets .ots/.xltx), then "Duyệt": the save dialog
-  offers that format in the user's template folder; Save; then, in the same window, the New page lists the
-  template under "Mẫu của tôi" and opening it makes a new untitled document;
+- File > Save As: click a template format (Writer .ott/.dotx, Sheets .ots/.xltx, Slides .potx), then "Duyệt"
+  (or activate the format, as a double click): the save dialog offers that format, with its one canonical
+  extension, in the user's template folder; Save; the file on disk has the canonical extension (.dotx, .xltx,
+  .potx, never .dotm/.xltm/.potm, also when the name is typed with that other extension); then, in the same
+  window, the New page lists the template under "Mẫu của tôi" and opening it makes a new untitled document;
 - File > Save as Template (.uno:SaveAsTemplate): "Mẫu của tôi" is chosen, typing a name enables Save;
 - the Templates dialog (.uno:NewDoc) lists every saved template under "Mẫu của tôi".
 Exit 1 when a check fails.
@@ -28,9 +30,16 @@ from hst_dialog_uitest import Checks, click, has_child, props, state  # noqa: E4
 
 MY_TEMPLATES = "Mẫu của tôi"
 COMMAND = ".uno:HSTBackstage"
-# (application, extension shown in the Save As list, template name)
-SAVE_AS_CASES = (("swriter", "(.ott)", "Mau ODF van ban"), ("swriter", "(.dotx)", "Mau DOTX van ban"),
-                 ("scalc", "(.ots)", "Mau ODF bang tinh"), ("scalc", "(.xltx)", "Mau XLTX bang tinh"))
+# (application, extension shown in the Save As list, template name, how the dialog opens: "browse" (one click on
+# the format, then Browse…) or "activate" (Enter on the format, as a double click), extension typed after the name)
+SAVE_AS_CASES = (("swriter", "(.ott)", "Mau ODF van ban", "browse", ""),
+                 ("swriter", "(.dotx)", "Mau DOTX van ban", "browse", ""),
+                 ("swriter", "(.dotx)", "Mau DOTX go dotm", "activate", ".dotm"),
+                 ("scalc", "(.ots)", "Mau ODF bang tinh", "browse", ""),
+                 ("scalc", "(.xltx)", "Mau XLTX bang tinh", "browse", ""),
+                 ("scalc", "(.xltx)", "Mau XLTX bam dup", "activate", ""),
+                 ("simpress", "(.potx)", "Mau POTX trinh chieu", "browse", ""),
+                 ("simpress", "(.potx)", "Mau POTX go potm", "activate", ".potm"))
 
 
 class Run:
@@ -107,14 +116,16 @@ class Run:
         doc.setModified(False)
         doc.close(True)
 
-    def save_as_template(self, app, extension, name):
+    def save_as_template(self, app, extension, name, how="browse", typed=""):
         doc = self.office.load("private:factory/" + app)
         time.sleep(2)
         self.focus(doc)
         if app == "swriter":
             doc.getText().setString(name)
-        else:
+        elif app == "scalc":
             doc.getSheets().getByIndex(0).getCellByPosition(0, 0).setString(name)
+        else:
+            doc.setModified(True)  # a new presentation is saved as it is
         top = self.open_panel(doc, "navsaveas")
         formats = top.getChild("formatlist")
         labels = [state(formats.getChild(str(i)))["Text"] for i in range(int(state(formats)["Children"]))]
@@ -125,7 +136,10 @@ class Run:
         formats.getChild(str(pos)).executeAction("SELECT", ())
         time.sleep(0.5)
         self.shot("save-as-%s-chosen" % extension.strip("(.)"))
-        top.getChild("saveasbrowse").executeAction("CLICK", ())  # one click on the format, then Browse…
+        if how == "browse":
+            top.getChild("saveasbrowse").executeAction("CLICK", ())  # one click on the format, then Browse…
+        else:
+            formats.executeAction("TYPE", props(KEYCODE="RETURN"))  # activates the format, as a double click
         dialog = self.wait_top("file_name")
         time.sleep(1)
         self.shot("save-as-%s-dialog" % extension.strip("(.)"))
@@ -134,17 +148,26 @@ class Run:
         self.checks.equal("%s %s: the dialog starts in the user's template folder" % (app, extension),
                           folder.rstrip("/"), self.template_folder().rstrip("/"))
         self.checks.equal("%s %s: the dialog saves a template" % (app, extension), "mẫu" in file_type.lower(), True)
+        # one pattern, the canonical extension: with two ("*.dotx;*.dotm") the Windows dialog appended the second
+        self.checks.equal("%s %s: the dialog offers only %s" % (app, extension, extension),
+                          ";" not in file_type and ".%sm" % extension.strip("(.)")[:-1] not in file_type, True)
         field = dialog.getChild("file_name")
         field.executeAction("TYPE", props(KEYCODE="CTRL+A"))  # the proposed name is replaced
         field.executeAction("TYPE", props(KEYCODE="BACKSPACE"))
-        field.executeAction("TYPE", props(TEXT=name))
+        field.executeAction("TYPE", props(TEXT=name + typed))
         click(dialog, "open")
         time.sleep(3)
         if has_child(self.ui.getTopFocusWindow(), "yes"):  # "keep the current format?" for an OOXML template
             click(self.ui.getTopFocusWindow(), "yes")
             time.sleep(2)
-        saved = os.path.join(self.template_folder(), name + "." + extension.strip("(.)"))
+        canonical = name + "." + extension.strip("(.)")
+        saved = os.path.join(self.template_folder(), canonical)
         self.checks.equal("%s %s: saved in the user's template folder" % (app, extension), os.path.isfile(saved), True)
+        # the real file name: only the canonical extension, whatever was typed (.dotm typed gives .dotx)
+        on_disk = sorted(f for f in os.listdir(self.template_folder()) if f.startswith(name + "."))
+        self.checks.equal("%s %s%s: file name on disk" % (app, name, typed), on_disk, [canonical])
+        self.checks.equal("%s %s: the document is now %s" % (app, name, canonical),
+                          urllib.parse.unquote(doc.getURL()).endswith("/" + canonical), True)
         return doc
 
     @staticmethod
@@ -227,9 +250,9 @@ class Run:
                     self.shot("error-empty-" + app)
                     self.checks.error("empty group " + app, error)
             saved = []
-            for app, extension, name in SAVE_AS_CASES:
+            for app, extension, name, how, typed in SAVE_AS_CASES:
                 try:
-                    doc = self.save_as_template(app, extension, name)
+                    doc = self.save_as_template(app, extension, name, how, typed)
                     self.check_listed(doc, app, name)
                     saved.append(name)
                     doc.setModified(False)
