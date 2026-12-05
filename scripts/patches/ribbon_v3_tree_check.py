@@ -34,8 +34,9 @@ LATER = os.path.join(ROOT, "data/ribbon/ribbon-v3-later.json")
 # Phông chữ group of Writer, Slides and Draw, the formula buttons, Writer's TeX toggle and the View tab's edit mode
 # switch of Writer, Sheets and Slides (82 / 334 / 1,637); then HST Sheets' Developer tab (4 groups, 12 commands) and
 # Xem > Macro, the Developer group of Phần mở rộng (11 commands) moved there (LATER); then Writer's Xem lại > Soát lỗi >
-# Tự sửa menu (LATER); then Sheets' Bố trí trang > Thiết lập trang > Số trang switch (LATER)
-EXPECTED_TOTALS = [83, 338, 1641]
+# Tự sửa menu (LATER); then Sheets' Bố trí trang > Thiết lập trang > Số trang switch (LATER), moved after Đầu trang và
+# chân trang and also in the print preview's In > Trang (LATER)
+EXPECTED_TOTALS = [83, 338, 1642]
 SPEC = re.compile(r"^kinds=(?P<kinds>[LMSWG]+)(?:;rows=(?P<rows>[0-9.|/]+))?(?P<nofill>;nofill)?$")
 OUTSIDE = {"pmhbFile"}  # merged boxes outside the v3 design (the File tab's backstage groups)
 
@@ -151,7 +152,7 @@ def _tab_label(grid):
 
 def later_design(data, later):
     """The v3 data with the later changes applied (per app: groups_drop, groups_append, tabs_after, items_replace,
-    items_append; see LATER)."""
+    items_append, items_after; see LATER)."""
     for app in data["apps"]:
         change = later.get("apps", {}).get(app["id"])
         if not change:
@@ -164,6 +165,13 @@ def later_design(data, later):
                 replace = change.get("items_replace", {}).get(tab["id"], {}).get(group["id"], {})
                 group["items"] = [replace.get(item["k"], item) for item in group["items"]]
                 group["items"] += change.get("items_append", {}).get(tab["id"], {}).get(group["id"], [])
+                after = change.get("items_after", {}).get(tab["id"], {}).get(group["id"], {})
+                for key, items in after.items():
+                    keys = [item["k"] for item in group["items"]]
+                    if key not in keys:
+                        raise ValueError(f"items_after: {tab['id']} > {group['id']} has no {key}")
+                    at = keys.index(key) + 1
+                    group["items"][at:at] = items
         tabs = []
         for tab in app["tabs"]:
             tabs.append(tab)

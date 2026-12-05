@@ -1,0 +1,259 @@
+HST Office: a PDF of HST Sheets has no bookmarks of its sheet names unless asked for, as Excel.
+
+Every PDF of a spreadsheet had one bookmark (outline item) per sheet, named after it (ScModelObj::render,
+lcl_PDFExportHelper), because "Export bookmarks" is on in the PDF options of the profile, a setting that
+text documents share (their headings). Excel makes no bookmarks when it saves a workbook as PDF.
+
+- PDFExport: a spreadsheet makes bookmarks only when the filter data asks for them ("ExportBookmarks"); without
+  it, it makes none (PDF/UA, whose navigation needs them, still has them). Text, slides and drawings keep
+  "on" as their default.
+- PDF filter (Export Directly as PDF, soffice --convert-to, no filter data): a spreadsheet does not read the
+  profile's "ExportBookmarks"; it passes the choice the PDF options dialog made in this session, if any.
+- PDF options dialog of a spreadsheet: "Export bookmarks" starts off (or as it was last set in this session,
+  or as the caller's filter data has it), and the choice is passed with the filter data and kept for the
+  session, never written to the profile, so the setting of text documents stays as the user left it.
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: CppunitTest_filter_pdf (testCalcPdfMakesNoSheetBookmarks, testWriterPdfKeepsHeadingBookmarks).
+---
+--- a/filter/qa/pdf.cxx
++++ b/filter/qa/pdf.cxx
+@@ -14,6 +14,7 @@
+ #include <com/sun/star/xml/crypto/SEInitializer.hpp>
+ #include <com/sun/star/drawing/XDrawPageSupplier.hpp>
+ #include <com/sun/star/beans/XPropertySet.hpp>
++#include <com/sun/star/container/XEnumerationAccess.hpp>
+ #include <com/sun/star/graphic/XGraphic.hpp>
+ #include <com/sun/star/style/BreakType.hpp>
+ #include <com/sun/star/style/XStyleFamiliesSupplier.hpp>
+@@ -43,6 +44,7 @@
+ #include <vcl/pdf/PDFPageObjectType.hxx>
+ #include <tools/helpers.hxx>
+ 
++#include <string_view>
+ #include <utility>
+ #include <vector>
+ 
+@@ -72,6 +74,7 @@ public:
+                  bool bSelectionOnly = false);
+     std::vector<OUString> pdfPageTexts(vcl::pdf::PDFium& rPDFium);
+     void exportDirectlyAsPdf(const uno::Sequence<beans::PropertyValue>& rFilterData = {});
++    bool pdfHasBookmarks();
+ };
+ 
+ void Test::setUp()
+@@ -888,6 +891,62 @@ CPPUNIT_TEST_FIXTURE(Test, testCalcExportBookletExportsSelectedSheets)
+     CPPUNIT_ASSERT(aAll.indexOf(u"S2") >= 0);
+ }
+ 
++/// Whether the PDF in the temp file has bookmarks (an outline, which the catalog then names).
++bool Test::pdfHasBookmarks()
++{
++    SvFileStream aFile(maTempFile.GetURL(), StreamMode::READ);
++    SvMemoryStream aMemory;
++    aMemory.WriteStream(aFile);
++    const std::string_view aPdf(static_cast<const char*>(aMemory.GetData()), aMemory.GetSize());
++    return aPdf.find("/Outlines ") != std::string_view::npos;
++}
++
++CPPUNIT_TEST_FIXTURE(Test, testCalcPdfMakesNoSheetBookmarks)
++{
++    // Given a spreadsheet of two sheets:
++    loadFromURL(u"private:factory/scalc"_ustr);
++    fillTwoSheets();
++
++    // When exporting it without options, as "Xuất PDF" and soffice --convert-to do (the profile's
++    // "Export bookmarks" is on, the setting of text documents):
++    storeTo(u"calc_pdf_Export"_ustr);
++
++    // Then the PDF has no bookmarks, as Excel makes none. Before, every sheet name was one.
++    CPPUNIT_ASSERT(!pdfHasBookmarks());
++
++    // And the same with the filter data of an export that does not ask for them.
++    storeTo(u"calc_pdf_Export"_ustr,
++            { comphelper::makePropertyValue(u"SheetRange"_ustr, u"1,2"_ustr) });
++    CPPUNIT_ASSERT(!pdfHasBookmarks());
++
++    // And when the export asks for them (the PDF options dialog), the sheet names are bookmarks.
++    storeTo(u"calc_pdf_Export"_ustr,
++            { comphelper::makePropertyValue(u"ExportBookmarks"_ustr, true) });
++    CPPUNIT_ASSERT(pdfHasBookmarks());
++}
++
++CPPUNIT_TEST_FIXTURE(Test, testWriterPdfKeepsHeadingBookmarks)
++{
++    // Given a text document with two headings:
++    loadFromURL(u"private:factory/swriter"_ustr);
++    insertNumberedPages(2);
++    uno::Reference<text::XTextDocument> xTextDocument(mxComponent, uno::UNO_QUERY_THROW);
++    uno::Reference<container::XEnumerationAccess> xParagraphs(xTextDocument->getText(),
++                                                              uno::UNO_QUERY_THROW);
++    uno::Reference<container::XEnumeration> xEnum = xParagraphs->createEnumeration();
++    while (xEnum->hasMoreElements())
++    {
++        uno::Reference<beans::XPropertySet> xParagraph(xEnum->nextElement(), uno::UNO_QUERY_THROW);
++        xParagraph->setPropertyValue(u"ParaStyleName"_ustr, uno::Any(u"Heading 1"_ustr));
++    }
++
++    // When exporting it without options:
++    storeTo(u"writer_pdf_Export"_ustr);
++
++    // Then its headings are still bookmarks: only spreadsheets lost them.
++    CPPUNIT_ASSERT(pdfHasBookmarks());
++}
++
+ CPPUNIT_TEST_FIXTURE(Test, testWriterExportDirectToPdfCommandExportsAllPages)
+ {
+     std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
+--- a/filter/source/pdf/impdialog.cxx
++++ b/filter/source/pdf/impdialog.cxx
+@@ -120,6 +120,18 @@ bool HstShownSheetPrintsFooter( const Reference< XComponent >& rxDoc )
+     }
+ }
+ 
++bool HstIsSpreadsheet( const Reference< XComponent >& rxDoc )
++{
++    Reference< XServiceInfo > xInfo( rxDoc, UNO_QUERY );
++    return xInfo.is() && xInfo->supportsService( u"com.sun.star.sheet.SpreadsheetDocument"_ustr );
++}
++
++std::optional<bool>& HstSheetsBookmarksThisSession()
++{
++    static std::optional<bool> s_oBookmarks;
++    return s_oBookmarks;
++}
++
+ ImpPDFTabDialog::ImpPDFTabDialog(weld::Window* pParent, const Sequence< PropertyValue >& rFilterData,
+     const Reference< XComponent >& rxDoc)
+     : SfxTabDialogController(pParent, u"filter/ui/pdfoptionsdialog.ui"_ustr, u"PdfOptionsDialog"_ustr)
+@@ -218,7 +230,17 @@ ImpPDFTabDialog::ImpPDFTabDialog(weld::Window* pParent, const Sequence< Property
+         mbExportNotesInMargin = maConfigItem.ReadBool( u"ExportNotesInMargin"_ustr, false );
+     mbViewPDF = maConfigItem.ReadBool( u"ViewPDFAfterExport"_ustr, false );
+ 
+-    mbExportBookmarks = maConfigItem.ReadBool( u"ExportBookmarks"_ustr, true );
++    if ( mbIsSpreadsheet )
++    {
++        // HST: the bookmarks of a spreadsheet are its sheet names: off as in Excel, or as this dialog last set them
++        // in this session, unless the caller's filter data asks; the profile's setting is that of text documents
++        mbExportBookmarks = HstSheetsBookmarksThisSession().value_or( false );
++        for ( const PropertyValue& rProp : rFilterData )
++            if ( rProp.Name == "ExportBookmarks" )
++                rProp.Value >>= mbExportBookmarks;
++    }
++    else
++        mbExportBookmarks = maConfigItem.ReadBool( u"ExportBookmarks"_ustr, true );
+     mbExportBookmarksUserSelection = mbExportBookmarks;
+     if ( mbIsPresentation )
+         mbExportHiddenSlides = maConfigItem.ReadBool( u"ExportHiddenSlides"_ustr, false );
+@@ -482,7 +504,12 @@ Sequence< PropertyValue > ImpPDFTabDialog::GetFilterData()
+         maConfigItem.WriteBool( u"ExportNotesInMargin"_ustr, mbExportNotesInMargin );
+     maConfigItem.WriteBool( u"ViewPDFAfterExport"_ustr, mbViewPDF );
+ 
+-    maConfigItem.WriteBool( u"ExportBookmarks"_ustr, mbExportBookmarks );
++    // HST: a spreadsheet keeps its choice for the session (the user's, not the one PDF/UA forces) and passes it
++    // with the filter data below; the profile's setting stays that of text documents
++    if ( mbIsSpreadsheet )
++        HstSheetsBookmarksThisSession() = mbExportBookmarksUserSelection;
++    else
++        maConfigItem.WriteBool( u"ExportBookmarks"_ustr, mbExportBookmarks );
+     if ( mbIsPresentation )
+         maConfigItem.WriteBool( u"ExportHiddenSlides"_ustr, mbExportHiddenSlides );
+     if ( mbIsSpreadsheet )
+@@ -550,6 +577,8 @@ Sequence< PropertyValue > ImpPDFTabDialog::GetFilterData()
+     aRet.push_back(comphelper::makePropertyValue(u"SignatureTSA"_ustr, msSignTSA));
+     aRet.push_back(comphelper::makePropertyValue(u"UseReferenceXObject"_ustr, mbUseReferenceXObject));
+     aRet.push_back(comphelper::makePropertyValue(u"Booklet"_ustr, mbBooklet));
++    if ( mbIsSpreadsheet )
++        aRet.push_back(comphelper::makePropertyValue(u"ExportBookmarks"_ustr, mbExportBookmarks));
+     // HST: the page numbers of a spreadsheet differ from its page style for this export only (never
+     // stored in the PDF options of the profile)
+     if ( mbIsSpreadsheet && mbHstPageNumbers != mbHstPageNumbersOfStyle )
+--- a/filter/source/pdf/impdialog.hxx
++++ b/filter/source/pdf/impdialog.hxx
+@@ -38,6 +38,8 @@
+ #include <com/sun/star/beans/NamedValue.hpp>
+ #include <com/sun/star/lang/XComponent.hpp>
+ 
++#include <optional>
++
+ class ImpPDFTabGeneralPage;
+ class ImpPDFTabOpnFtrPage;
+ class ImpPDFTabLinksPage;
+@@ -54,6 +56,14 @@ OUString HstActiveSheetsRange( const Reference< XComponent >& rxDoc );
+ /// numbers of a new workbook are its footer, off by default); false for any other document.
+ bool HstShownSheetPrintsFooter( const Reference< XComponent >& rxDoc );
+ 
++/// HST: whether the document is a spreadsheet.
++bool HstIsSpreadsheet( const Reference< XComponent >& rxDoc );
++
++/// HST: "Export bookmarks" (the sheet names) of a spreadsheet as the PDF options dialog last set it in this
++/// session; unset until then, when HST Sheets makes no bookmarks, as Excel. Never stored in the profile's PDF
++/// options, whose "ExportBookmarks" (on) belongs to text documents.
++std::optional<bool>& HstSheetsBookmarksThisSession();
++
+ class ImplErrorDialog : public weld::MessageDialogController
+ {
+ private:
+--- a/filter/source/pdf/pdfexport.cxx
++++ b/filter/source/pdf/pdfexport.cxx
+@@ -462,6 +462,8 @@ bool PDFExport::Export( const OUString& rFile, const Sequence< PropertyValue >&
+             bool bConvertOOoTargetToPDFTarget = false;
+             bool bExportBmkToDest = false;
+             bool bExportBookmarks = true;
++            // HST Office: whether the filter data asks for bookmarks or none (the default differs for spreadsheets)
++            bool bExportBookmarksGiven = false;
+             bool bExportHiddenSlides = false;
+             bool bSinglePageSheets = false;
+             // HST Office: a spreadsheet's page number footer shown or hidden for this export only
+@@ -709,7 +711,7 @@ bool PDFExport::Export( const OUString& rFile, const Sequence< PropertyValue >&
+                 else if ( rProp.Name == "ExportBookmarksToPDFDestination" )
+                     rProp.Value >>= bExportBmkToDest;
+                 else if ( rProp.Name == "ExportBookmarks" )
+-                    rProp.Value >>= bExportBookmarks;
++                    bExportBookmarksGiven = ( rProp.Value >>= bExportBookmarks );
+                 else if ( rProp.Name == "ExportHiddenSlides" )
+                     rProp.Value >>= bExportHiddenSlides;
+                 else if ( rProp.Name == "SinglePageSheets" )
+@@ -844,6 +846,13 @@ bool PDFExport::Export( const OUString& rFile, const Sequence< PropertyValue >&
+                 break;
+             }
+ 
++            // HST Office: the bookmarks of a spreadsheet are its sheet names. As Excel, HST Sheets makes none unless
++            // asked for (the PDF options dialog passes "ExportBookmarks"); PDF/UA, whose navigation needs them,
++            // still has them.
++            if ( !bExportBookmarksGiven && !bPDFUACompliance && xInfo.is()
++                 && xInfo->supportsService( u"com.sun.star.sheet.SpreadsheetDocument"_ustr ) )
++                bExportBookmarks = false;
++
+             if (mbBooklet)
+             {
+                 // The pages are imposed two per sheet side, so everything that addresses a
+--- a/filter/source/pdf/pdffilter.cxx
++++ b/filter/source/pdf/pdffilter.cxx
+@@ -154,7 +154,11 @@ bool PDFFilter::implExport( const Sequence< PropertyValue >& rDescriptor )
+         aCfgItem.ReadBool( u"ConvertOOoTargetToPDFTarget"_ustr, false );
+         aCfgItem.ReadBool( u"ExportBookmarksToPDFDestination"_ustr, false );
+ 
+-        aCfgItem.ReadBool(  u"ExportBookmarks"_ustr, true );
++        // HST: the profile's "ExportBookmarks" is that of text documents; a spreadsheet's bookmarks (its sheet
++        // names) are none, as in Excel, or what the PDF options dialog set in this session (below)
++        const bool bHstSpreadsheet = HstIsSpreadsheet(mxSrcDoc);
++        if (!bHstSpreadsheet)
++            aCfgItem.ReadBool(  u"ExportBookmarks"_ustr, true );
+         aCfgItem.ReadBool(  u"ExportHiddenSlides"_ustr, false );
+         aCfgItem.ReadBool(  u"SinglePageSheets"_ustr, false );
+         aCfgItem.ReadInt32( u"OpenBookmarkLevels"_ustr, -1 );
+@@ -162,6 +166,13 @@ bool PDFFilter::implExport( const Sequence< PropertyValue >& rDescriptor )
+         aCfgItem.ReadBool( u"IsRedactMode"_ustr, false);
+ 
+         aFilterData = aCfgItem.GetFilterData();
++        if (bHstSpreadsheet && HstSheetsBookmarksThisSession())
++        {
++            sal_Int32 nSize = aFilterData.getLength();
++            aFilterData.realloc(nSize + 1);
++            aFilterData.getArray()[nSize]
++                = comphelper::makePropertyValue(u"ExportBookmarks"_ustr, *HstSheetsBookmarksThisSession());
++        }
+     }
+ 
+     if (bHstDirectExport)

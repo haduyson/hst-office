@@ -1,0 +1,314 @@
+HST Office: "Đầu trang và chân trang" (Header and Footer) of HST Sheets can always be clicked.
+
+A new workbook has its header and footer off (hst-sheets-new-workbook-no-header-footer.patch), and
+.uno:EditHeaderAndFooter was disabled while both were off, so the ribbon button stayed grey until "Số trang"
+switched the footer on. Its dialog also only had the tabs of the parts that were on.
+
+- ScDocShell::GetStatePageStyle: SID_HFEDIT is no longer disabled when the header and the footer are off.
+- ScDocShell::ExecutePageStyle (SID_HFEDIT): the dialog always has the header and the footer tabs, those
+  upstream shows when both are on (shared, left/right, first page as the page style has them). On OK,
+  sc::pagenumbers::SwitchOnEditedHeaderFooter switches on a header or footer that was off and whose text
+  the user changed to something not empty, as Excel shows a header once one is typed; one left as it was
+  stays off (the "Page N" footer of a new workbook does not appear by opening the dialog). Then the page
+  breaks and the Header and Footer and Page Numbers states follow (PageStyleModified).
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: CppunitTest_sc_pdf_export (testHstHeaderFooterAlwaysEditable).
+---
+--- a/sc/qa/extras/scpdfexport.cxx
++++ b/sc/qa/extras/scpdfexport.cxx
+@@ -31,6 +31,18 @@
+ #include <comphelper/sequence.hxx>
+ #include <unotools/tempfile.hxx>
+ #include <docsh.hxx>
++#include <attrib.hxx>
++#include <document.hxx>
++#include <hstpagenumbers.hxx>
++#include <sc.hrc>
++#include <scitems.hxx>
++#include <stlpool.hxx>
++#include <tabvwsh.hxx>
++#include <editeng/editobj.hxx>
++#include <sfx2/bindings.hxx>
++#include <sfx2/viewfrm.hxx>
++#include <svl/itemset.hxx>
++#include <svl/style.hxx>
+ #include <editutil.hxx>
+ #include <editeng/eeitem.hxx>
+ #include <editeng/fontitem.hxx>
+@@ -1110,6 +1122,62 @@ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testHstPdfPageNumbersOption)
+     CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Prepared by HST") >= 0);
+ }
+ 
++// HST Office: Header and Footer (.uno:EditHeaderAndFooter) can be clicked in a new workbook, whose
++// header and footer are both off; its dialog then switches on the one whose text the user types
++CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testHstHeaderFooterAlwaysEditable)
++{
++    loadFromURL(u"private:factory/scalc"_ustr);
++    uno::Reference<sheet::XSpreadsheetDocument> xDoc(mxComponent, UNO_QUERY_THROW);
++    uno::Reference<container::XIndexAccess> xIndex(xDoc->getSheets(), UNO_QUERY_THROW);
++    uno::Reference<sheet::XSpreadsheet> xSheet(xIndex->getByIndex(0), UNO_QUERY_THROW);
++    xSheet->getCellByPosition(0, 0)->setFormula(u"Data1"_ustr);
++    uno::Reference<beans::XPropertySet> xStyle = lcl_defaultPageStyle(mxComponent);
++    CPPUNIT_ASSERT(!xStyle->getPropertyValue(u"HeaderIsOn"_ustr).get<bool>());
++    CPPUNIT_ASSERT(!xStyle->getPropertyValue(u"FooterIsOn"_ustr).get<bool>());
++
++    ScDocShell* pDocSh = dynamic_cast<ScDocShell*>(SfxObjectShell::GetShellFromComponent(mxComponent));
++    CPPUNIT_ASSERT(pDocSh);
++    ScTabViewShell* pViewSh = pDocSh->GetBestViewShell(false);
++    CPPUNIT_ASSERT(pViewSh);
++
++    // The command is enabled; before, it was disabled until the footer was switched on
++    std::unique_ptr<SfxPoolItem> pState;
++    SfxItemState eState = pViewSh->GetViewFrame().GetBindings().QueryState(SID_HFEDIT, pState);
++    CPPUNIT_ASSERT(eState != SfxItemState::DISABLED);
++
++    // The output of the dialog: the header text typed, the "Page N" footer of the style untouched
++    ScDocument& rDoc = pDocSh->GetDocument();
++    SfxStyleSheetBase* pStyle
++        = rDoc.GetStyleSheetPool()->Find(rDoc.GetPageStyle(0), SfxStyleFamily::Page);
++    CPPUNIT_ASSERT(pStyle);
++    SfxItemSet aOutSet(pStyle->GetItemSet());
++    {
++        ScEditEngineDefaulter aEngine(rDoc.GetEditEnginePool());
++        aEngine.SetTextCurrentDefaults(u"Budget 2026"_ustr);
++        std::unique_ptr<EditTextObject> pText(aEngine.CreateTextObject());
++        ScPageHFItem aHeader(pStyle->GetItemSet().Get(ATTR_PAGE_HEADERRIGHT));
++        aHeader.SetCenterArea(*pText);
++        aOutSet.Put(aHeader);
++    }
++    CPPUNIT_ASSERT(sc::pagenumbers::SwitchOnEditedHeaderFooter(pStyle->GetItemSet(), aOutSet));
++    // as ScDocument::ModifyStyleSheet puts the dialog's output into the page style
++    pStyle->GetItemSet().Put(aOutSet);
++
++    // Then the header is on and prints what was typed; the footer stays off
++    CPPUNIT_ASSERT(xStyle->getPropertyValue(u"HeaderIsOn"_ustr).get<bool>());
++    CPPUNIT_ASSERT(!xStyle->getPropertyValue(u"FooterIsOn"_ustr).get<bool>());
++    uno::Reference<frame::XStorable> xStorable(mxComponent, UNO_QUERY_THROW);
++    xStorable->storeToURL(maTempFile.GetURL(), { comphelper::makePropertyValue(
++                                                   u"FilterName"_ustr, u"calc_pdf_Export"_ustr) });
++    OUString aText = lcl_pdfText(maTempFile.GetURL());
++    CPPUNIT_ASSERT_MESSAGE(aText.toUtf8().getStr(), aText.indexOf(u"Budget 2026") >= 0);
++    CPPUNIT_ASSERT_EQUAL_MESSAGE(aText.toUtf8().getStr(), sal_Int32(-1), aText.indexOf(u"Page"));
++
++    // And the same output again (nothing edited now that the header is on) switches nothing more on
++    SfxItemSet aSameSet(pStyle->GetItemSet());
++    CPPUNIT_ASSERT(!sc::pagenumbers::SwitchOnEditedHeaderFooter(pStyle->GetItemSet(), aSameSet));
++}
++
+ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testTdf84012)
+ {
+     std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
+--- a/sc/source/ui/docshell/docsh4.cxx
++++ b/sc/source/ui/docshell/docsh4.cxx
+@@ -22,6 +22,7 @@
+ #include <com/sun/star/frame/Desktop.hpp>
+ 
+ #include <scitems.hxx>
++#include <hstpagenumbers.hxx>
+ #include <editeng/flstitem.hxx>
+ #include <sfx2/fcontnr.hxx>
+ #include <sfx2/linkmgr.hxx>
+@@ -2165,8 +2166,8 @@ void ScDocShell::PageStyleModified( std::u16string_view rStyleName, bool bApi )
+         pBindings->Invalidate( FID_RESET_PRINTZOOM );
+         pBindings->Invalidate( SID_ATTR_PARA_LEFT_TO_RIGHT );
+         pBindings->Invalidate( SID_ATTR_PARA_RIGHT_TO_LEFT );
+-        // HST Office: the footer may be on or off now (the Page Numbers switch, and Header and Footer,
+-        // which is disabled while neither is on)
++        // HST Office: the footer may be on or off now (the Page Numbers switch, and the state Header and
++        // Footer keeps for its dialog)
+         pBindings->Invalidate( SID_HST_PAGE_NUMBERS );
+         pBindings->Invalidate( SID_HFEDIT );
+     }
+@@ -2293,80 +2294,32 @@ void ScDocShell::ExecutePageStyle( const SfxViewShell& rCaller,
+                                                     .GetItemSet()
+                                                     .Get(ATTR_PAGE_SHARED)
+                                                     .GetValue();
++                        // HST Office: the dialog always has the header and the footer tabs (Excel lets the
++                        // user type either at any time, and a new workbook has both off, which disabled
++                        // this command); one that is off is switched on when its text is edited
++                        // (sc::pagenumbers::SwitchOnEditedHeaderFooter). The tabs are those upstream
++                        // shows when both are on.
+                         sal_uInt16 nResId = 0;
+ 
+                         switch ( eUsage )
+                         {
+                             case SvxPageUsage::Left:
+                             case SvxPageUsage::Right:
+-                            {
+-                                if ( m_bHeaderOn && m_bFooterOn )
+-                                    nResId = RID_SCDLG_HFEDIT;
+-                                else if ( SvxPageUsage::Right == eUsage )
+-                                {
+-                                    if ( !m_bHeaderOn && m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_RIGHTFOOTER;
+-                                    else if ( m_bHeaderOn && !m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_RIGHTHEADER;
+-                                }
+-                                else
+-                                {
+-                                    //  #69193a# respect "shared" setting
+-                                    if ( !m_bHeaderOn && m_bFooterOn )
+-                                        nResId = bShareFooter ?
+-                                                    RID_SCDLG_HFEDIT_RIGHTFOOTER :
+-                                                    RID_SCDLG_HFEDIT_LEFTFOOTER;
+-                                    else if ( m_bHeaderOn && !m_bFooterOn )
+-                                        nResId = bShareHeader ?
+-                                                    RID_SCDLG_HFEDIT_RIGHTHEADER :
+-                                                    RID_SCDLG_HFEDIT_LEFTHEADER;
+-                                }
+-                            }
+-                            break;
++                                nResId = RID_SCDLG_HFEDIT;
++                                break;
+ 
+                             case SvxPageUsage::Mirror:
+                             case SvxPageUsage::All:
+                             default:
+                             {
+                                 if ( !bShareHeader && !bShareFooter )
+-                                {
+-                                    if ( m_bHeaderOn && m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_ALL;
+-                                    else if ( !m_bHeaderOn && m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_FOOTER;
+-                                    else if ( m_bHeaderOn && !m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_HEADER;
+-                                }
++                                    nResId = RID_SCDLG_HFEDIT_ALL;
+                                 else if ( bShareHeader && bShareFooter )
+-                                {
+-                                    if ( m_bHeaderOn && m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT;
+-                                    else
+-                                    {
+-                                        if ( !m_bHeaderOn && m_bFooterOn )
+-                                            nResId = RID_SCDLG_HFEDIT_RIGHTFOOTER;
+-                                        else if ( m_bHeaderOn && !m_bFooterOn )
+-                                            nResId = RID_SCDLG_HFEDIT_RIGHTHEADER;
+-                                    }
+-                                }
+-                                else if ( !bShareHeader &&  bShareFooter )
+-                                {
+-                                    if ( m_bHeaderOn && m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_SFTR;
+-                                    else if ( !m_bHeaderOn && m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_RIGHTFOOTER;
+-                                    else if ( m_bHeaderOn && !m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_HEADER;
+-                                }
+-                                else if (  bShareHeader && !bShareFooter )
+-                                {
+-                                    if ( m_bHeaderOn && m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_SHDR;
+-                                    else if ( !m_bHeaderOn && m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_FOOTER;
+-                                    else if ( m_bHeaderOn && !m_bFooterOn )
+-                                        nResId = RID_SCDLG_HFEDIT_RIGHTHEADER;
+-                                }
++                                    nResId = RID_SCDLG_HFEDIT;
++                                else if ( !bShareHeader && bShareFooter )
++                                    nResId = RID_SCDLG_HFEDIT_SFTR;
++                                else
++                                    nResId = RID_SCDLG_HFEDIT_SHDR;
+                             }
+                         }
+ 
+@@ -2385,7 +2338,15 @@ void ScDocShell::ExecutePageStyle( const SfxViewShell& rCaller,
+                                 const SfxItemSet* pOutSet = pDlg->GetOutputItemSet();
+ 
+                                 if ( pOutSet )
+-                                    m_pDocument->ModifyStyleSheet( *pStyleSheet, *pOutSet );
++                                {
++                                    SfxItemSet aOutSet( *pOutSet );
++                                    const bool bSwitchedOn = sc::pagenumbers::SwitchOnEditedHeaderFooter(
++                                        pStyleSheet->GetItemSet(), aOutSet );
++                                    m_pDocument->ModifyStyleSheet( *pStyleSheet, aOutSet );
++                                    // page breaks and the state of the header and footer commands
++                                    if ( bSwitchedOn )
++                                        PageStyleModified( pStyleSheet->GetName(), false );
++                                }
+ 
+                                 SetDocumentModified();
+                                 xRequest->Done();
+@@ -2427,9 +2388,8 @@ void ScDocShell::GetStatePageStyle( SfxItemSet&     rSet,
+                     {
+                         SfxItemSet& rStyleSet = pStyleSheet->GetItemSet();
+                         GetPageOnFromPageStyleSet( &rStyleSet, nCurTab, m_bHeaderOn, m_bFooterOn );
+-
+-                        if ( !m_bHeaderOn && !m_bFooterOn )
+-                            rSet.DisableItem( nWhich );
++                        // HST Office: enabled with the header and the footer off too (a new workbook):
++                        // the dialog then switches on the one whose text is typed
+                     }
+                 }
+                 break;
+--- a/sc/source/ui/docshell/hstpagenumbers.cxx
++++ b/sc/source/ui/docshell/hstpagenumbers.cxx
+@@ -27,6 +27,8 @@
+ #include <svl/undo.hxx>
+ #include <svx/pageitem.hxx>
+ 
++#include <algorithm>
++#include <initializer_list>
+ #include <memory>
+ 
+ namespace sc::pagenumbers
+@@ -120,6 +122,33 @@ void Execute(ScDocShell& rDocShell, SCTAB nTab, SfxRequest& rReq)
+     rReq.Done();
+ }
+ 
++bool SwitchOnEditedHeaderFooter(const SfxItemSet& rStyleSet, SfxItemSet& rOutSet)
++{
++    auto switchOn = [&rStyleSet, &rOutSet](TypedWhichId<SvxSetItem> nSetWhich,
++                                           std::initializer_list<TypedWhichId<ScPageHFItem>> aTexts)
++    {
++        // as ScPrintFunc: a header or footer prints only when the style holds its set, switched on
++        const SvxSetItem* pOldSet = rStyleSet.GetItemIfSet(nSetWhich, false);
++        if (pOldSet && pOldSet->GetItemSet().Get(ATTR_PAGE_ON).GetValue())
++            return false;
++        const bool bEdited = std::any_of(aTexts.begin(), aTexts.end(), [&](auto nText) {
++            const ScPageHFItem* pNew = rOutSet.GetItemIfSet(nText, false);
++            return pNew && !pNew->IsEmpty() && !(*pNew == rStyleSet.Get(nText));
++        });
++        if (!bEdited)
++            return false;
++        SvxSetItem aOn(pOldSet ? *pOldSet : rStyleSet.Get(nSetWhich));
++        aOn.GetItemSet().Put(SfxBoolItem(ATTR_PAGE_ON, true));
++        rOutSet.Put(aOn);
++        return true;
++    };
++    const bool bHeader = switchOn(
++        ATTR_PAGE_HEADERSET, { ATTR_PAGE_HEADERLEFT, ATTR_PAGE_HEADERRIGHT, ATTR_PAGE_HEADERFIRST });
++    const bool bFooter = switchOn(
++        ATTR_PAGE_FOOTERSET, { ATTR_PAGE_FOOTERLEFT, ATTR_PAGE_FOOTERRIGHT, ATTR_PAGE_FOOTERFIRST });
++    return bHeader || bFooter;
++}
++
+ void GetState(const ScDocShell& rDocShell, SCTAB nTab, SfxItemSet& rSet, sal_uInt16 nWhich)
+ {
+     // as the page style dialog: page styles cannot change in a read-only or shared document
+--- a/sc/source/ui/inc/hstpagenumbers.hxx
++++ b/sc/source/ui/inc/hstpagenumbers.hxx
+@@ -7,6 +7,7 @@
+ 
+ #pragma once
+ 
++#include <scdllapi.h>
+ #include <types.hxx>
+ 
+ class ScDocShell;
+@@ -36,6 +37,13 @@ void Execute(ScDocShell& rDocShell, SCTAB nTab, SfxRequest& rReq);
+ /** The state of .uno:HstPageNumbers for the sheet: checked while the footer is shown, disabled while
+     the page style cannot change (read-only or shared document). */
+ void GetState(const ScDocShell& rDocShell, SCTAB nTab, SfxItemSet& rSet, sal_uInt16 nWhich);
++
++/** The Header and Footer dialog (.uno:EditHeaderAndFooter) always has the header and the footer tabs,
++    as Excel lets the user type a header or footer at any time. rOutSet, its output for the page style
++    whose items are rStyleSet, also switches on a header or footer that was off and whose text the user
++    changed to something not empty; one left as it was stays off (the "Page N" footer of a new
++    workbook). Returns whether it switched one on. */
++SC_DLLPUBLIC bool SwitchOnEditedHeaderFooter(const SfxItemSet& rStyleSet, SfxItemSet& rOutSet);
+ }
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
