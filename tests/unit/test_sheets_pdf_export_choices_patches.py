@@ -13,6 +13,7 @@ from patch_sections import added, sections
 BOOKLET = "hst-sheets-pdf-booklet-selected-sheets.patch"
 BOOKMARKS = "hst-sheets-pdf-no-sheet-bookmarks.patch"
 PAGE_NUMBERS = "hst-sheets-pdf-page-numbers-this-session.patch"
+HF_SPACING = "hst-page-style-header-footer-off-keeps-spacing.patch"
 PDF_FILTER = "filter/source/pdf/pdffilter.cxx"
 
 
@@ -65,6 +66,15 @@ class SheetsPdfExportChoicesPatches(unittest.TestCase):
         tip = added(PAGE_NUMBERS, "translations/source/vi/filter/messages.po")
         self.assertIn("nút Xuất PDF giữ lựa chọn này", tip)
         self.assertIn("Export Directly as PDF keeps your choice", added(PAGE_NUMBERS, "filter/uiconfig/ui/pdfgeneralpage.ui"))
+
+    def test_header_footer_off_keeps_spacing(self):
+        self.assert_after(HF_SPACING, "hst-sheets-new-workbook-no-header-footer.patch", "hst-dlg-header-footer.patch")
+        code = added(HF_SPACING, "svx/source/dialog/hdft.cxx")
+        # the footer's spacing is the upper space of its set, the header's the lower one
+        self.assertIn("m_nId == SID_ATTR_PAGE_HEADERSET ? rUL.GetLower() : rUL.GetUpper()", code)
+        self.assertIn("if ( nDist > 0 && nHeight > 0 )", code)
+        self.assertIn("if ( bHstDefaultSpacing )", code)
+        self.assertEqual({"svx/source/dialog/hdft.cxx"}, set(sections(HF_SPACING)))
 
 
 if __name__ == "__main__":
