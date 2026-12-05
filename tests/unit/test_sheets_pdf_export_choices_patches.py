@@ -88,11 +88,21 @@ class SheetsPdfExportChoicesPatches(unittest.TestCase):
         self.assertIn("sc::pagenumbers::SwitchOnEditedHeaderFooter", docsh)
         self.assertIn("PageStyleModified( pStyleSheet->GetName(), false );", docsh)
         helper = added(HF_EDIT, "sc/source/ui/docshell/hstpagenumbers.cxx")
-        # only an edited, non-empty text switches a part on
-        self.assertIn("pNew && !pNew->IsEmpty() && !(*pNew == rStyleSet.Get(nText))", helper)
+        # only a non-empty text whose content (words, fields) changed switches a part on: the dialog's own pool
+        # makes ScPageHFItem::operator== unequal for an untouched text, so it must not decide
+        self.assertNotIn("*pNew == rStyleSet.Get(nText)", helper)
+        self.assertIn("/*bWithFormatting=*/false, /*bNotEmptyOnly=*/true", helper)
+        self.assertIn("pField->GetClassId()", helper)
+        # OK without a change leaves the style and the modified state alone
+        self.assertIn("sc::pagenumbers::IsHeaderFooterTextChanged(", docsh)
+        self.assertNotIn("\n                                SetDocumentModified();\n                                xRequest->Done();",
+                         docsh)
+        qa = added(HF_EDIT, "sc/qa/extras/scpdfexport.cxx")
+        for case in ("// 1. OK without a change", "// 2. The header typed", "// 3. The footer typed",
+                     "CPPUNIT_ASSERT(!(lcl_dialogOutput(rFooter) == rFooter));"):
+            self.assertIn(case, qa)
         self.assertIn("SC_DLLPUBLIC bool SwitchOnEditedHeaderFooter",
                       added(HF_EDIT, "sc/source/ui/inc/hstpagenumbers.hxx"))
-        self.assertIn("testHstHeaderFooterAlwaysEditable", added(HF_EDIT, "sc/qa/extras/scpdfexport.cxx"))
 
     def test_page_numbers_after_header_footer_and_in_print_preview(self):
         self.assert_after(RIBBON, HF_EDIT, "hst-sheets-page-number-toggle.patch", "hst-ribbon-v3-ui.patch")
