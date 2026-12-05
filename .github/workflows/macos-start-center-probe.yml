@@ -2,7 +2,9 @@
 # Copyright (C) 2026 HASON TECH
 name: macOS Start Center probe
 # Screenshots the Start Center of a macOS dmg on a GUI runner at several window sizes, with five recent
-# documents, and records which of its items fall outside the window. Evidence only; nothing is published.
+# documents, and records which of its items fall outside the window (checks=sizes); or checks its own title row:
+# light and dark, dragging and double-clicking it, native full screen, documents opened from it (checks=titlebar).
+# Evidence only; nothing is published.
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +25,16 @@ on:
         description: 'Window sizes in points (WxH) and/or maximized, comma-separated'
         type: string
         default: '960x600,1100x700,1280x800,1440x900,maximized'
+      checks:
+        description: 'sizes = screenshots at the sizes above; titlebar = the own title row (start-center-titlebar-probe.sh)'
+        type: choice
+        options: [sizes, titlebar]
+        default: sizes
+      runner:
+        description: 'arm64 runner image (x86_64 always runs on macos-15-intel)'
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
 permissions:
   contents: read
 concurrency:
@@ -30,7 +42,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   probe:
-    runs-on: ${{ inputs.arch == 'x86_64' && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ inputs.arch == 'x86_64' && 'macos-15-intel' || inputs.runner }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -48,6 +60,7 @@ jobs:
           RUN_ID: ${{ inputs.run_id }}
         run: bash scripts/macos/fetch-probe-dmg.sh "$ARCH" "$RUNNER_TEMP/dmg" "$RUN_ID" "$TAG" signed-first
       - name: Screenshot the Start Center
+        if: ${{ inputs.checks == 'sizes' }}
         shell: bash
         env:
           SIZES: ${{ inputs.sizes }}
@@ -55,6 +68,14 @@ jobs:
           set -eu
           dmg=$(find "$RUNNER_TEMP/dmg" -name '*.dmg' -print -quit)
           bash scripts/macos/start-center-probe.sh "$dmg" "$RUNNER_TEMP/startcenter" "$SIZES"
+      - name: Check the Start Center's own title row
+        if: ${{ inputs.checks == 'titlebar' }}
+        shell: bash
+        run: |
+          set -eu
+          dmg=$(find "$RUNNER_TEMP/dmg" -name '*.dmg' -print -quit)
+          bash scripts/macos/start-center-titlebar-probe.sh "$dmg" "$RUNNER_TEMP/startcenter"
+          cat "$RUNNER_TEMP/startcenter/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload screenshots
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
