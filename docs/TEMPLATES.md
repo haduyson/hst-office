@@ -253,6 +253,9 @@ nguyên ([bhxh_print.py](../scripts/templates/bhxh_print.py), gọi từ `normal
 - **B01-TS**: cùng cách cho ba trang tính (A4 dọc, tệp gốc 90 %): cột G “Chuyển kỳ sau” của B01a-TS không còn in
   sang trang riêng; 42 trang thay vì 52, không bỏ hàng hay cột nào.
 
+Từ 1.0.6, lõi HST Sheets cũng không in (và không xuất PDF) trang mà nội dung chỉ nằm ở hàng hoặc cột ẩn
+(`hst-sheets-skip-pages-of-hidden-content.patch`), nên tệp xlsx gốc của B09-TS cũng hết trang 3 trắng.
+
 Danh mục khai báo ở `catalog.json`: `officialGroups` (thư mục, ứng dụng, tên nhóm) và `official` (mỗi mẫu: `group`,
 `basis` = nguồn, `keywords`, `license`). Chia nhóm theo cột `ung_dung` (Bảng tính vào HST Sheets, Văn bản vào Writer),
 rồi theo `nhom_doi_tuong` (Mẫu 01-ĐĐ vào nhóm đơn vị, người tham gia của Văn bản):
