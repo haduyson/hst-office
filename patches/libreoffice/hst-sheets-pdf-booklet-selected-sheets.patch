@@ -1,0 +1,154 @@
+HST Office: "Xuất PDF dạng sách" (Export as PDF Booklet) of a spreadsheet holds its selected sheets, as "Xuất PDF" does.
+
+The backstage's booklet button runs Export Directly as PDF with the filter data Booklet = true
+(hst-backstage-booklet-update.patch). The store dialog passes SelectionOnly with the view's selection
+(hst-sheets-direct-pdf-selected-sheets.patch), but the PDF filter added the selected sheets ("SheetRange",
+Excel's active sheet(s)) only to an export without any filter data, so the booklet held the whole workbook.
+
+- pdffilter.cxx: an export with SelectionOnly whose filter data asks for nothing but the booklet (Booklet,
+  BookletKeepPageSize) gets the selected sheets as an export without filter data does. The PDF options
+  dialog (its own range), soffice --convert-to (no SelectionOnly) and text, slides and drawings
+  (HstActiveSheetsRange is empty) are unchanged.
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: CppunitTest_filter_pdf (testCalcExportBookletExportsSelectedSheets).
+---
+--- a/filter/qa/pdf.cxx
++++ b/filter/qa/pdf.cxx
+@@ -30,6 +30,7 @@
+ #include <basegfx/vector/b2dsize.hxx>
+ #include <comphelper/lok.hxx>
+ #include <comphelper/propertyvalue.hxx>
++#include <comphelper/sequence.hxx>
+ #include <o3tl/unit_conversion.hxx>
+ #include <tools/color.hxx>
+ #include <tools/stream.hxx>
+@@ -70,7 +71,7 @@ public:
+                  const uno::Sequence<beans::PropertyValue>& rFilterData = {},
+                  bool bSelectionOnly = false);
+     std::vector<OUString> pdfPageTexts(vcl::pdf::PDFium& rPDFium);
+-    void exportDirectlyAsPdf();
++    void exportDirectlyAsPdf(const uno::Sequence<beans::PropertyValue>& rFilterData = {});
+ };
+ 
+ void Test::setUp()
+@@ -785,12 +786,18 @@ CPPUNIT_TEST_FIXTURE(Test, testCalcDirectPdfExportsActiveSheet)
+     CPPUNIT_ASSERT(aTexts[0].indexOf(u"S1") >= 0);
+ }
+ 
+-/// Runs the "Xuất PDF" command (Export Directly as PDF) of the document's window into the temp file.
+-void Test::exportDirectlyAsPdf()
++/// Runs the "Xuất PDF" command (Export Directly as PDF) of the document's window into the temp file;
++/// with filter data as "Xuất PDF dạng sách" (Export as PDF Booklet) of the backstage runs it.
++void Test::exportDirectlyAsPdf(const uno::Sequence<beans::PropertyValue>& rFilterData)
+ {
++    std::vector<beans::PropertyValue> aArgs{
++        comphelper::makePropertyValue(u"SynchronMode"_ustr, true),
++        comphelper::makePropertyValue(u"URL"_ustr, maTempFile.GetURL())
++    };
++    if (rFilterData.hasElements())
++        aArgs.push_back(comphelper::makePropertyValue(u"FilterData"_ustr, rFilterData));
+     dispatchCommand(mxComponent, u".uno:ExportDirectToPDF"_ustr,
+-                    { comphelper::makePropertyValue(u"SynchronMode"_ustr, true),
+-                      comphelper::makePropertyValue(u"URL"_ustr, maTempFile.GetURL()) });
++                    comphelper::containerToSequence(aArgs));
+ }
+ 
+ CPPUNIT_TEST_FIXTURE(Test, testCalcExportDirectToPdfCommandExportsSelectedSheets)
+@@ -845,6 +852,42 @@ CPPUNIT_TEST_FIXTURE(Test, testCalcExportDirectToPdfCommandSingleSheet)
+     CPPUNIT_ASSERT(aTexts[0].indexOf(u"S1") >= 0);
+ }
+ 
++CPPUNIT_TEST_FIXTURE(Test, testCalcExportBookletExportsSelectedSheets)
++{
++    std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
++    if (!pPDFium)
++        return;
++
++    // Given a spreadsheet of two sheets whose second sheet alone is selected (its tab clicked):
++    loadFromURL(u"private:factory/scalc"_ustr);
++    fillTwoSheets();
++    showSheet(1);
++
++    // When running "Xuất PDF dạng sách" (Export as PDF Booklet), the direct export with the booklet:
++    const uno::Sequence<beans::PropertyValue> aBooklet{ comphelper::makePropertyValue(
++        u"Booklet"_ustr, true) };
++    exportDirectlyAsPdf(aBooklet);
++
++    // Then the booklet holds that sheet only, as "Xuất PDF" does. Before, it held the whole workbook:
++    // the filter data of the booklet kept the PDF filter from adding the selected sheets.
++    std::vector<OUString> aTexts = pdfPageTexts(*pPDFium);
++    OUString aAll;
++    for (const OUString& rText : aTexts)
++        aAll += rText;
++    CPPUNIT_ASSERT(aAll.indexOf(u"S2") >= 0);
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(-1), aAll.indexOf(u"S1"));
++
++    // And with both sheet tabs selected, the booklet holds both sheets.
++    dispatchCommand(mxComponent, u".uno:TableSelectAll"_ustr, {});
++    exportDirectlyAsPdf(aBooklet);
++    aTexts = pdfPageTexts(*pPDFium);
++    aAll.clear();
++    for (const OUString& rText : aTexts)
++        aAll += rText;
++    CPPUNIT_ASSERT(aAll.indexOf(u"S1") >= 0);
++    CPPUNIT_ASSERT(aAll.indexOf(u"S2") >= 0);
++}
++
+ CPPUNIT_TEST_FIXTURE(Test, testWriterExportDirectToPdfCommandExportsAllPages)
+ {
+     std::shared_ptr<vcl::pdf::PDFium> pPDFium = vcl::pdf::PDFiumLibrary::get();
+--- a/filter/source/pdf/pdffilter.cxx
++++ b/filter/source/pdf/pdffilter.cxx
+@@ -30,6 +30,7 @@
+ #include <vcl/glyphitemcache.hxx>
+ #include <vcl/graphic/GraphicMetadata.hxx>
+ #include <vcl/vclevent.hxx>
++#include <algorithm>
+ #include <memory>
+ 
+ #include <com/sun/star/io/XOutputStream.hpp>
+@@ -98,6 +99,15 @@ bool PDFFilter::implExport( const Sequence< PropertyValue >& rDescriptor )
+         }
+     }
+ 
++    // HST: "Xuất PDF" (Export Directly as PDF) and "Xuất PDF dạng sách" (Export as PDF Booklet, whose filter data
++    // only asks for the booklet) from a spreadsheet's window give its selected sheets, as Excel's Save as PDF gives
++    // the active sheet(s): the store dialog passes SelectionOnly with the view's selection. A conversion without a
++    // window (soffice --convert-to) and an export with the options of the PDF dialog keep what they ask for.
++    const bool bHstDirectExport = bSelectionOnly
++        && std::all_of(std::cbegin(aFilterData), std::cend(aFilterData),
++                       [](const PropertyValue& rProp)
++                       { return rProp.Name == "Booklet" || rProp.Name == "BookletKeepPageSize"; });
++
+     /* we don't get FilterData if we are exporting directly
+        to pdf, but we have to use the last user settings (especially for the CompressMode) */
+     if ( !aFilterData.hasElements() )
+@@ -152,19 +162,16 @@ bool PDFFilter::implExport( const Sequence< PropertyValue >& rDescriptor )
+         aCfgItem.ReadBool( u"IsRedactMode"_ustr, false);
+ 
+         aFilterData = aCfgItem.GetFilterData();
++    }
+ 
+-        // HST: exporting directly from a spreadsheet's window (the store dialog passes SelectionOnly with the
+-        // view's selection) gives its selected sheets, as Excel's Save as PDF gives the active sheet(s); a
+-        // conversion without a window (soffice --convert-to) still gives the whole workbook
+-        if (bSelectionOnly)
++    if (bHstDirectExport)
++    {
++        const OUString aActiveSheets = HstActiveSheetsRange(mxSrcDoc);
++        if (!aActiveSheets.isEmpty())
+         {
+-            const OUString aActiveSheets = HstActiveSheetsRange(mxSrcDoc);
+-            if (!aActiveSheets.isEmpty())
+-            {
+-                sal_Int32 nSize = aFilterData.getLength();
+-                aFilterData.realloc(nSize + 1);
+-                aFilterData.getArray()[nSize] = comphelper::makePropertyValue(u"SheetRange"_ustr, aActiveSheets);
+-            }
++            sal_Int32 nSize = aFilterData.getLength();
++            aFilterData.realloc(nSize + 1);
++            aFilterData.getArray()[nSize] = comphelper::makePropertyValue(u"SheetRange"_ustr, aActiveSheets);
+         }
+     }
+ 
