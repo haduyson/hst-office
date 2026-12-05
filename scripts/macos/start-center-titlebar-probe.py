@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: LicenseRef-HST-Proprietary
 # Copyright (C) 2026 HASON TECH
 """macOS Start Center title bar probe (bundled Python, UNO over a pipe):
-  start-center-titlebar-probe.py <pid> <out-dir> <pipe> <profile>
+  start-center-titlebar-probe.py <pid> <out-dir> <pipe> <profile> [main|full-screen-open]
 
 With the Start Center on screen: its own title row (full size content, transparent title bar, no title, the vcl
 client area as large as the window), light and dark screenshots, dragging the row (cliclick), double-clicking it
 twice (zoom and back, or as AppleActionOnDoubleClick says), native full screen in and out (AXFullScreen: the window
 comes back at the same place and size with the row), a document opened from the Start Center (the system title bar
-comes back, the window keeps its frame), a new Start Center window (closing the last document on macOS leaves no window), and a document opened from a full
-screen Start Center (the system title bar is back once full screen ends). RESULT lines go to the summary; state
-dumps (NSWindow and office frames, in-process) and screenshots to <out-dir>. Evidence only: a failed check is a
+comes back, the window keeps its frame). Mode full-screen-open (a fresh start: closing the last document leaves no
+window on macOS): a document opened from a full screen Start Center (the system title bar is back once full screen
+ends). RESULT lines go to the summary; state dumps (NSWindow and office frames, in-process) and screenshots to <out-dir>. Evidence only: a failed check is a
 RESULT line, never an exception."""
 import importlib.util
 import os
@@ -121,15 +121,13 @@ def main():
     P.result("document keeps the window frame", P.same(now, start), f"window {start} -> {now}")
     P.shot("07-document")
 
-    # a Start Center in a window of its own (closing the last document leaves no window on macOS)
-    office.call("new_start_center")
-    time.sleep(6)
-    P.front()
-    ok, detail = P.own_row(office.state("start center again"))
-    P.result("a new Start Center window", ok, detail)
-    P.shot("08-start-center-again")
 
-    # a document opened while the Start Center is in full screen: the system title bar after full screen ends
+
+def full_screen_open(office):
+    """A document opened while the Start Center is in full screen: the system title bar once full screen ends."""
+    P.front()
+    ok, detail = P.own_row(office.state("start"))
+    P.result("full screen run: Start Center own title row", ok, detail)
     windowed = P.ax_frame()
     P.set_full_screen(True)
     office.call("load", "private:factory/swriter")
@@ -147,7 +145,7 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        main() if len(sys.argv) < 6 or sys.argv[5] == "main" else full_screen_open(P.Office())
     except Exception as error:  # noqa: BLE001 - evidence only: the summary shows where it stopped
         P.result("probe", False, repr(error))
         raise
