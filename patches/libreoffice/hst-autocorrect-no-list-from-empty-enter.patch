@@ -1,0 +1,137 @@
+HST Office: Enter in an empty paragraph does not make a list of the paragraph above it, as in the reference suite.
+
+With AutoCorrect's "Bulleted and numbered lists" on (the ribbon's Tự sửa switch; off by default), only the Enter that
+ends a typed paragraph ("1. abc", "a) abc", "- abc") makes a list of it. Before, Enter in the empty paragraph below
+formatted that paragraph again and made the list too: after Ctrl+Z had given "1. abc" back, the next Enter made the
+list again; and "1. abc" typed while the switch was off became a list at the first Enter below it after the switch
+was turned on.
+
+- SwEditShell::AutoFormatBySplitNode: when Enter was pressed in an empty paragraph and the paragraph before it is
+  formatted again, no list is made of it (its other formatting while typing is unchanged).
+- sw qa core doc: Ctrl+Z then Enter twice in the empty paragraph for "1. abc", "a) abc" and "- abc", the next typed
+  paragraph still makes a list; text typed while the switch was off stays text after it is turned on.
+Needs hst-autocorrect-list-undo.patch, hst-autocorrect-options-button.patch and hst-autocorrect-letter-list.patch
+(test helpers, the button, lettered lists).
+License: modified upstream files keep their license (MPL-2.0).
+Test: make CppunitTest_sw_core_doc (testHstAutoListNotRemadeByEnterInEmptyParagraph,
+testHstAutoListNotMadeOfTextTypedWhileOff).
+---
+--- a/sw/qa/core/doc/doc.cxx
++++ b/sw/qa/core/doc/doc.cxx
+@@ -1635,6 +1635,85 @@
+     ErrorRegistry::Reset();
+ }
+ 
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoListNotRemadeByEnterInEmptyParagraph)
++{
++    // Given AutoCorrect making lists while typing:
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++    for (std::u16string_view aTyped : { u"1. abc", u"a) abc", u"- abc" })
++    {
++        createSwDoc();
++        SwDocShell* pDocShell = getSwDocShell();
++        SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++        SwEditWin& rEditWin = pDocShell->GetView()->GetEditWin();
++        auto aNode = [this](SwNodeOffset n) { return getSwDoc()->GetNodes()[n]->GetTextNode(); };
++        auto aCursorNode = [pWrtShell]() { return pWrtShell->GetCursor()->GetPointNode().GetIndex(); };
++        const std::string aMsg(OUStringToOString(OUString(aTyped), RTL_TEXTENCODING_UTF8));
++
++        // When the typed paragraph and Enter make a list, and Ctrl+Z takes the list back:
++        lcl_typeIntoEditWin(rEditWin, aTyped);
++        lcl_typeIntoEditWin(rEditWin, u"\n");
++        const SwNodeOffset nFirst = aCursorNode() - SwNodeOffset(1);
++        CPPUNIT_ASSERT_MESSAGE(aMsg, aNode(nFirst));
++        CPPUNIT_ASSERT_MESSAGE(aMsg, aNode(nFirst)->GetNumRule());
++        dispatchCommand(mxComponent, u".uno:Undo"_ustr, {});
++        CPPUNIT_ASSERT_MESSAGE(aMsg, !aNode(nFirst)->GetNumRule());
++        CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg, nFirst + SwNodeOffset(1), aCursorNode());
++        const OUString aUndone = aNode(nFirst)->GetText();
++
++        // And Enter is pressed in the empty paragraph below it, twice:
++        lcl_typeIntoEditWin(rEditWin, u"\n\n");
++
++        // Then, as in the reference suite, the paragraph stays the text given back, without a list and
++        // without the AutoCorrect Options button (without the fix, the first Enter made the list again):
++        CPPUNIT_ASSERT_MESSAGE(aMsg, !aNode(nFirst)->GetNumRule());
++        CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg, aUndone, aNode(nFirst)->GetText());
++        CPPUNIT_ASSERT_MESSAGE(aMsg, !rEditWin.GetHstAutoCorrectOptions());
++        CPPUNIT_ASSERT_EQUAL_MESSAGE(aMsg, nFirst + SwNodeOffset(3), aCursorNode());
++        for (SwNodeOffset n = nFirst + SwNodeOffset(1); n <= aCursorNode(); ++n)
++        {
++            CPPUNIT_ASSERT_MESSAGE(aMsg, aNode(n));
++            CPPUNIT_ASSERT_MESSAGE(aMsg, aNode(n)->GetText().isEmpty());
++            CPPUNIT_ASSERT_MESSAGE(aMsg, !aNode(n)->GetNumRule());
++        }
++
++        // And a list is still made by the Enter that ends a typed paragraph:
++        lcl_typeIntoEditWin(rEditWin, aTyped);
++        lcl_typeIntoEditWin(rEditWin, u"\n");
++        CPPUNIT_ASSERT_MESSAGE(aMsg, aNode(aCursorNode() - SwNodeOffset(1))->GetNumRule());
++        CPPUNIT_ASSERT_MESSAGE(aMsg, rEditWin.GetHstAutoCorrectOptions());
++        dispose();
++    }
++    ErrorRegistry::Reset();
++}
++
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoListNotMadeOfTextTypedWhileOff)
++{
++    SwEditWin* pEditWin = nullptr;
++    SwNodeOffset nFirst(0);
++    {
++        // Given "1. abc" typed while lists were not made:
++        AutoListWhileTypingGuard aOff(/*bAutoList=*/false);
++        createSwDoc();
++        SwDocShell* pDocShell = getSwDocShell();
++        pEditWin = &pDocShell->GetView()->GetEditWin();
++        lcl_typeIntoEditWin(*pEditWin, u"1. abc\n");
++        nFirst = pDocShell->GetWrtShell()->GetCursor()->GetPointNode().GetIndex() - SwNodeOffset(1);
++        CPPUNIT_ASSERT(getSwDoc()->GetNodes()[nFirst]->GetTextNode());
++        CPPUNIT_ASSERT(!getSwDoc()->GetNodes()[nFirst]->GetTextNode()->GetNumRule());
++    }
++
++    // When lists are made from now on and Enter is pressed in the empty paragraph below it:
++    AutoListWhileTypingGuard aOn(/*bAutoList=*/true);
++    lcl_typeIntoEditWin(*pEditWin, u"\n");
++
++    // Then, as in the reference suite, it stays text (without the fix, it became a list):
++    SwTextNode* pFirst = getSwDoc()->GetNodes()[nFirst]->GetTextNode();
++    CPPUNIT_ASSERT(!pFirst->GetNumRule());
++    CPPUNIT_ASSERT_EQUAL(u"1. abc"_ustr, pFirst->GetText());
++    CPPUNIT_ASSERT(!pEditWin->GetHstAutoCorrectOptions());
++    ErrorRegistry::Reset();
++}
++
+ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoLetterListWhileTyping)
+ {
+     // Given AutoCorrect making lists while typing:
+--- a/sw/source/core/edit/autofmt.cxx
++++ b/sw/source/core/edit/autofmt.cxx
+@@ -2932,6 +2932,8 @@
+     StartUndo( SwUndoId::AUTOFORMAT );
+ 
+     bool bRange = false;
++    // HST: Enter was pressed in an empty paragraph, the paragraph before it is formatted again
++    bool bPrevPara = false;
+     pCursor->SetMark();
+     SwPosition* pMarkPos = pCursor->GetMark();
+     if( pMarkPos->GetContentIndex() )
+@@ -2949,6 +2951,7 @@
+         {
+             pCursor->GetMark()->Assign( aNdIdx );
+             bRange = true;
++            bPrevPara = true;
+         }
+     }
+ 
+@@ -2957,6 +2960,11 @@
+         Push();     // save cursor
+ 
+         SvxSwAutoFormatFlags aAFFlags = *GetAutoFormatFlags(); // use default values so far
++        // HST: as in the reference suite, only the Enter that ends a paragraph makes a list of it. Enter in
++        // the empty paragraph below does not: "1. abc" given back by Ctrl+Z, or typed while lists were not
++        // made, stays text (the rest of the formatting of that paragraph is unchanged).
++        if (bPrevPara)
++            aAFFlags.bSetNumRule = false;
+ 
+         SwAutoFormat aFormat( this, std::move(aAFFlags), &pCursor->GetMark()->GetNode(),
+                                 &pCursor->GetPoint()->GetNode() );

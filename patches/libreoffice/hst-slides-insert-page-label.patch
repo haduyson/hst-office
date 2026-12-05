@@ -1,0 +1,109 @@
+HST Office: HST Slides keeps "Trang chiếu mới" for .uno:InsertPage while HST Draw says "Trang mới".
+
+HST Draw and HST Slides share the label of .uno:InsertPage. Its Vietnamese label goes back to "Trang mới"
+(l10n/vi-overrides.jsonl), so HST Draw names a page and not a slide in its Trang menu, the menus of the page pane and
+of the page tabs, the feature search (Alt+Q) and the quick row of the compact ribbon. HST Slides shows the label of its
+menus' .uno:InsertSlide ("~New Slide", vi "Trang chiếu mới", without the access key) for .uno:InsertPage wherever the
+command's label is read: the tooltips of its ribbon buttons ("Trang chiếu mới (Ctrl+M)"), the quick row, the feature
+search, the Customize dialog and the classic toolbars. Its ribbon buttons keep their own .ui labels.
+
+- vcl::CommandInfoProvider::GetCommandProperties: for .uno:InsertPage in com.sun.star.presentation.PresentationDocument
+  the Name and Label properties are those of .uno:InsertSlide, mnemonic removed; the command, its other properties and
+  its shortcut stay those of .uno:InsertPage.
+- sd qa uiimpress: the label, popup label and tooltip of .uno:InsertPage in an Impress and a Draw document.
+License: modified upstream files keep their license (MPL-2.0).
+Test: make CppunitTest_sd_uiimpress (testHstInsertPageLabelPerApp); tests/unit/test_slides_insert_page_label.py.
+---
+--- a/sd/qa/unit/uiimpress.cxx
++++ b/sd/qa/unit/uiimpress.cxx
+@@ -14,6 +14,9 @@
+ #include <com/sun/star/animations/XAnimationNodeSupplier.hpp>
+ #include <com/sun/star/beans/XPropertySet.hpp>
+ #include <com/sun/star/frame/Desktop.hpp>
++#include <com/sun/star/frame/XController.hpp>
++#include <com/sun/star/frame/XFrame.hpp>
++#include <com/sun/star/frame/XModel.hpp>
+ #include <com/sun/star/uno/Reference.hxx>
+ #include <com/sun/star/drawing/LineStyle.hpp>
+ #include <com/sun/star/drawing/FillStyle.hpp>
+@@ -56,6 +59,7 @@
+ #include <sdmod.hxx>
+ #include <svl/stritem.hxx>
+ #include <undo/undomanager.hxx>
++#include <vcl/commandinfoprovider.hxx>
+ #include <vcl/scheduler.hxx>
+ #include <docmodel/uno/UnoComplexColor.hxx>
+ #include <comphelper/propertyvalue.hxx>
+@@ -2561,6 +2565,36 @@
+     CPPUNIT_ASSERT_EQUAL(u"blahblah"_ustr, rEditView.GetSelected());
+ }
+ 
++CPPUNIT_TEST_FIXTURE(SdUiImpressTest, testHstInsertPageLabelPerApp)
++{
++    // HST Office: Draw and Slides share .uno:InsertPage. Draw names it "New Page"; Slides names it as its
++    // .uno:InsertSlide, "New Slide", wherever the command's label shows (tooltips, quick row, feature search).
++    for (bool bImpress : { true, false })
++    {
++        if (bImpress)
++            createSdImpressDoc();
++        else
++            createSdDrawDoc();
++        uno::Reference<frame::XModel> xModel(mxComponent, uno::UNO_QUERY_THROW);
++        uno::Reference<frame::XFrame> xFrame(xModel->getCurrentController()->getFrame());
++        const OUString aModule = vcl::CommandInfoProvider::GetModuleIdentifier(xFrame);
++        CPPUNIT_ASSERT_EQUAL(bImpress ? u"com.sun.star.presentation.PresentationDocument"_ustr
++                                      : u"com.sun.star.drawing.DrawingDocument"_ustr,
++                             aModule);
++        const auto aProperties
++            = vcl::CommandInfoProvider::GetCommandProperties(u".uno:InsertPage"_ustr, aModule);
++        const OUString aName = bImpress ? u"New Slide"_ustr : u"New Page"_ustr;
++        CPPUNIT_ASSERT_EQUAL(aName, vcl::CommandInfoProvider::GetLabelForCommand(aProperties));
++        CPPUNIT_ASSERT_EQUAL(aName, vcl::CommandInfoProvider::GetPopupLabelForCommand(aProperties));
++        const OUString aTooltip
++            = vcl::CommandInfoProvider::GetTooltipForCommand(u".uno:InsertPage"_ustr, aProperties, xFrame);
++        CPPUNIT_ASSERT_MESSAGE(aTooltip.toUtf8().getStr(), aTooltip.startsWith(aName));
++        // the command stays .uno:InsertPage (no alias), so its shortcut is still found
++        CPPUNIT_ASSERT(vcl::CommandInfoProvider::GetRealCommandForCommand(aProperties).isEmpty());
++        dispose();
++    }
++}
++
+ CPPUNIT_PLUGIN_IMPLEMENT();
+ 
+ /* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- a/vcl/source/helper/commandinfoprovider.cxx
++++ b/vcl/source/helper/commandinfoprovider.cxx
+@@ -214,6 +214,24 @@
+     return false;
+ }
+ 
++// HST Office: HST Draw and HST Slides share the label of .uno:InsertPage, "New Page" ("Trang mới"). HST Slides names
++// it as its menus' .uno:InsertSlide, "New Slide" ("Trang chiếu mới"), wherever the label of .uno:InsertPage shows:
++// the ribbon's tooltips, the compact ribbon's quick row, the feature search, the toolbars.
++static void lcl_HstUseNewSlideLabel(Sequence<beans::PropertyValue>& rProperties, const OUString& rsModuleName)
++{
++    const Sequence<beans::PropertyValue> aSlide(GetCommandProperties(u".uno:InsertSlide"_ustr, rsModuleName));
++    OUString sLabel;
++    for (const beans::PropertyValue& rProp : aSlide)
++        if (rProp.Name == "Name")
++            rProp.Value >>= sLabel;
++    sLabel = MnemonicGenerator::EraseAllMnemonicChars(sLabel);
++    if (sLabel.isEmpty())
++        return;
++    for (beans::PropertyValue& rProp : asNonConstRange(rProperties))
++        if (rProp.Name == "Name" || rProp.Name == "Label")
++            rProp.Value <<= sLabel;
++}
++
+ Sequence<beans::PropertyValue> GetCommandProperties(const OUString& rsCommandName, const OUString& rsModuleName)
+ {
+     Sequence<beans::PropertyValue> aProperties;
+@@ -232,6 +250,8 @@
+     {
+     }
+ 
++    if (rsCommandName == ".uno:InsertPage" && rsModuleName == "com.sun.star.presentation.PresentationDocument")
++        lcl_HstUseNewSlideLabel(aProperties, rsModuleName);
+     return aProperties;
+ }
+ 
