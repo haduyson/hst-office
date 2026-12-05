@@ -1,0 +1,103 @@
+HST Office: File > Save As has its own "Save as Template…" button ("Lưu thành mẫu") beside Browse…, as the reference
+suite offers Save as Template: it runs .uno:SaveAsTemplate (a name and a category, "My Templates" chosen), so a template
+needs no format and no folder; it is then listed on the New page. Before, the command was reached only from the
+command search.
+- sfx2 hstbackstage.ui: button saveastemplate; hstbackstagewindow.cxx/.hxx: it dispatches .uno:SaveAsTemplate.
+- translations vi sfx2: its label and tooltip (no ellipsis, owner rule of 2026-11-06).
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: tests/runtime/check-template-save-visible.py (real windows).
+---
+diff --git a/sfx2/source/backstage/hstbackstagewindow.cxx b/sfx2/source/backstage/hstbackstagewindow.cxx
+index eb5f440..17ac95b 100644
+--- a/sfx2/source/backstage/hstbackstagewindow.cxx
++++ b/sfx2/source/backstage/hstbackstagewindow.cxx
+@@ -342,6 +342,7 @@ BackstageWindow::BackstageWindow(vcl::Window* pContainer, uno::Reference<frame::
+     , m_xSaveAsFolder(m_xBuilder->weld_label(u"saveasfolder"_ustr))
+     , m_xFormatList(m_xBuilder->weld_tree_view(u"formatlist"_ustr))
+     , m_xSaveAsBrowse(m_xBuilder->weld_button(u"saveasbrowse"_ustr))
++    , m_xSaveAsTemplate(m_xBuilder->weld_button(u"saveastemplate"_ustr))
+     , m_xPrintPrint(m_xBuilder->weld_button(u"printprint"_ustr))
+     , m_xPrintPreview(m_xBuilder->weld_button(u"printpreview"_ustr))
+     , m_xPrintDuplex(m_xBuilder->weld_button(u"printduplex"_ustr))
+@@ -386,7 +387,7 @@ BackstageWindow::BackstageWindow(vcl::Window* pContainer, uno::Reference<frame::
+     for (weld::Button* pButton :
+          { m_xNewBlank.get(), m_xNewNd30.get(), m_xNewManage.get(), m_xOpenBrowse.get(),
+            m_xInfoProperties.get(), m_xInfoSign.get(), m_xInfoUsbToken.get(), m_xInfoVersions.get(),
+-           m_xInfoUnsaved.get(), m_xInfoReadOnly.get(), m_xSaveAsBrowse.get(), m_xPrintPrint.get(), m_xPrintPreview.get(),
++           m_xInfoUnsaved.get(), m_xInfoReadOnly.get(), m_xSaveAsBrowse.get(), m_xSaveAsTemplate.get(), m_xPrintPrint.get(), m_xPrintPreview.get(),
+            m_xPrintDuplex.get(), m_xExportPdf.get(), m_xExportPdfDirect.get(), m_xExportOther.get(),
+            m_xExportMinimize.get(), m_xExportBooklet.get(), m_xInfoUpdate.get() })
+         pButton->connect_clicked(LINK(this, BackstageWindow, ButtonClickHdl));
+@@ -1688,6 +1689,11 @@ IMPL_LINK(BackstageWindow, ButtonClickHdl, weld::Button&, rButton, void)
+         else
+             CloseAndDispatch(u".uno:SaveAs"_ustr);
+     }
++    else if (&rButton == m_xSaveAsTemplate.get())
++        // the template dialog of the menus (a name and a category, "My Templates" chosen): the
++        // way to a template that needs no format and no folder, as the reference suite's
++        // "Save as Template"
++        CloseAndDispatch(u".uno:SaveAsTemplate"_ustr);
+     else if (&rButton == m_xPrintPrint.get())
+         CloseAndDispatch(u".uno:Print"_ustr);
+     else if (&rButton == m_xPrintPreview.get())
+diff --git a/sfx2/source/backstage/hstbackstagewindow.hxx b/sfx2/source/backstage/hstbackstagewindow.hxx
+index 8f825b8..427ebb7 100644
+--- a/sfx2/source/backstage/hstbackstagewindow.hxx
++++ b/sfx2/source/backstage/hstbackstagewindow.hxx
+@@ -278,6 +278,7 @@ private:
+     std::unique_ptr<weld::Label> m_xSaveAsFolder;
+     std::unique_ptr<weld::TreeView> m_xFormatList;
+     std::unique_ptr<weld::Button> m_xSaveAsBrowse;
++    std::unique_ptr<weld::Button> m_xSaveAsTemplate;
+ 
+     std::unique_ptr<weld::Button> m_xPrintPrint;
+     std::unique_ptr<weld::Button> m_xPrintPreview;
+diff --git a/sfx2/uiconfig/ui/hstbackstage.ui b/sfx2/uiconfig/ui/hstbackstage.ui
+index acf6ba4..d598938 100644
+--- a/sfx2/uiconfig/ui/hstbackstage.ui
++++ b/sfx2/uiconfig/ui/hstbackstage.ui
+@@ -1739,6 +1739,20 @@
+                     <property name="fill">True</property>
+                   </packing>
+                 </child>
++                <child>
++                  <!-- HST Office: Save As Template (.uno:SaveAsTemplate) into "My Templates" -->
++                  <object class="GtkButton" id="saveastemplate">
++                    <property name="label" translatable="yes" context="hstbackstage|saveastemplate">Save as Template…</property>
++                    <property name="visible">True</property>
++                    <property name="can-focus">True</property>
++                    <property name="receives-default">False</property>
++                    <property name="tooltip-text" translatable="yes" context="hstbackstage|saveastemplate">Saves the document as a template in My Templates: it is then listed on the New page.</property>
++                  </object>
++                  <packing>
++                    <property name="expand">False</property>
++                    <property name="fill">True</property>
++                  </packing>
++                </child>
+               </object>
+               <packing>
+                 <property name="expand">False</property>
+diff --git a/translations/source/vi/sfx2/messages.po b/translations/source/vi/sfx2/messages.po
+index b87465c..3345486 100644
+--- a/translations/source/vi/sfx2/messages.po
++++ b/translations/source/vi/sfx2/messages.po
+@@ -10468,6 +10468,18 @@ msgctxt "hstbackstage|saveasbrowse"
+ msgid "Browse…"
+ msgstr "Duyệt"
+ 
++#. hstBS
++#: sfx2/uiconfig/ui/hstbackstage.ui
++msgctxt "hstbackstage|saveastemplate"
++msgid "Save as Template…"
++msgstr "Lưu thành mẫu"
++
++#. hstBS
++#: sfx2/uiconfig/ui/hstbackstage.ui
++msgctxt "hstbackstage|saveastemplate"
++msgid "Saves the document as a template in My Templates: it is then listed on the New page."
++msgstr "Lưu tài liệu thành mẫu trong Mẫu của tôi để mẫu hiện ở trang Mới."
++
+ #. hstBS
+ #: sfx2/uiconfig/ui/hstbackstage.ui
+ msgctxt "hstbackstage|printtitle"

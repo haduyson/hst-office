@@ -1,0 +1,56 @@
+HST Office: CppunitTest_sfx2_hst_backstage_templates tests the templates service for real. testSavedTemplateIsListed
+never passed ("regions: 0"): the test bootstrap registers only the file and tdoc content providers, and the templates
+service keeps its list in the vnd.sun.star.hier hierarchy, so it could not create its root and listed no folder,
+whatever was saved. The office itself registers the hierarchy provider from the UCB configuration.
+- sfx2 qa hstbackstagetemplates.cxx: setUp registers com.sun.star.ucb.HierarchyContentProvider for vnd.sun.star.hier;
+  testSavedTemplateIsListed first asserts that the service lists the installed template folders.
+
+License: the test is HST's own (LicenseRef-HST-Proprietary).
+Test: CppunitTest_sfx2_hst_backstage_templates.
+---
+diff --git a/sfx2/qa/cppunit/hstbackstagetemplates.cxx b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
+index 9bf08f7..7d5f560 100644
+--- a/sfx2/qa/cppunit/hstbackstagetemplates.cxx
++++ b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
+@@ -14,6 +14,8 @@
+ #include <hstbackstagedata.hxx>
+ 
+ #include <com/sun/star/frame/XStorable.hpp>
++#include <com/sun/star/ucb/UniversalContentBroker.hpp>
++#include <com/sun/star/ucb/XContentProvider.hpp>
+ #include <comphelper/getexpandeduri.hxx>
+ #include <comphelper/propertyvalue.hxx>
+ #include <osl/file.hxx>
+@@ -37,6 +39,21 @@ public:
+         : UnoApiTest(u"/sfx2/qa/cppunit/data/"_ustr)
+     {
+     }
++
++    void setUp() override
++    {
++        UnoApiTest::setUp();
++        // The test bootstrap registers only the file and tdoc content providers ("unconfigured
++        // UCB"); the templates service keeps its list in the vnd.sun.star.hier hierarchy, so
++        // without that provider it could not create its root and listed no folder at all
++        // ("regions: 0"), whatever was saved. The office registers it from the UCB configuration.
++        uno::Reference<ucb::XUniversalContentBroker> xUcb
++            = ucb::UniversalContentBroker::create(m_xContext);
++        uno::Reference<ucb::XContentProvider> xHierarchy(
++            m_xSFactory->createInstance(u"com.sun.star.ucb.HierarchyContentProvider"_ustr),
++            uno::UNO_QUERY_THROW);
++        xUcb->registerContentProvider(xHierarchy, u"vnd.sun.star.hier"_ustr, true);
++    }
+ };
+ 
+ bool lcl_offers(const std::vector<BackstageFormat>& rFormats, std::u16string_view aFilter)
+@@ -179,6 +196,10 @@ CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testSavedTemplateIsListed)
+     CPPUNIT_ASSERT(!aFolder.isEmpty());
+     osl::Directory::createPath(aFolder);
+ 
++    // the templates service works in this environment: it lists the installed template folders
++    // (without them the test below could not tell a missing template from a missing service)
++    CPPUNIT_ASSERT_GREATER(sal_uInt16(0), SfxDocumentTemplates().GetRegionCount());
++
+     // the New page was shown once before the template exists
+     const std::vector<BackstageTemplate> aBefore = GetTemplateList(BackstageApp::Writer);
+ 

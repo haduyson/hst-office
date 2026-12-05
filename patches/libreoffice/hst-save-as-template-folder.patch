@@ -1,0 +1,200 @@
+HST Office: in the Save As dialog (File > Save As… > Browse, F12), choosing a template format ("Word 2007–365 Template",
+"ODF Text Document Template"…) shows the user's template folder ("My Templates"), as the reference suite moves to its
+templates folder; choosing a document format again shows the folder the dialog showed before. The template was saved
+wherever the dialog happened to be and was then listed nowhere.
+- sfx2 filedlghelper.cxx, filedlgimpl.hxx: on a filter change of a save (not export) dialog, a template format moves
+  the dialog to sfx2::hst::GetUserTemplateFolder() (created when missing); the format the dialog starts with keeps its
+  folder (a template that is edited is saved where it is).
+- fpicker office (the office's own dialog): a filter change is told to the listener, as the system dialogs do, and
+  setDisplayDirectory while the dialog runs shows that folder at once (it was used only before the dialog ran).
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: tests/runtime/check-template-save-visible.py (real windows).
+---
+diff --git a/fpicker/source/office/OfficeFilePicker.cxx b/fpicker/source/office/OfficeFilePicker.cxx
+index 3d88a38..74e2f08 100644
+--- a/fpicker/source/office/OfficeFilePicker.cxx
++++ b/fpicker/source/office/OfficeFilePicker.cxx
+@@ -476,6 +476,10 @@ void SAL_CALL SvtFilePicker::setDisplayDirectory( const OUString& aDirectory )
+ 
+     SolarMutexGuard aGuard;
+     m_aDisplayDirectory = aDirectory;
++    // HST Office: while the dialog runs it shows the folder at once (the Save As dialog moves to the
++    // template folder when a template format is chosen)
++    if (m_xDlg)
++        m_xDlg->ShowFolder(aDirectory);
+ }
+ 
+ OUString SAL_CALL SvtFilePicker::getDisplayDirectory()
+diff --git a/fpicker/source/office/fpdialogbase.hxx b/fpicker/source/office/fpdialogbase.hxx
+index 3e33632..053c2cc 100644
+--- a/fpicker/source/office/fpdialogbase.hxx
++++ b/fpicker/source/office/fpdialogbase.hxx
+@@ -90,6 +90,9 @@ public:
+     virtual OUString GetCurFilter() const = 0;
+     virtual void SetCurFilter( const OUString& rFilter ) = 0;
+     virtual void FilterSelect() = 0;
++    /// HST Office: show rURL while the dialog runs (XFilePicker::setDisplayDirectory then); before
++    /// it runs the picker passes the folder to start in
++    virtual void ShowFolder( const OUString& /*rURL*/ ) {}
+ 
+     virtual void SetFileCallback( ::svt::IFilePickerListener *pNotifier ) = 0;
+     virtual void onAsyncOperationStarted() = 0;
+diff --git a/fpicker/source/office/iodlg.cxx b/fpicker/source/office/iodlg.cxx
+index 77e14b4..096da83 100644
+--- a/fpicker/source/office/iodlg.cxx
++++ b/fpicker/source/office/iodlg.cxx
+@@ -896,6 +896,10 @@ IMPL_LINK_NOARG( SvtFileDialog, FilterSelectHdl_Impl, weld::ComboBox&, void )
+             // do not filter instantly
+             // FilterSelectHdl_Impl should be started again at idle
+             m_xImpl->m_aFilterIdle.Start();
++
++            // HST Office: tell the listener the filter changed, as the system file dialogs do: the
++            // Save As dialog shows the user's template folder for a template format
++            FilterSelect();
+         }
+     }
+ }
+@@ -1627,6 +1631,24 @@ void SvtFileDialog::FilterSelect()
+ }
+ 
+ 
++void SvtFileDialog::ShowFolder( const OUString& rURL )
++{
++    // before the dialog runs the picker starts it in its display directory; while an async action
++    // runs the controls are disabled, so no filter change asks for another folder then
++    if ( !m_bIsInExecute || m_pCurrentAsyncAction.is() || rURL.isEmpty() )
++        return;
++    INetURLObject aObj( rURL );
++    if ( aObj.HasError() )
++        return;
++    if ( aObj.GetProtocol() == INetProtocol::File )
++        aObj.setFinalSlash();
++    // the folder is listed with the current filter: the pending filtering of the old folder is
++    // not needed
++    m_xImpl->m_aFilterIdle.Stop();
++    OpenURL_Impl( aObj.GetMainURL( INetURLObject::DecodeMechanism::NONE ) );
++}
++
++
+ void SvtFileDialog::SetDenyList( const css::uno::Sequence< OUString >& rDenyList )
+ {
+     m_xImpl->SetDenyList( rDenyList );
+diff --git a/fpicker/source/office/iodlg.hxx b/fpicker/source/office/iodlg.hxx
+index c34e33a..655547d 100644
+--- a/fpicker/source/office/iodlg.hxx
++++ b/fpicker/source/office/iodlg.hxx
+@@ -165,6 +165,7 @@ public:
+ 
+             void                FileSelect();
+             void                FilterSelect() override;
++            void                ShowFolder( const OUString& rURL ) override;
+ 
+     void                        SetDenyList( const css::uno::Sequence< OUString >& rDenyList ) override;
+     const css::uno::Sequence< OUString >& GetDenyList() const override;
+diff --git a/sfx2/source/dialog/filedlghelper.cxx b/sfx2/source/dialog/filedlghelper.cxx
+index bed162c..8e3c6d1 100644
+--- a/sfx2/source/dialog/filedlghelper.cxx
++++ b/sfx2/source/dialog/filedlghelper.cxx
+@@ -94,6 +94,7 @@
+ #include <guisaveas.hxx>
+ #include "filtergrouping.hxx"
+ #include "filedlgimpl.hxx"
++#include "../backstage/hstbackstagedata.hxx"
+ #include <fpicker/fpsofficeResMgr.hxx>
+ #include <fpicker/strings.hrc>
+ #include <sfx2/strings.hrc>
+@@ -301,6 +302,7 @@ void FileDialogHelper_Impl::handleControlStateChanged( const FilePickerEvent& aE
+             enableGpgEncrBox( false );
+             updateSelectionBox();
+             updateSignByDefault();
++            updateTemplateFolder();
+             // only use it for export and with our own dialog
+             if ( mbExport && !mbSystemPicker )
+                 updateExportButton();
+@@ -977,6 +979,7 @@ FileDialogHelper_Impl::FileDialogHelper_Impl(
+                                              FileDialogFlags::InsertMerge));
+     mbExport                = bool(nFlags & FileDialogFlags::Export);
+     mbIsSaveDlg             = false;
++    mbTemplateFilter        = false;
+     mbPwdCheckBoxState      = false;
+     mbGpgCheckBoxState      = false;
+     mbSelection             = false;
+@@ -1311,6 +1314,47 @@ void FileDialogHelper_Impl::preExecute()
+     updateFilterOptionsBox( );
+     updateSelectionBox( );
+     updateSignByDefault();
++
++    // the format the dialog starts with stays in the folder it starts in (a template that is
++    // edited is saved where it is); only choosing a template format moves to the template folder
++    std::shared_ptr<const SfxFilter> pFilter = mbIsSaveDlg ? getCurrentSfxFilter() : nullptr;
++    mbTemplateFilter = pFilter && pFilter->IsOwnTemplateFormat();
++    maFolderBeforeTemplate.clear();
++}
++
++// HST Office: as in the reference suite, choosing a template format ("Word Template") in the Save
++// As dialog shows the user's template folder ("My Templates"), so the template is listed on the
++// New page, in the Templates dialog and on the Start Center; choosing a document format again
++// shows the folder the dialog showed before. The template was saved wherever the dialog was.
++void FileDialogHelper_Impl::updateTemplateFolder()
++{
++    if ( !mbIsSaveDlg || mbExport || !mxFileDlg.is() )
++        return;
++    std::shared_ptr<const SfxFilter> pFilter = getCurrentSfxFilter();
++    const bool bTemplate = pFilter && pFilter->IsOwnTemplateFormat();
++    if ( bTemplate == mbTemplateFilter )
++        return;
++    mbTemplateFilter = bTemplate;
++    try
++    {
++        if ( bTemplate )
++        {
++            const OUString aTemplateFolder = sfx2::hst::GetUserTemplateFolder();
++            if ( aTemplateFolder.isEmpty() )
++                return;
++            maFolderBeforeTemplate = mxFileDlg->getDisplayDirectory();
++            mxFileDlg->setDisplayDirectory( aTemplateFolder );
++        }
++        else if ( !maFolderBeforeTemplate.isEmpty() )
++        {
++            mxFileDlg->setDisplayDirectory( maFolderBeforeTemplate );
++            maFolderBeforeTemplate.clear();
++        }
++    }
++    catch( const Exception& )
++    {
++        TOOLS_WARN_EXCEPTION( "sfx.dialog", "FileDialogHelper_Impl::updateTemplateFolder" );
++    }
+ }
+ 
+ void FileDialogHelper_Impl::postExecute( sal_Int16 _nResult )
+diff --git a/sfx2/source/dialog/filedlgimpl.hxx b/sfx2/source/dialog/filedlgimpl.hxx
+index 69b6ffe..ca488be 100644
+--- a/sfx2/source/dialog/filedlgimpl.hxx
++++ b/sfx2/source/dialog/filedlgimpl.hxx
+@@ -63,6 +63,9 @@ namespace sfx2
+         OUString             maSelectFilter;
+         OUString             maButtonLabel;
+         OUString             msPreselectedDir;
++        /// HST Office: the folder a save dialog showed before a template format moved it to the
++        /// user's template folder (shown again when a document format is chosen)
++        OUString             maFolderBeforeTemplate;
+ 
+         Idle                        maPreviewIdle;
+         Graphic                     maGraphic;
+@@ -96,6 +99,7 @@ namespace sfx2
+         bool                    mbHasSelectionBox       : 1;
+         bool                    mbSelectionFltrEnabled  : 1;
+         bool                    mbHasSignByDefault      : 1;
++        bool                    mbTemplateFilter        : 1;  // a template format is chosen
+ 
+     private:
+         void                    addFilters( const OUString& rFactory,
+@@ -110,6 +114,7 @@ namespace sfx2
+         void                    updateExportButton();
+         void                    updateSelectionBox();
+         void                    updateSignByDefault();
++        void                    updateTemplateFolder();
+         void                    updateVersions();
+         void                    updatePreviewState( bool _bUpdatePreviewWindow );
+         void                    dispose();
