@@ -49,16 +49,34 @@ EXPECTED = {
     key("WriterCommands", "InsertColumnsAfter", "TooltipLabel"): ("Insert columns after", "Chèn cột bên phải"),
     key("DrawImpressCommands", "InsertColumnsBefore", "Label", "Popups"): ("Insert Column Before", "Chèn cột bên trái"),
     key("DrawImpressCommands", "InsertColumnsAfter", "Label", "Popups"): ("Insert Column After", "Chèn cột bên phải"),
+    # owner 2026-12-05: the Vietnamese Office names, and "Record" is the verb, not a database record
+    key("GenericCommands", "AutoSum", "Label"): ("Sum", "Tự động tính tổng"),
+    key("CalcCommands", "HandleDuplicateRecords", "Label"): ("Duplicates...", "Loại bỏ trùng lặp"),
+    key("CalcCommands", "InsertObjectStarMath", "Label"): ("~Formula Object...", "P~hương trình"),
+    key("WriterCommands", "InsertObjectStarMath", "Label"): ("~Formula Object...", "P~hương trình"),
+    key("GenericCommands", "InsertMath", "Label"): ("~Formula Object...", "P~hương trình"),
+    key("CalcCommands", "InsertObjectStarMath", "TooltipLabel"): ("Insert Formula Object", "Phương trình"),
+    key("WriterCommands", "InsertObjectStarMath", "TooltipLabel"): ("Insert Formula Object", "Phương trình"),
+    key("GenericCommands", "InsertMath", "TooltipLabel"): ("Insert Formula Object", "Phương trình"),
+    key("WriterCommands", "TrackChanges", "Label"): ("~Record", "~Ghi lại thay đổi"),
+    key("WriterCommands", "TrackChanges", "TooltipLabel"): ("Record Tracked Changes", "Ghi lại thay đổi"),
+    key("WriterCommands", "ShowTrackedChanges", "Label"): ("Show Tracked Changes", "Hiện thay đổi"),
+    key("WriterCommands", "ShowTrackedChanges", "TooltipLabel"): ("Show tracked changes", "Hiện thay đổi"),
+}
+# ribbon buttons with their own text: (file, msgctxt, English source) -> Vietnamese
+RIBBON = {
+    ("sw/messages.po", "TabbedWriter|hstUxLabel", "Equation"): "Phương trình",
+    ("sc/messages.po", "TabbedCalc|btnHstAutoSum1", "AutoSum"): "Tự động tính tổng",
+    ("sc/messages.po", "TabbedCalc|btnFunctionsHstAutoSum", "AutoSum"): "Tự động tính tổng",
+    ("sc/messages.po", "TabbedCalc|btnDataHandleDuplicateRecords", "Remove Duplicates"): "Loại bỏ trùng lặp",
 }
 # labels reviewed and kept: owner decisions and the approved ribbon names
 KEPT = {
     key("GenericCommands", "CharBackColor", "Label"): "Màu tô sáng",
     key("GenericCommands", "IncrementIndent", "Label"): "Tăng thụt lề",
     key("GenericCommands", "DecrementIndent", "Label"): "Giảm thụt lề",
-    key("GenericCommands", "AutoSum", "Label"): "Tự tính tổng",
     key("GenericCommands", "MacroManager", "Label"): "Trình quản lý macro",
     key("GenericCommands", "CommandPopup", "Label"): "Tìm tính năng",
-    key("CalcCommands", "HandleDuplicateRecords", "Label"): "Xóa trùng lặp",
     key("WriterCommands", "PageDialog", "Label"): "Thiết lập t~rang",
     key("WriterCommands", "WordCountDialog", "Label", "Popups"): "Đếm ~từ",
 }
@@ -91,6 +109,15 @@ class ViFeatureSearchLabelsTest(unittest.TestCase):
                 self.assertEqual(rows[0]["msgstr"].count("~"), english.count("~"))
                 if "~" in vietnamese:
                     self.assertTrue(vietnamese[vietnamese.index("~") + 1].isascii())
+
+    def test_ribbon_buttons_use_the_same_names(self):
+        with open(OVERRIDES, encoding="utf-8") as handle:
+            rows = [json.loads(line) for line in handle if line.strip()]
+        for (po, context, english), vietnamese in RIBBON.items():
+            with self.subTest(context=context, english=english):
+                self.assertEqual([row["msgstr"] for row in rows
+                                  if (row["file"], row["msgctxt"], row["msgid"]) == (po, context, english)],
+                                 [vietnamese])
 
     def test_kept_labels_are_unchanged(self):
         for context, vietnamese in KEPT.items():
