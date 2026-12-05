@@ -46,8 +46,9 @@ class SheetsPageNumberTogglePatch(unittest.TestCase):
         self.assertIn('name="hst-ribbon-description"', ui)
         self.assertIn("kinds=MMMMMMMM", ui)
         later = json.loads(read("data", "ribbon", "ribbon-v3-later.json"))
+        # since hst-sheets-page-numbers-ribbon-placement.patch: right after Đầu trang và chân trang
         self.assertEqual([{"k": "HstPageNumbers", "kind": "M", "t": "Số trang"}],
-                         later["apps"]["sheets"]["items_append"]["LayoutLabel"]["gdLayoutPage"])
+                         later["apps"]["sheets"]["items_after"]["LayoutLabel"]["gdLayoutPage"]["EditHeaderAndFooter"])
 
     def test_pdf_option_never_stored_in_profile(self):
         dialog = added(PATCH, "filter/source/pdf/impdialog.cxx")

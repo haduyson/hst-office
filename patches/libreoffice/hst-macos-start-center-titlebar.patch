@@ -1,0 +1,477 @@
+HST Office: on macOS the Start Center's top row is the window's title bar, as on Windows: the content covers the
+title bar, the traffic lights stay the system's.
+
+The owner decided on 05/12/2026 to do it in 1.0.6. hst-start-center-chrome.patch gave the Start Center an own
+title row on Windows only (<vcl/hst/titlebar.hxx>; the frame default keeps the system title bar). On top of
+hst-macos-tab-full-screen-spaces.patch (document tabs never form a native NSWindow tab group, so no native tab bar
+needs the title bar area).
+
+vcl/osx (macOS only):
+- AquaSalFrame::HstSetOwnTitleBar: a titled, resizable top-level window, not in a presentation, gets
+  NSWindowStyleMaskFullSizeContentView, a transparent title bar and no title; the traffic lights stay. Off gives
+  the system title bar back (the Start Center does it when a document replaces it in the frame). The window keeps
+  its frame: only the content grows over the title bar or shrinks below it, then vcl gets a resize.
+- Native full screen: the style mask never changes from windowWillEnterFullScreen to windowDidExitFullScreen (nor
+  in full screen); a row asked for or given up meanwhile comes or goes once the window left full screen (or
+  failed to enter). No Disable/EnableScreenUpdates.
+- Window states (GetWindowState, SetWindowState) and the full screen restore rectangles (native and LibreOffice's)
+  are kept as with the system title bar, so a window state saved, a document tab given the geometry of the Start
+  Center tab, or leaving full screen never moves or resizes the window by the title bar height.
+- A window state set while the row is on resizes vcl to the frame's real client size (syswin), and a position
+  or size set in full screen keeps its restore rectangle in the same terms.
+- The vcl geometry is the content: with the row the client area starts at the window's top edge (popups, the
+  pointer and the work area need no correction).
+- SalFrameView: a left click on the row's caption (the window's hit test, as on Windows) starts the system window
+  drag (performWindowDragWithEvent:); a double-click zooms or minimizes as the user set it for title bars
+  (AppleActionOnDoubleClick: Minimize, None, else zoom), and none of it reaches vcl. Control-click, captured
+  mouse and full screen pass through. mouseDownCanMoveWindow is NO with the row.
+
+Start Center (sfx2):
+- UpdateOwnTitleBar runs on macOS too. The row is only there while the Start Center is at the top of its frame
+  (a Start Center tab below the document tab strip keeps the system title bar), and not in high contrast.
+- No caption buttons on macOS (CAPTION_BUTTON_WIDTH 0); the empty button boxes are not painted. The row is 28 pt
+  on macOS (the system title bar's height), so the traffic lights sit centred on it.
+- Disposing the Start Center gives the row back under the same guard as switching it off.
+
+License: modified upstream files keep their license (MPL-2.0); HST files stay LicenseRef-HST-Proprietary.
+Test: tests/unit/test_macos_start_center_titlebar.py (static); the macOS Start Center probe
+(macos-start-center-probe.yml, checks=titlebar) on a build of this branch: light and dark, dragging the row,
+double-click, native full screen in and out, opening a document from the Start Center.
+---
+--- a/include/vcl/hst/titlebar.hxx
++++ b/include/vcl/hst/titlebar.hxx
+@@ -17,10 +17,13 @@
+ class Window;
+ }
+ 
+-/** HST Office: a top-level window that draws its own title bar in its client area. Windows only:
+-    the frame takes the caption out of the non-client area and asks the window what each point of
+-    the top row is, so moving, double-click, Aero Snap, the system menu and Snap Layouts stay the
+-    system's. Elsewhere the system title bar stays. */
++/** HST Office: a top-level window that draws its own title bar in its client area. Windows: the
++    frame takes the caption out of the non-client area and asks the window what each point of the
++    top row is, so moving, double-click, Aero Snap, the system menu and Snap Layouts stay the
++    system's. macOS: the content covers the transparent title bar, the traffic lights stay the
++    system's at the row's left end; the caption moves the window and a double-click does what the
++    user set for title bars (zoom or minimize); no caption buttons are drawn (nButtonsWidth 0).
++    Elsewhere the system title bar stays. */
+ namespace hst::titlebar
+ {
+ /** What a point of the own title bar is. */
+@@ -46,7 +49,9 @@
+ 
+ /** Switches the frame of rWindow (a window filling a top-level window's client area) to its own
+     title bar, or back to the system's with null. Returns whether the frame draws no system
+-    caption now: false off Windows, in full screen and for frames without a sizable caption. */
++    caption now: false off Windows and macOS, in full screen on Windows and for frames without a
++    sizable caption. macOS keeps the window's style in native full screen: the row asked for there
++    comes or goes once the window left full screen (true is returned for it already). */
+ VCL_DLLPUBLIC bool SetOwnTitleBar(vcl::Window& rWindow, const OwnTitleBar* pTitleBar);
+ 
+ /** Whether the frame of rWindow is maximized (the maximize button shows restore). */
+--- a/sfx2/inc/startcenter/hststartcenterwindow.hxx
++++ b/sfx2/inc/startcenter/hststartcenterwindow.hxx
+@@ -95,7 +95,9 @@
+     void HideMenuBar();
+     void ShowMenuBar();
+     /** Windows: the window's caption is the canvas's top row, with drawn caption buttons (the
+-        system still moves, snaps and maximizes the window); elsewhere the system's. */
++        system still moves, snaps and maximizes the window). macOS: the canvas's top row is the
++        title bar, under the system's traffic lights, when the Start Center is at the top of its
++        frame. Elsewhere the system's. */
+     void UpdateOwnTitleBar();
+     bool SearchHasFocus() const;
+     void FocusSearch();
+--- a/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
++++ b/sfx2/source/startcenter/hststartcentercanvaspaint.cxx
+@@ -172,8 +172,9 @@
+     if (maLayout.aTitleBar.IsEmpty())
+         return;
+     for (int i = 0; i < 3; ++i)
+-        maScene.Add(maLayout.aCaptionButtons[i],
+-                    [this, i](scene::Painter& rPainter) { PaintCaptionButton(rPainter, i); });
++        if (!maLayout.aCaptionButtons[i].IsEmpty()) // none on macOS
++            maScene.Add(maLayout.aCaptionButtons[i],
++                        [this, i](scene::Painter& rPainter) { PaintCaptionButton(rPainter, i); });
+ }
+ 
+ void HstStartCenterCanvas::PaintCaptionButton(scene::Painter& rPainter, int nButton)
+--- a/sfx2/source/startcenter/hststartcenterlayout.hxx
++++ b/sfx2/source/startcenter/hststartcenterlayout.hxx
+@@ -150,9 +150,16 @@
+ /** Puts rLayout (laid out for a canvas nTitleBar pixels lower) below a title row of that height at
+     the top of a canvas of rSize; nButton: the width of a caption button. */
+ void PlaceBelowTitleBar(Layout& rLayout, const Size& rSize, tools::Long nTitleBar, tools::Long nButton);
+-/** The own title row's height and the width of one caption button, in layout pixels. */
++/** The own title row's height and the width of one caption button, in layout pixels. macOS: the
++    system title bar's height (the traffic lights stay centred on the row, at its left end), and no
++    caption buttons are drawn. */
++#ifdef MACOSX
++constexpr double TITLE_BAR_HEIGHT = 28;
++constexpr double CAPTION_BUTTON_WIDTH = 0;
++#else
+ constexpr double TITLE_BAR_HEIGHT = 32;
+ constexpr double CAPTION_BUTTON_WIDTH = 46;
++#endif
+ /** The scale of the layout: the UI scale factor, or the display's DPI against 96 when that is larger.
+     The type is in points, so it grows with the DPI (Windows at 125 % keeps the UI factor at 1 while
+     the text grows by a quarter): the columns grow with it, and the text keeps fitting them. */
+--- a/sfx2/source/startcenter/hststartcenterwindow.cxx
++++ b/sfx2/source/startcenter/hststartcenterwindow.cxx
+@@ -304,7 +304,11 @@
+             pMenuBar->SetDisplayable(true);
+ #endif
+     if (mbOwnTitleBar)
++    {
++        // the frame's resize while switching back must not switch again
++        mbUpdatingTitleBar = true;
+         ::hst::titlebar::SetOwnTitleBar(*this, nullptr);
++    }
+     mbOwnTitleBar = false;
+     if (mxDropTarget.is() && mxDropListener.is())
+     {
+@@ -465,18 +469,25 @@
+ 
+ void HstStartCenterWindow::UpdateOwnTitleBar()
+ {
+-#ifdef _WIN32
++#if defined _WIN32 || defined MACOSX
+     if (!mxCanvas || !mxFrame.is() || mbUpdatingTitleBar)
+         return;
+     // the canvas fills the top-level window: in high contrast the system's colours are wanted
+-    const bool bWanted = !GetSettings().GetStyleSettings().GetHighContrastMode();
++    bool bWanted = !GetSettings().GetStyleSettings().GetHighContrastMode();
++#ifdef MACOSX
++    // macOS: the traffic lights stay over the window's top left corner, so only a Start Center at
++    // the top of its frame has the row (not below the document tab strip of a tab window)
++    bWanted = bWanted && GetOutDev()->GetOutOffYPixel() == 0;
++#endif
+     if (!bWanted)
+     {
++        mbUpdatingTitleBar = true;
+         if (mbOwnTitleBar)
+             ::hst::titlebar::SetOwnTitleBar(*this, nullptr);
+         mbOwnTitleBar = false;
+         mnTitleBarHeight = 0;
+         mxCanvas->SetOwnTitleBar(false);
++        mbUpdatingTitleBar = false;
+         return;
+     }
+     const tools::Long nHeight = mxCanvas->OwnTitleBarHeight();
+--- a/vcl/inc/osx/salframe.h
++++ b/vcl/inc/osx/salframe.h
+@@ -124,6 +124,14 @@
+     // Window size to restore to when exiting LibreOffice full screen mode
+     NSRect                          maNativeFullScreenRestoreRect;
+ 
++    // HST Office: the window draws its own title row (include/vcl/hst/titlebar.hxx): the content
++    // covers the title bar (NSWindowStyleMaskFullSizeContentView), which is transparent and shows
++    // no title; the traffic lights stay the system's. mbHstOwnTitleBarWanted is what vcl asked
++    // for: in native full screen (and during its transitions) the style mask does not change, it
++    // follows once the window left full screen.
++    bool                            mbHstOwnTitleBar = false;
++    bool                            mbHstOwnTitleBarWanted = false;
++
+ public:
+     /** Constructor
+ 
+@@ -152,6 +160,16 @@
+     void                        requestTabFullScreen();
+     /// HST Office: a native full screen transition of this window ended (entered, failed or left).
+     void                        tabFullScreenTransitionEnded();
++    /// HST Office: own title row (titled, resizable top-level windows); returns whether it is (or
++    /// will be, once native full screen ends) on.
++    virtual bool                HstSetOwnTitleBar( bool bOn ) override;
++    /// HST Office: changes the style mask to the own title row asked for, outside native full screen.
++    void                        hstApplyOwnTitleBar();
++    /// HST Office: the content rectangle of a window frame, and the frame of a content rectangle, as
++    /// with the system title bar: window states and full screen restore rectangles never depend on
++    /// the own title row.
++    NSRect                      hstContentRectForFrameRect( NSRect aFrameRect ) const;
++    NSRect                      hstFrameRectForContentRect( NSRect aContentRect ) const;
+     virtual void                SetMenu( SalMenu* pSalMenu ) override;
+     virtual void                Show( bool bVisible, bool bNoActivate = false ) override;
+     virtual void                SetMinClientSize( tools::Long nWidth, tools::Long nHeight )
+--- a/vcl/inc/salframe.hxx
++++ b/vcl/inc/salframe.hxx
+@@ -335,7 +335,7 @@
+     virtual void  SetTaskBarState(VclTaskBarStates /*eTaskBarState*/) {}
+ 
+     /** HST Office: the window draws its own title bar in the client area (include/vcl/hst/titlebar.hxx;
+-        Windows: vcl/win/window/hst-own-titlebar.cxx). Returns whether the platform does it; the default
++        Windows: vcl/win/window/hst-own-titlebar.cxx; macOS: vcl/osx/salframe.cxx). Returns whether the platform does it; the default
+         keeps the system title bar. */
+     virtual bool  HstSetOwnTitleBar(bool /*bOn*/) { return false; }
+     /// HST Office: the own title bar's part (hst::titlebar::Hit) at a client point
+--- a/vcl/osx/salframe.cxx
++++ b/vcl/osx/salframe.cxx
+@@ -675,6 +675,75 @@
+     lcl_closeDeferredTabs();
+ }
+ 
++bool AquaSalFrame::HstSetOwnTitleBar( bool bOn )
++{
++    if( mbHeadlessMode || !mpNSWindow )
++        return false;
++
++    OSX_SALDATA_RUNINMAIN_UNION( HstSetOwnTitleBar( bOn ), boolean )
++
++    // a top-level window with a title bar the user sizes (the Start Center's frame), not in a
++    // presentation; the window's own NSWindow style decides, not what vcl asked for at creation
++    const NSWindowStyleMask nMask = [mpNSWindow styleMask];
++    if( mpParent || mbPresentation || !(nMask & NSWindowStyleMaskTitled)
++        || !(nMask & NSWindowStyleMaskResizable) )
++        bOn = false;
++    mbHstOwnTitleBarWanted = bOn;
++    hstApplyOwnTitleBar();
++    return bOn;
++}
++
++void AquaSalFrame::hstApplyOwnTitleBar()
++{
++    // The style mask never changes in native full screen or while AppKit moves the window into or
++    // out of it (mbNativeFullScreen lasts from windowWillEnterFullScreen to windowDidExitFullScreen):
++    // the window leaves full screen first, then the row comes or goes.
++    if( !mpNSWindow || mbHeadlessMode || mbHstOwnTitleBar == mbHstOwnTitleBarWanted || mbNativeFullScreen
++        || ([mpNSWindow styleMask] & NSWindowStyleMaskFullScreen) )
++        return;
++    const bool bOn = mbHstOwnTitleBarWanted;
++    mbHstOwnTitleBar = bOn;
++    // the window keeps its frame: only the content grows over the title bar or shrinks below it
++    const NSRect aFrame = [mpNSWindow frame];
++    NSWindowStyleMask nMask = [mpNSWindow styleMask];
++    if( bOn )
++        nMask |= NSWindowStyleMaskFullSizeContentView;
++    else
++        nMask &= ~NSWindowStyleMaskFullSizeContentView;
++    [mpNSWindow setStyleMask: nMask];
++    [mpNSWindow setTitlebarAppearsTransparent: bOn ? YES : NO];
++    [mpNSWindow setTitleVisibility: bOn ? NSWindowTitleHidden : NSWindowTitleVisible];
++    if( !NSEqualRects( [mpNSWindow frame], aFrame ) )
++        [mpNSWindow setFrame: aFrame display: NO];
++
++    UpdateFrameGeometry();
++    if( mbShown )
++    {
++        CallCallback( SalEvent::Resize, nullptr );
++        // trigger filling our backbuffer
++        SendPaintEvent();
++        [mpNSWindow display];
++    }
++}
++
++NSRect AquaSalFrame::hstContentRectForFrameRect( NSRect aFrameRect ) const
++{
++    const NSWindowStyleMask nMask = [mpNSWindow styleMask];
++    if( !(nMask & NSWindowStyleMaskFullSizeContentView) )
++        return [mpNSWindow contentRectForFrameRect: aFrameRect];
++    return [NSWindow contentRectForFrameRect: aFrameRect
++                     styleMask: nMask & ~(NSWindowStyleMaskFullScreen | NSWindowStyleMaskFullSizeContentView)];
++}
++
++NSRect AquaSalFrame::hstFrameRectForContentRect( NSRect aContentRect ) const
++{
++    const NSWindowStyleMask nMask = [mpNSWindow styleMask];
++    if( !(nMask & NSWindowStyleMaskFullSizeContentView) )
++        return [mpNSWindow frameRectForContentRect: aContentRect];
++    return [NSWindow frameRectForContentRect: aContentRect
++                     styleMask: nMask & ~(NSWindowStyleMaskFullScreen | NSWindowStyleMaskFullSizeContentView)];
++}
++
+ void AquaSalFrame::SetRepresentedURL( const OUString& i_rDocURL )
+ {
+     OSX_SALDATA_RUNINMAIN( SetRepresentedURL( i_rDocURL ) )
+@@ -1068,7 +1137,7 @@
+ 
+     // set normal state
+     NSRect aStateRect = [mpNSWindow frame];
+-    aStateRect = [mpNSWindow contentRectForFrameRect: aStateRect];
++    aStateRect = hstContentRectForFrameRect( aStateRect ); // HST Office: as with the system title bar
+     CocoaToVCL(aStateRect);
+     if (pState->mask() & vcl::WindowDataMask::X)
+         aStateRect.origin.x = float(pState->x());
+@@ -1087,7 +1156,7 @@
+         return;
+     }
+ 
+-    aStateRect = [mpNSWindow frameRectForContentRect: aStateRect];
++    aStateRect = hstFrameRectForContentRect( aStateRect );
+     [mpNSWindow setFrame: aStateRect display: NO];
+ 
+     if (pState->state() == vcl::WindowState::Minimized)
+@@ -1142,7 +1211,7 @@
+     pState->setMask(vcl::WindowDataMask::PosSizeState);
+ 
+     NSRect aStateRect = [mpNSWindow frame];
+-    aStateRect = [mpNSWindow contentRectForFrameRect: aStateRect];
++    aStateRect = hstContentRectForFrameRect( aStateRect ); // HST Office: as with the system title bar
+     CocoaToVCL( aStateRect );
+ 
+     if( mbInternalFullScreen && !NSIsEmptyRect( maInternalFullScreenRestoreRect ) )
+@@ -1333,7 +1402,7 @@
+         {
+             // Related: tdf#128186 restore rectangles are in VCL coordinates
+             NSRect aFrame = [mpNSWindow frame];
+-            NSRect aContentRect = [NSWindow contentRectForFrameRect: aFrame styleMask: [mpNSWindow styleMask] & ~NSWindowStyleMaskFullScreen];
++            NSRect aContentRect = [NSWindow contentRectForFrameRect: aFrame styleMask: [mpNSWindow styleMask] & ~(NSWindowStyleMaskFullScreen | NSWindowStyleMaskFullSizeContentView)];
+             CocoaToVCL( aContentRect );
+             maInternalFullScreenRestoreRect = aContentRect;
+         }
+@@ -1382,7 +1451,7 @@
+             {
+                 NSRect aContentRect = maInternalFullScreenRestoreRect;
+                 VCLToCocoa( aContentRect );
+-                NSRect aFrame = [NSWindow frameRectForContentRect: aContentRect styleMask: [mpNSWindow styleMask] & ~NSWindowStyleMaskFullScreen];
++                NSRect aFrame = [NSWindow frameRectForContentRect: aContentRect styleMask: [mpNSWindow styleMask] & ~(NSWindowStyleMaskFullScreen | NSWindowStyleMaskFullSizeContentView)];
+                 [mpNSWindow setFrame: aFrame display: mbShown ? YES : NO];
+             }
+ 
+@@ -2263,7 +2332,10 @@
+     // Related: tdf#128186 don't change size of native full screen windows
+     if ([mpNSWindow styleMask] & NSWindowStyleMaskFullScreen)
+     {
+-        maNativeFullScreenRestoreRect = aContentRect;
++        // HST Office: in system title bar terms, like the other restore rectangles
++        NSRect aRestoreRect = hstContentRectForFrameRect( aFrameRect );
++        CocoaToVCL( aRestoreRect );
++        maNativeFullScreenRestoreRect = aRestoreRect;
+         return;
+     }
+ 
+--- a/vcl/osx/salframeview.mm
++++ b/vcl/osx/salframeview.mm
+@@ -29,6 +29,7 @@
+ #include <tools/helpers.hxx>
+ #include <tools/long.hxx>
+ #include <vcl/event.hxx>
++#include <vcl/hst/titlebar.hxx>
+ #include <vcl/inputctx.hxx>
+ #include <vcl/settings.hxx>
+ #include <vcl/svapp.hxx>
+@@ -785,7 +786,8 @@
+         {
+             // Related: tdf#128186 restore rectangles are in VCL coordinates
+             NSRect aFrame = [mpFrame->getNSWindow() frame];
+-            NSRect aContentRect = [mpFrame->getNSWindow() contentRectForFrameRect: aFrame];
++            // HST Office: as with the system title bar (the own title row may come or go meanwhile)
++            NSRect aContentRect = mpFrame->hstContentRectForFrameRect( aFrame );
+             mpFrame->CocoaToVCL( aContentRect );
+             mpFrame->maNativeFullScreenRestoreRect = aContentRect;
+         }
+@@ -835,6 +837,9 @@
+ 
+         updateMenuBarVisibility( mpFrame );
+ 
++        // HST Office: an own title row asked for meanwhile
++        mpFrame->hstApplyOwnTitleBar();
++
+         mpFrame->tabFullScreenTransitionEnded();
+     }
+ }
+@@ -885,7 +890,7 @@
+             else
+                 aContentRect = mpFrame->maNativeFullScreenRestoreRect;
+             mpFrame->VCLToCocoa( aContentRect );
+-            NSRect aFrame = [NSWindow frameRectForContentRect: aContentRect styleMask: [mpFrame->getNSWindow() styleMask] & ~NSWindowStyleMaskFullScreen];
++            NSRect aFrame = [NSWindow frameRectForContentRect: aContentRect styleMask: [mpFrame->getNSWindow() styleMask] & ~(NSWindowStyleMaskFullScreen | NSWindowStyleMaskFullSizeContentView)];
+             [mpFrame->getNSWindow() setFrame: aFrame display: mpFrame->mbShown ? YES : NO];
+ 
+             mpFrame->maNativeFullScreenRestoreRect = NSZeroRect;
+@@ -894,9 +899,14 @@
+         updateMenuBarVisibility( mpFrame );
+     }
+ 
+-    // HST Office: hidden tabs that kept their full screen Space give it up
++    // HST Office: the own title row comes or goes once the window left full screen (the frame
++    // above keeps the size it had with the system title bar); hidden tabs that kept their full
++    // screen Space give it up
+     if( AquaSalFrame::isAlive( mpFrame) )
++    {
++        mpFrame->hstApplyOwnTitleBar();
+         mpFrame->tabFullScreenTransitionEnded();
++    }
+ }
+ 
+ -(void)windowDidChangeBackingProperties:(NSNotification *)pNotification
+@@ -1220,6 +1230,53 @@
+     return YES;
+ }
+ 
++// HST Office: a window with its own title row (include/vcl/hst/titlebar.hxx) moves when its
++// caption is dragged and zooms or minimizes on a double-click, as the user set the title bar to
++// (AppleActionOnDoubleClick); nothing of it reaches vcl. In native full screen the row is content.
++-(BOOL)hstTitleBarMouseDown: (NSEvent*)pEvent
++{
++    NSWindow* pWindow = nil;
++    {
++        SolarMutexGuard aGuard;
++        if( !mpFrame || !AquaSalFrame::isAlive( mpFrame ) || !mpFrame->mbHstOwnTitleBar
++            || !mpFrame->m_aHstTitleBarHitTest || AquaSalFrame::GetCaptureFrame()
++            || ( [mpFrame->getNSWindow() styleMask] & NSWindowStyleMaskFullScreen )
++            || ( [pEvent modifierFlags] & NSEventModifierFlagControl ) ) // a right click
++            return NO;
++        pWindow = mpFrame->getNSWindow();
++        NSPoint aPt = [pWindow convertPointToScreen: [pEvent locationInWindow]];
++        mpFrame->CocoaToVCL( aPt );
++        tools::Long nX = static_cast<tools::Long>( aPt.x ) - mpFrame->GetUnmirroredGeometry().x();
++        const tools::Long nY = static_cast<tools::Long>( aPt.y ) - mpFrame->GetUnmirroredGeometry().y();
++        if( AllSettings::GetLayoutRTL() )
++            nX = mpFrame->GetWidth() - 1 - nX;
++        if( mpFrame->m_aHstTitleBarHitTest( nX, nY ) != hst::titlebar::Caption )
++            return NO;
++    }
++    if( [pEvent clickCount] == 1 )
++        [pWindow performWindowDragWithEvent: pEvent];
++    else if( [pEvent clickCount] == 2 )
++    {
++        NSUserDefaults* pDefaults = [NSUserDefaults standardUserDefaults];
++        NSString* pAction = [pDefaults stringForKey: @"AppleActionOnDoubleClick"];
++        if( pAction == nil ) // never set (zoom), or the setting before macOS 10.11
++            pAction = [pDefaults boolForKey: @"AppleMiniaturizeOnDoubleClick"] ? @"Minimize" : @"Maximize";
++        if( [pAction isEqualToString: @"Minimize"] )
++            [pWindow performMiniaturize: nil];
++        else if( ![pAction isEqualToString: @"None"] )
++            [pWindow performZoom: nil]; // Maximize, and Fill (macOS 15): the window fills the screen
++    }
++    return YES;
++}
++
++-(BOOL)mouseDownCanMoveWindow
++{
++    // HST Office: the own title row moves the window itself (hstTitleBarMouseDown:)
++    if( mpFrame && AquaSalFrame::isAlive( mpFrame ) && mpFrame->mbHstOwnTitleBar )
++        return NO;
++    return [super mouseDownCanMoveWindow];
++}
++
+ -(BOOL)isOpaque
+ {
+     if( !mpFrame)
+@@ -1343,6 +1400,9 @@
+ 
+ -(void)mouseDown: (NSEvent*)pEvent
+ {
++    if( [self hstTitleBarMouseDown: pEvent] )
++        return;
++
+     if ( mpMouseEventListener != nil &&
+         [mpMouseEventListener respondsToSelector: @selector(mouseDown:)])
+     {
+--- a/vcl/source/window/syswin.cxx
++++ b/vcl/source/window/syswin.cxx
+@@ -782,6 +782,15 @@
+             if (aGeometry.width() != rData.width() || aGeometry.height() != rData.height())
+                 ImplHandleResize(pWindow, aGeometry.width(), aGeometry.height());
+         }
++#ifdef MACOSX
++        // HST Office: with the own title row the state is in system title bar terms, while the
++        // client area covers the whole window: the frame's geometry is the client size
++        else if ((rData.mask() & vcl::WindowDataMask::Size) && mpWindowImpl->mpFrame->m_nHstTitleBarHeight > 0)
++        {
++            const SalFrameGeometry aGeometry = mpWindowImpl->mpFrame->GetGeometry();
++            ImplHandleResize(pWindow, aGeometry.width(), aGeometry.height());
++        }
++#endif
+         else
+             if (rData.mask() & vcl::WindowDataMask::Size)
+                 ImplHandleResize(pWindow, aState.width(), aState.height());   // #i43799# use aState and not rData, see above

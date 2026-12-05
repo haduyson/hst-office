@@ -4,7 +4,6 @@
 Bỏ qua bản ghi nếu, Hỏi, Đặt số thứ tự) as computed staging columns, Kiểm tra lỗi, the ▾ menu items, the list
 editor's column parsing, the vi/en texts and the handler's command table."""
 import sys
-import types
 import unittest
 
 import _paths  # noqa: F401
@@ -28,15 +27,9 @@ def table():
 
 
 def stub_uno():
-    for name in ("uno", "unohelper", "com", "com.sun", "com.sun.star", "com.sun.star.frame", "com.sun.star.lang",
-                 "com.sun.star.awt"):
-        sys.modules.setdefault(name, types.ModuleType(name))
-    sys.modules["unohelper"].Base = type("Base", (), {})
-    for module, names in (("com.sun.star.frame", ("XDispatch", "XDispatchProvider", "XPopupMenuController")),
-                          ("com.sun.star.lang", ("XInitialization", "XServiceInfo")),
-                          ("com.sun.star.awt", ("XMenuListener", "XTextListener", "XActionListener", "XItemListener"))):
-        for name in names:
-            setattr(sys.modules[module], name, type(name, (), {}))
+    """Stand-in UNO modules (uno_stubs) plus com.sun.star.frame: any interface a handler module imports resolves."""
+    import uno_stubs
+    sys.modules.setdefault("com.sun.star.frame", uno_stubs._StubModule("com.sun.star.frame"))
 
 
 class Address(unittest.TestCase):

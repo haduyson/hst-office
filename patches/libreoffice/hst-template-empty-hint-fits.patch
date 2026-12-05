@@ -1,0 +1,63 @@
+HST Office: the row of the empty "My Templates" group on the New page is read in full. The column of the template
+names cut it in the middle of its instruction ("…chọn một định dạn…").
+- sfx2 hstbackstage.hrc, translations vi: the hint is shorter and names the new button: "Chưa có mẫu: Lưu thành ▸
+  Lưu thành mẫu" ("No templates yet: Save As > Save as Template").
+- sfx2 hstbackstagewindow.cxx: the Template column is 42 digits wide as before, or as wide as the hint (plus a margin)
+  when that is wider, so no font or language cuts it.
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: tests/runtime/check-template-save-visible.py (real windows).
+---
+diff --git a/sfx2/inc/backstage/hstbackstage.hrc b/sfx2/inc/backstage/hstbackstage.hrc
+index 11b356f..3603b9a 100644
+--- a/sfx2/inc/backstage/hstbackstage.hrc
++++ b/sfx2/inc/backstage/hstbackstage.hrc
+@@ -68,7 +68,7 @@
+ #define STR_HST_BS_FMT_POTX             NC_("STR_HST_BS_FMT_POTX", "POTX template (.potx)")
+ #define STR_HST_BS_FMT_OTP              NC_("STR_HST_BS_FMT_OTP", "ODF presentation template (.otp)")
+ // the row of the empty "My Templates" group on the New page
+-#define STR_HST_BS_MY_TEMPLATES_EMPTY   NC_("STR_HST_BS_MY_TEMPLATES_EMPTY", "No templates yet: Save As in a template format adds one here")
++#define STR_HST_BS_MY_TEMPLATES_EMPTY   NC_("STR_HST_BS_MY_TEMPLATES_EMPTY", "No templates yet: Save As > Save as Template")
+ #define STR_HST_BS_DEFAULT_FORMAT       NC_("STR_HST_BS_DEFAULT_FORMAT", "%1 — default")
+ // the undo step of the margins box of the Print page
+ #define STR_HST_BS_PRINT_MARGINS        NC_("STR_HST_BS_PRINT_MARGINS", "Change Page Margins")
+diff --git a/sfx2/source/backstage/hstbackstagewindow.cxx b/sfx2/source/backstage/hstbackstagewindow.cxx
+index 17ac95b..d325b76 100644
+--- a/sfx2/source/backstage/hstbackstagewindow.cxx
++++ b/sfx2/source/backstage/hstbackstagewindow.cxx
+@@ -769,11 +769,20 @@ void BackstageWindow::FillNewPage()
+     // window (Save As > a template format) is listed at once
+     m_xNewList->freeze();
+     m_xNewList->clear();
++    // the Template column is as wide as 42 digits, or as the hint of the empty "My Templates"
++    // group when that is wider: the hint was cut off in the middle of its instruction
++    int nTemplateWidth = static_cast<int>(m_xNewList->get_approximate_digit_width() * 42);
+     for (const BackstageTemplate& rTemplate : GetTemplateList(m_eApp))
+     {
+         m_xNewList->append(rTemplate.aTarget, rTemplate.aTitle);
+         m_xNewList->set_text(m_xNewList->n_children() - 1, rTemplate.aGroup, 1);
++        if (rTemplate.aTarget.isEmpty())
++            nTemplateWidth = std::max(
++                nTemplateWidth,
++                static_cast<int>(m_xNewList->get_pixel_size(rTemplate.aTitle).Width()
++                                 + m_xNewList->get_approximate_digit_width() * 4));
+     }
++    m_xNewList->set_column_fixed_widths({ nTemplateWidth });
+     m_xNewList->thaw();
+ }
+ 
+diff --git a/translations/source/vi/sfx2/messages.po b/translations/source/vi/sfx2/messages.po
+index 3345486..d19a4ea 100644
+--- a/translations/source/vi/sfx2/messages.po
++++ b/translations/source/vi/sfx2/messages.po
+@@ -10897,8 +10897,8 @@ msgstr "%1 — mặc định"
+ #. hstBS
+ #: sfx2/inc/backstage/hstbackstage.hrc
+ msgctxt "STR_HST_BS_MY_TEMPLATES_EMPTY"
+-msgid "No templates yet: Save As in a template format adds one here"
+-msgstr "Chưa có mẫu nào: Lưu thành ▸ chọn một định dạng mẫu để thêm mẫu vào đây"
++msgid "No templates yet: Save As > Save as Template"
++msgstr "Chưa có mẫu: Lưu thành ▸ Lưu thành mẫu"
+ 
+ #. hstMacroFormat
+ #: include/sfx2/strings.hrc

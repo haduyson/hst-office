@@ -1,0 +1,211 @@
+HST Office: File > Save As > a template format asks before it replaces a template under another name than typed.
+"X.dotm" typed for the DOTX template is saved as "X.dotx" (hst-template-save-visible.patch); the file dialog asked
+about "X.dotm" only, so an existing "X.dotx" was replaced without a question.
+- sfx2 hstbackstagedata.cxx/.hxx: GetUnconfirmedReplaceURL() names the existing file the canonical name would replace.
+- sfx2 hstbackstagewindow.cxx/.hxx: then the question of the Save As Template dialog ("A template named X.dotx already
+  exists in My Templates. Do you want to overwrite it?", already translated); No shows the file dialog again with that
+  name and folder, Cancel there saves nothing.
+
+License: these upstream files remain under their original license (MPL-2.0); the test is HST's own
+(LicenseRef-HST-Proprietary).
+Test: CppunitTest_sfx2_hst_backstage_templates (testReplacingTheCanonicalTemplateIsAsked).
+---
+diff --git a/sfx2/qa/cppunit/hstbackstagetemplates.cxx b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
+index fc8ad5d..c18b6d7 100644
+--- a/sfx2/qa/cppunit/hstbackstagetemplates.cxx
++++ b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
+@@ -279,6 +279,37 @@ CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testOoxmlTemplateIsListedWithout
+     CPPUNIT_ASSERT(aDotx == "hst-mau-trung" || aDotx == "hst-mau-trung.dotx");
+     CPPUNIT_ASSERT(aOtt == "hst-mau-trung" || aOtt == "hst-mau-trung.ott");
+ }
++
++CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testReplacingTheCanonicalTemplateIsAsked)
++{
++    // "X.dotm" typed for a DOTX template is saved as "X.dotx": the save dialog asked about
++    // "X.dotm" only, so an existing "X.dotx" must be named to ask about it before it is replaced
++    const OUString aFolder = GetUserTemplateFolder();
++    CPPUNIT_ASSERT(!aFolder.isEmpty());
++    const OUString aWildcard = u"*.dotx;*.dotm"_ustr;
++    const OUString aExisting = aFolder + "/hst-thay-the.dotx";
++    {
++        osl::File aFile(aExisting);
++        CPPUNIT_ASSERT_EQUAL(osl::FileBase::E_None,
++                             aFile.open(osl_File_OpenFlag_Write | osl_File_OpenFlag_Create));
++        aFile.close();
++    }
++    const OUString aAsked = GetUnconfirmedReplaceURL(aFolder + "/hst-thay-the.dotm", aWildcard);
++    const OUString aAskedUpper = GetUnconfirmedReplaceURL(aFolder + "/hst-thay-the.DOTM", aWildcard);
++    // the name the dialog asked about is the file that is replaced: nothing more to ask
++    const OUString aTyped = GetUnconfirmedReplaceURL(aExisting, aWildcard);
++    const OUString aOther = GetUnconfirmedReplaceURL(aFolder + "/hst-thay-khac.dotm", aWildcard);
++    osl::File::remove(aExisting);
++    const OUString aRemoved = GetUnconfirmedReplaceURL(aFolder + "/hst-thay-the.dotm", aWildcard);
++
++    CPPUNIT_ASSERT_EQUAL(aExisting, aAsked);
++    CPPUNIT_ASSERT_EQUAL(aExisting, aAskedUpper);
++    CPPUNIT_ASSERT_EQUAL(OUString(), aTyped);
++    CPPUNIT_ASSERT_EQUAL(OUString(), aOther);
++    CPPUNIT_ASSERT_EQUAL(OUString(), aRemoved);
++    // a format of one extension never replaces another file
++    CPPUNIT_ASSERT_EQUAL(OUString(), GetUnconfirmedReplaceURL(aFolder + "/hst-thay-the.ott", u"*.ott"));
++}
+ }
+ 
+ CPPUNIT_PLUGIN_IMPLEMENT();
+diff --git a/sfx2/source/backstage/hstbackstagedata.cxx b/sfx2/source/backstage/hstbackstagedata.cxx
+index fe4b494..ae3e817 100644
+--- a/sfx2/source/backstage/hstbackstagedata.cxx
++++ b/sfx2/source/backstage/hstbackstagedata.cxx
+@@ -534,6 +534,17 @@ OUString GetCanonicalSaveURL(const OUString& rURL, std::u16string_view rWildcard
+     return rURL;
+ }
+ 
++OUString GetUnconfirmedReplaceURL(const OUString& rURL, std::u16string_view rWildcard)
++{
++    const OUString aCanonical = GetCanonicalSaveURL(rURL, rWildcard);
++    if (aCanonical == rURL)
++        return OUString();
++    osl::DirectoryItem aItem;
++    if (osl::DirectoryItem::get(aCanonical, aItem) != osl::FileBase::E_None)
++        return OUString();
++    return aCanonical;
++}
++
+ int GetCurrentHour() { return DateTime(DateTime::SYSTEM).GetHour(); }
+ }
+ 
+diff --git a/sfx2/source/backstage/hstbackstagedata.hxx b/sfx2/source/backstage/hstbackstagedata.hxx
+index 4b45b77..c0b51da 100644
+--- a/sfx2/source/backstage/hstbackstagedata.hxx
++++ b/sfx2/source/backstage/hstbackstagedata.hxx
+@@ -123,6 +123,11 @@ SFX2_DLLPUBLIC OUString GetSaveDialogPattern(std::u16string_view rWildcard);
+ /// .dotm typed for the DOTX template is saved as .dotx); any other URL is returned unchanged.
+ SFX2_DLLPUBLIC OUString GetCanonicalSaveURL(const OUString& rURL, std::u16string_view rWildcard);
+ 
++/// The existing file that saving rURL would replace without a question: GetCanonicalSaveURL of it
++/// when that is another file and it exists ("X.dotx" for a typed "X.dotm"; the save dialog asked
++/// about "X.dotm" only). Empty when there is none.
++SFX2_DLLPUBLIC OUString GetUnconfirmedReplaceURL(const OUString& rURL, std::u16string_view rWildcard);
++
+ int GetCurrentHour();
+ }
+ 
+diff --git a/sfx2/source/backstage/hstbackstagewindow.cxx b/sfx2/source/backstage/hstbackstagewindow.cxx
+index d325b76..1a70150 100644
+--- a/sfx2/source/backstage/hstbackstagewindow.cxx
++++ b/sfx2/source/backstage/hstbackstagewindow.cxx
+@@ -45,6 +45,7 @@
+ #include <sfx2/filedlghelper.hxx>
+ #include <sfx2/objsh.hxx>
+ #include <sfx2/sfxresid.hxx>
++#include <sfx2/strings.hrc>
+ #include <sfx2/viewfrm.hxx>
+ #include <sfx2/viewsh.hxx>
+ #include <toolkit/helper/vclunohelper.hxx>
+@@ -69,6 +70,7 @@
+ #include <tools/time.hxx>
+ #include <vcl/InterimItemWindow.hxx>
+ #include <vcl/svapp.hxx>
++#include <vcl/weld/MessageDialog.hxx>
+ #include <vcl/syswin.hxx>
+ #include <vcl/virdev.hxx>
+ #include <o3tl/safeint.hxx>
+@@ -1856,31 +1858,69 @@ IMPL_LINK_NOARG(BackstageWindow, SaveAsFormatHdl, void*, void)
+     const OUString aWildcard = pFilter->GetWildcard().getGlob();
+     const OUString aPattern = GetSaveDialogPattern(aWildcard);
+     const OUString aExtension = aPattern.replaceFirst("*.", "");
+-    sfx2::FileDialogHelper aDialog(ui::dialogs::TemplateDescription::FILESAVE_AUTOEXTENSION,
+-                                   FileDialogFlags::NONE, m_pFrameWeld);
+-    aDialog.AddFilter(pFilter->GetUIName(), aPattern);
+-    aDialog.SetCurrentFilter(pFilter->GetUIName());
+     const OUString aTemplateFolder = pFilter->IsOwnTemplateFormat() ? GetUserTemplateFolder() : OUString();
+-    if (!aTemplateFolder.isEmpty())
+-        aDialog.SetDisplayFolder(aTemplateFolder);
+-    else if (!aInfo.aFolderURL.isEmpty())
+-        aDialog.SetDisplayFolder(aInfo.aFolderURL);
+-    aDialog.SetFileName(aInfo.aBaseName + "." + aExtension);
+-    if (aDialog.Execute() != ERRCODE_NONE)
+-        return;
++    OUString aFolder = !aTemplateFolder.isEmpty() ? aTemplateFolder : aInfo.aFolderURL;
++    OUString aFileName = aInfo.aBaseName + "." + aExtension;
++    OUString aURL;
++    for (;;)
++    {
++        sfx2::FileDialogHelper aDialog(ui::dialogs::TemplateDescription::FILESAVE_AUTOEXTENSION,
++                                       FileDialogFlags::NONE, m_pFrameWeld);
++        aDialog.AddFilter(pFilter->GetUIName(), aPattern);
++        aDialog.SetCurrentFilter(pFilter->GetUIName());
++        if (!aFolder.isEmpty())
++            aDialog.SetDisplayFolder(aFolder);
++        aDialog.SetFileName(aFileName);
++        if (aDialog.Execute() != ERRCODE_NONE)
++            return;
+ 
+-    // a template is found by its extension (a DOTX template named .dotm is listed nowhere): one
+-    // typed with the other extension of the format gets the canonical one; other formats keep the
+-    // name as typed
+-    OUString aURL = aDialog.GetPath();
+-    if (pFilter->IsOwnTemplateFormat())
++        // a template is found by its extension (a DOTX template named .dotm is listed nowhere): one
++        // typed with the other extension of the format gets the canonical one; other formats keep
++        // the name as typed
++        aURL = aDialog.GetPath();
++        if (!pFilter->IsOwnTemplateFormat())
++            break;
++        const OUString aReplaced = GetUnconfirmedReplaceURL(aURL, aWildcard);
+         aURL = GetCanonicalSaveURL(aURL, aWildcard);
++        // the dialog asked about the name as typed ("X.dotm"), not about the file that is replaced
++        // ("X.dotx"): ask about that one; No shows the dialog again for another name
++        if (aReplaced.isEmpty() || QueryReplaceTemplate(aReplaced, aTemplateFolder))
++            break;
++        INetURLObject aObject(aReplaced);
++        aFileName = aObject.getName(INetURLObject::LAST_SEGMENT, true,
++                                    INetURLObject::DecodeMechanism::WithCharset);
++        aObject.removeSegment();
++        aFolder = aObject.GetMainURL(INetURLObject::DecodeMechanism::NONE);
++    }
+     uno::Reference<frame::XDispatchProvider> xProvider(m_xFrame, uno::UNO_QUERY);
+     lcl_dispatchAsync(xProvider, u".uno:SaveAs"_ustr, OUString(),
+                       { comphelper::makePropertyValue(u"URL"_ustr, aURL),
+                         comphelper::makePropertyValue(u"FilterName"_ustr, aFilterName) });
+ }
+ 
++bool BackstageWindow::QueryReplaceTemplate(const OUString& rURL, const OUString& rTemplateFolder)
++{
++    INetURLObject aObject(rURL);
++    const OUString aName
++        = aObject.getName(INetURLObject::LAST_SEGMENT, true, INetURLObject::DecodeMechanism::WithCharset);
++    aObject.removeSegment();
++    aObject.removeFinalSlash();
++    OUString aFolder;
++    INetURLObject aTemplateFolder(rTemplateFolder);
++    aTemplateFolder.removeFinalSlash();
++    if (!rTemplateFolder.isEmpty() && aObject == aTemplateFolder)
++        aFolder = GetMyTemplatesGroupName();
++    else
++        aFolder = aObject.getFSysPath(FSysStyle::Detect);
++    if (aFolder.isEmpty())
++        aFolder = aObject.GetMainURL(INetURLObject::DecodeMechanism::WithCharset);
++    std::unique_ptr<weld::MessageDialog> xQuery(Application::CreateMessageDialog(
++        m_pFrameWeld, VclMessageType::Question, VclButtonsType::YesNo,
++        SfxResId(STR_QMSG_TEMPLATE_OVERWRITE).replaceFirst("$1", aName).replaceFirst("$2", aFolder)));
++    xQuery->set_default_response(RET_NO);
++    return xQuery->run() == RET_YES;
++}
++
+ IMPL_LINK(BackstageWindow, TemplateActivatedHdl, const weld::TreeIter&, rIter, bool)
+ {
+     const OUString aURL = m_xNewList->get_id(rIter);
+diff --git a/sfx2/source/backstage/hstbackstagewindow.hxx b/sfx2/source/backstage/hstbackstagewindow.hxx
+index 427ebb7..1660eb3 100644
+--- a/sfx2/source/backstage/hstbackstagewindow.hxx
++++ b/sfx2/source/backstage/hstbackstagewindow.hxx
+@@ -173,6 +173,8 @@ private:
+                           const css::uno::Sequence<css::beans::PropertyValue>& rArgs = {});
+     /// Close the view, then the save dialog for rFilterName (SaveAsFormatHdl).
+     void SaveAsFormat(const OUString& rFilterName);
++    /// Ask whether the template rURL, which a save is about to replace, may be replaced.
++    bool QueryReplaceTemplate(const OUString& rURL, const OUString& rTemplateFolder);
+     /// Close the view, then load rURL (a document, a template or private:factory/...).
+     void OpenDocumentURL(const OUString& rURL, bool bAsTemplate);
+ 

@@ -92,7 +92,7 @@ def ask_convert_selected(host):
 
 
 MATHTYPE_CLSID = "0002CE03-0000-0000-C000-000000000046"  # Equation.DSMT4 (formula_ole.MATHTYPE)
-HST_FORMULA = ".uno:InsertObjectStarMath"  # the Insert tab's "Công thức mới" in Writer
+HST_FORMULA = ".uno:InsertObjectStarMath"  # the Insert tab's "Phương trình" in Writer
 
 
 def new_equation(host, installed=None):

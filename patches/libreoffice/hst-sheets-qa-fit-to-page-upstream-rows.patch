@@ -1,0 +1,46 @@
+HST Office: testExportFitToPage_Tdf103516 measures its pages with the upstream 10 pt rows again.
+
+The test failed in HST Office on the Letter paper of its en-US locale ("A1:G50 with fit to page width=1" gave
+/Count 2, not 1). Cause: hst-sheets-default-font-size.patch gives a new workbook Excel's 11 pt, so the rows of
+the test sheet are 0.487 cm instead of upstream's 0.452 cm (10 pt). The test is about tdf#103516: fit to
+width with an automatic height takes a slightly smaller zoom (98 %) to drop an almost blank last page. With
+10 pt rows A1:G50 overflows one Letter page by a few lines and the smaller zoom drops the second page; with 11
+pt rows it overflows by a tenth of the range (24.35 cm on 21.94 cm), a real second page that the 98 % zoom
+must not and does not hide, as Excel prints it on 2 pages too. ScPrintFunc is right; the test assumed the
+upstream row height.
+
+Replayed over UNO on HST Office 1.0.5 (Letter, header "First Sheet" and footer "Page 1" on, as the test sets):
+11 pt rows: 2 / 4 pages at 100 %, 2 / 2 fitted to width; 10 pt rows (or rows of 0.452 cm): 2 / 4 and 1 / 1,
+the counts the test expects.
+
+- sc/qa/extras/scpdfexport.cxx: the test sets the Default cell style to 10 pt after filling the sheet, which
+  sets the optimal height of the filled rows again (ScTable::StyleSheetChanged), then checks the same counts.
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: CppunitTest_sc_pdf_export (testExportFitToPage_Tdf103516).
+---
+--- a/sc/qa/extras/scpdfexport.cxx
++++ b/sc/qa/extras/scpdfexport.cxx
+@@ -322,6 +322,22 @@ CPPUNIT_TEST_FIXTURE(ScPDFExportTest, testExportFitToPage_Tdf103516)
+                 rDoc.SetValue(ScAddress(c, r, 0), (r + 1) * (c + 1));
+     }
+ 
++    // The page counts below were measured with rows of the upstream 10 pt default font. HST Sheets
++    // gives a new workbook 11 pt, as Excel does (hst-sheets-default-font-size.patch), so its rows are
++    // taller (0.49 cm instead of 0.45 cm): on the Letter paper of en-US, A1:G50 then overflows its
++    // first page by a tenth of the range, which no "slightly smaller zoom" may hide, and fit to width
++    // rightly gives 2 pages, as Excel does. With 10 pt rows the second page is the almost blank page
++    // this test is about.
++    // The cells use the Default cell style: changing it sets the optimal height of their rows again.
++    {
++        uno::Reference<style::XStyleFamiliesSupplier> xFamilies(xDoc, UNO_QUERY_THROW);
++        uno::Reference<container::XNameAccess> xCellStyles(
++            xFamilies->getStyleFamilies()->getByName(u"CellStyles"_ustr), UNO_QUERY_THROW);
++        uno::Reference<beans::XPropertySet> xCellStyle(xCellStyles->getByName(u"Default"_ustr),
++                                                       UNO_QUERY_THROW);
++        xCellStyle->setPropertyValue(u"CharHeight"_ustr, uno::Any(float(10)));
++    }
++
+     // The page counts below were measured with the header "Sheet name" and the footer "Page N" (the
+     // defaults before HST Office turned them off in a new workbook): keep that geometry
+     {

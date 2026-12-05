@@ -1,0 +1,217 @@
+HST Office: Sheets' "Số trang" (Page Numbers) sits right after "Đầu trang và chân trang", and the print preview has it too.
+
+- Bố trí trang > Thiết lập trang: Số trang (.uno:HstPageNumbers, hst-sheets-page-number-toggle.patch) moves
+  from the end of the group to right after Đầu trang và chân trang (Header and Footer), before Thu phóng khi in
+  (Scaling).
+- Print preview, contextual tab In > Trang: Số trang after Đầu trang và chân trang (bxPrintHstPageNumbers),
+  for the sheet shown in the preview; the preview follows the repaint of the change. ScPreviewShell executes
+  and states SID_HST_PAGE_NUMBERS as the normal view does (sc::pagenumbers::Execute/GetState, prevwsh.sdi).
+- data/ribbon/ribbon-v3-later.json records both as items_after (scripts/patches/ribbon_v3_tree_check.py);
+  KeyTip NU as in the Page Layout tab (HstKeyTipTable.hxx, by command).
+- vi sc/messages.po: TabbedCalc|btnPrintHstPageNumbers (Số trang, its tooltip).
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: scripts/patches/check-ribbon-v3-parity.py --tree, check-ribbon-layout.py, check-keytips-parity.py --tree,
+gla11y; tests/unit/test_sheets_pdf_export_choices_patches.py.
+---
+--- a/sc/sdi/prevwsh.sdi
++++ b/sc/sdi/prevwsh.sdi
+@@ -35,6 +35,7 @@ interface TablePrintPreview
+     SID_PRINTSCALE_FIT_ROWS     [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_PRINTSCALE_OPTIONS      [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_PRINTSCALE_MENU         [ StateMethod = GetState; ]
++    SID_HST_PAGE_NUMBERS        [ ExecMethod = Execute; StateMethod = GetState; ]
+     SID_ATTR_ZOOMSLIDER     [ ExecMethod = Execute; StateMethod = GetState; ]
+ 
+     SfxVoidItem GoUpBlock SID_CURSORPAGEUP
+--- a/sc/source/ui/view/prevwsh.cxx
++++ b/sc/source/ui/view/prevwsh.cxx
+@@ -49,6 +49,7 @@
+ #include <preview.hxx>
+ #include <printfun.hxx>
+ #include <printscale.hxx>
++#include <hstpagenumbers.hxx>
+ #include <scmod.hxx>
+ #include <inputhdl.hxx>
+ #include <docsh.hxx>
+@@ -574,6 +575,11 @@ void ScPreviewShell::Execute( SfxRequest& rReq )
+             sc::printscale::ExecuteSlot( *pDocShell, { pPreview->GetTab() }, nSlot );
+             rReq.Done();
+             break;
++        case SID_HST_PAGE_NUMBERS:
++            // HST Office: Print > Page > Page Numbers, the footer of the shown sheet's page style on or
++            // off; the preview follows the repaint of the change
++            sc::pagenumbers::Execute( *pDocShell, pPreview->GetTab(), rReq );
++            break;
+         case SID_REPAINT:
+             pPreview->Invalidate();
+             rReq.Done();
+@@ -874,6 +880,9 @@ void ScPreviewShell::GetState( SfxItemSet& rSet )
+             case SID_PRINTSCALE_MENU:
+                 sc::printscale::GetSlotState( *pDocShell, nTab, rSet, nWhich );
+                 break;
++            case SID_HST_PAGE_NUMBERS:
++                sc::pagenumbers::GetState( *pDocShell, nTab, rSet, nWhich );
++                break;
+         }
+ 
+         nWhich = aIter.NextWhich();
+--- a/sc/uiconfig/scalc/ui/notebookbar.ui
++++ b/sc/uiconfig/scalc/ui/notebookbar.ui
+@@ -8613,7 +8613,7 @@ Table</property>
+                           </packing>
+                         </child>
+                         <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxLayoutPrintScaleMenu">
++                          <object class="sfxlo-NotebookbarToolBox" id="bxLayoutHstPageNumbers">
+                             <property name="visible">True</property>
+                             <property name="can-focus">True</property>
+                             <property name="halign">fill</property>
+@@ -8623,14 +8623,14 @@ Table</property>
+                             <property name="show-arrow">False</property>
+                             <property name="icon_size">3</property>
+                             <child>
+-                              <object class="GtkMenuToolButton" id="btnLayoutPrintScaleMenu">
++                              <object class="GtkToolButton" id="btnLayoutHstPageNumbers">
+                                 <property name="visible">True</property>
+                                 <property name="can-focus">False</property>
+-                                <property name="label" translatable="yes" context="TabbedCalc|btnLayoutPrintScaleMenu">Scaling</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnLayoutPrintScaleMenu">Scaling</property>
+-                                <property name="hst-ribbon-description" translatable="yes" context="TabbedCalc|btnLayoutPrintScaleMenu">Fit the printout of the sheet, all its columns or all its rows on one page.</property>
+-                                <property name="action-name">.uno:PrintScaleMenu</property>
+-                                <property name="icon-name">cmd/lc_zoompagewidth.png</property>
++                                <property name="label" translatable="yes" context="TabbedCalc|btnLayoutHstPageNumbers">Page Numbers</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnLayoutHstPageNumbers">Page Numbers</property>
++                                <property name="hst-ribbon-description" translatable="yes" context="TabbedCalc|btnLayoutHstPageNumbers">Print "Page N" at the bottom of every page, or stop printing it. A footer you wrote is kept.</property>
++                                <property name="action-name">.uno:HstPageNumbers</property>
++                                <property name="icon-name">cmd/lc_insertpagenumberfield.png</property>
+                               </object>
+                               <packing>
+                                 <property name="expand">False</property>
+@@ -8646,7 +8646,7 @@ Table</property>
+                           </packing>
+                         </child>
+                         <child>
+-                          <object class="sfxlo-NotebookbarToolBox" id="bxLayoutHstPageNumbers">
++                          <object class="sfxlo-NotebookbarToolBox" id="bxLayoutPrintScaleMenu">
+                             <property name="visible">True</property>
+                             <property name="can-focus">True</property>
+                             <property name="halign">fill</property>
+@@ -8656,14 +8656,14 @@ Table</property>
+                             <property name="show-arrow">False</property>
+                             <property name="icon_size">3</property>
+                             <child>
+-                              <object class="GtkToolButton" id="btnLayoutHstPageNumbers">
++                              <object class="GtkMenuToolButton" id="btnLayoutPrintScaleMenu">
+                                 <property name="visible">True</property>
+                                 <property name="can-focus">False</property>
+-                                <property name="label" translatable="yes" context="TabbedCalc|btnLayoutHstPageNumbers">Page Numbers</property>
+-                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnLayoutHstPageNumbers">Page Numbers</property>
+-                                <property name="hst-ribbon-description" translatable="yes" context="TabbedCalc|btnLayoutHstPageNumbers">Print "Page N" at the bottom of every page, or stop printing it. A footer you wrote is kept.</property>
+-                                <property name="action-name">.uno:HstPageNumbers</property>
+-                                <property name="icon-name">cmd/lc_insertpagenumberfield.png</property>
++                                <property name="label" translatable="yes" context="TabbedCalc|btnLayoutPrintScaleMenu">Scaling</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnLayoutPrintScaleMenu">Scaling</property>
++                                <property name="hst-ribbon-description" translatable="yes" context="TabbedCalc|btnLayoutPrintScaleMenu">Fit the printout of the sheet, all its columns or all its rows on one page.</property>
++                                <property name="action-name">.uno:PrintScaleMenu</property>
++                                <property name="icon-name">cmd/lc_zoompagewidth.png</property>
+                               </object>
+                               <packing>
+                                 <property name="expand">False</property>
+@@ -21099,7 +21099,7 @@ USB Token</property>
+                         <property name="can-focus">False</property>
+                         <property name="row-spacing">3</property>
+                         <property name="column-spacing">3</property>
+-                        <property name="hst-ribbon-layout">kinds=MMMM</property>
++                        <property name="hst-ribbon-layout">kinds=MMMMM</property>
+                         <accessibility>
+                           <relation type="labelled-by" target="lbPrintPage"/>
+                         </accessibility>
+@@ -21186,6 +21186,39 @@ USB Token</property>
+                             <property name="height">3</property>
+                           </packing>
+                         </child>
++                        <child>
++                          <object class="sfxlo-NotebookbarToolBox" id="bxPrintHstPageNumbers">
++                            <property name="visible">True</property>
++                            <property name="can-focus">True</property>
++                            <property name="halign">fill</property>
++                            <property name="valign">fill</property>
++                            <property name="vexpand">True</property>
++                            <property name="toolbar-style">both</property>
++                            <property name="show-arrow">False</property>
++                            <property name="icon_size">3</property>
++                            <child>
++                              <object class="GtkToolButton" id="btnPrintHstPageNumbers">
++                                <property name="visible">True</property>
++                                <property name="can-focus">False</property>
++                                <property name="label" translatable="yes" context="TabbedCalc|btnPrintHstPageNumbers">Page Numbers</property>
++                                <property name="hst-ribbon-label" translatable="yes" context="TabbedCalc|btnPrintHstPageNumbers">Page Numbers</property>
++                                <property name="hst-ribbon-description" translatable="yes" context="TabbedCalc|btnPrintHstPageNumbers">Print "Page N" at the bottom of every page, or stop printing it. A footer you wrote is kept.</property>
++                                <property name="action-name">.uno:HstPageNumbers</property>
++                                <property name="icon-name">cmd/lc_insertpagenumberfield.png</property>
++                              </object>
++                              <packing>
++                                <property name="expand">False</property>
++                                <property name="homogeneous">True</property>
++                              </packing>
++                            </child>
++                          </object>
++                          <packing>
++                            <property name="left-attach">3</property>
++                            <property name="top-attach">0</property>
++                            <property name="width">1</property>
++                            <property name="height">3</property>
++                          </packing>
++                        </child>
+                         <child>
+                           <object class="sfxlo-NotebookbarToolBox" id="bxPrintPrintScaleMenu">
+                             <property name="visible">True</property>
+@@ -21212,7 +21245,7 @@ USB Token</property>
+                             </child>
+                           </object>
+                           <packing>
+-                            <property name="left-attach">3</property>
++                            <property name="left-attach">4</property>
+                             <property name="top-attach">0</property>
+                             <property name="width">1</property>
+                             <property name="height">3</property>
+@@ -21236,7 +21269,7 @@ USB Token</property>
+                           <packing>
+                             <property name="left-attach">0</property>
+                             <property name="top-attach">3</property>
+-                            <property name="width">4</property>
++                            <property name="width">5</property>
+                             <property name="height">1</property>
+                           </packing>
+                         </child>
+@@ -21247,7 +21280,7 @@ USB Token</property>
+                             <property name="orientation">vertical</property>
+                           </object>
+                           <packing>
+-                            <property name="left-attach">4</property>
++                            <property name="left-attach">5</property>
+                             <property name="top-attach">0</property>
+                             <property name="width">1</property>
+                             <property name="height">4</property>
+--- a/translations/source/vi/sc/messages.po
++++ b/translations/source/vi/sc/messages.po
+@@ -1345,6 +1345,18 @@ msgctxt "TabbedCalc|btnLayoutHstPageNumbers"
+ msgid "Print \"Page N\" at the bottom of every page, or stop printing it. A footer you wrote is kept."
+ msgstr "In “Trang N” ở cuối mỗi trang hoặc thôi in. Chân trang bạn tự soạn được giữ nguyên."
+ 
++#. hstUX
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnPrintHstPageNumbers"
++msgid "Page Numbers"
++msgstr "Số trang"
++
++#. hstUX
++#: sc/uiconfig/scalc/ui/notebookbar.ui
++msgctxt "TabbedCalc|btnPrintHstPageNumbers"
++msgid "Print \"Page N\" at the bottom of every page, or stop printing it. A footer you wrote is kept."
++msgstr "In “Trang N” ở cuối mỗi trang hoặc thôi in. Chân trang bạn tự soạn được giữ nguyên."
++
+ #. hstUX
+ #: sc/uiconfig/scalc/ui/notebookbar.ui
+ msgctxt "TabbedCalc|btnPrintPrintScaleMenu"

@@ -1,0 +1,121 @@
+HST Office: "Xuất PDF" of HST Sheets keeps the "In số trang" (Print page numbers) choice of the PDF options for the session.
+
+The PDF options of a spreadsheet offer "Print page numbers" for one export without changing the document
+(hst-sheets-page-number-toggle.patch); "Xuất PDF" (Export Directly as PDF) then still followed the page style,
+so a user who ticked it got a PDF without page numbers from the button the next time.
+
+- PDF options dialog of a spreadsheet: a choice that differs from the page style of the shown sheet is kept
+  for the session (HstSheetsPageNumbersThisSession); one that matches the page style clears it. The check
+  box starts from the kept choice, else from the page style, as before. Never written to the profile.
+- PDF filter: "Xuất PDF" and "Xuất PDF dạng sách" (Export as PDF Booklet) from a spreadsheet's window pass
+  the kept choice ("HstPageNumbers"), which prints or hides the page numbers of that export only (ScPrintFunc,
+  the page style and the modified state stay as they are). Without a kept choice, the page style decides.
+  soffice --convert-to and exports with options are unchanged.
+- pdfgeneralpage.ui: the extended tip of the check box says so (vi filter/messages.po).
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: tests/unit/test_sheets_pdf_export_choices_patches.py; runtime: the PDF options dialog then "Xuất PDF"
+on Linux (Xvfb).
+---
+--- a/filter/source/pdf/impdialog.cxx
++++ b/filter/source/pdf/impdialog.cxx
+@@ -132,6 +132,12 @@ std::optional<bool>& HstSheetsBookmarksThisSession()
+     return s_oBookmarks;
+ }
+ 
++std::optional<bool>& HstSheetsPageNumbersThisSession()
++{
++    static std::optional<bool> s_oPageNumbers;
++    return s_oPageNumbers;
++}
++
+ ImpPDFTabDialog::ImpPDFTabDialog(weld::Window* pParent, const Sequence< PropertyValue >& rFilterData,
+     const Reference< XComponent >& rxDoc)
+     : SfxTabDialogController(pParent, u"filter/ui/pdfoptionsdialog.ui"_ustr, u"PdfOptionsDialog"_ustr)
+@@ -202,7 +208,8 @@ ImpPDFTabDialog::ImpPDFTabDialog(weld::Window* pParent, const Sequence< Property
+             mbSelectionPresent = false;
+         msActiveSheets = HstActiveSheetsRange( rxDoc );
+         mbHstPageNumbersOfStyle = HstShownSheetPrintsFooter( rxDoc );
+-        mbHstPageNumbers = mbHstPageNumbersOfStyle;
++        // as the dialog last set it in this session, or as the page style prints them
++        mbHstPageNumbers = HstSheetsPageNumbersThisSession().value_or( mbHstPageNumbersOfStyle );
+     }
+ 
+     // get the CTL (Complex Text Layout) from general options, returns sal_True if we have a CTL font on our hands.
+@@ -580,9 +587,17 @@ Sequence< PropertyValue > ImpPDFTabDialog::GetFilterData()
+     if ( mbIsSpreadsheet )
+         aRet.push_back(comphelper::makePropertyValue(u"ExportBookmarks"_ustr, mbExportBookmarks));
+     // HST: the page numbers of a spreadsheet differ from its page style for this export only (never
+-    // stored in the PDF options of the profile)
+-    if ( mbIsSpreadsheet && mbHstPageNumbers != mbHstPageNumbersOfStyle )
+-        aRet.push_back(comphelper::makePropertyValue(u"HstPageNumbers"_ustr, mbHstPageNumbers));
++    // stored in the PDF options of the profile); "Xuất PDF" keeps that choice for the session
++    if ( mbIsSpreadsheet )
++    {
++        if ( mbHstPageNumbers != mbHstPageNumbersOfStyle )
++        {
++            aRet.push_back(comphelper::makePropertyValue(u"HstPageNumbers"_ustr, mbHstPageNumbers));
++            HstSheetsPageNumbersThisSession() = mbHstPageNumbers;
++        }
++        else
++            HstSheetsPageNumbersThisSession().reset();
++    }
+ 
+     return comphelper::concatSequences(maConfigItem.GetFilterData(), comphelper::containerToSequence(aRet));
+ }
+--- a/filter/source/pdf/impdialog.hxx
++++ b/filter/source/pdf/impdialog.hxx
+@@ -64,6 +64,12 @@ bool HstIsSpreadsheet( const Reference< XComponent >& rxDoc );
+ /// options, whose "ExportBookmarks" (on) belongs to text documents.
+ std::optional<bool>& HstSheetsBookmarksThisSession();
+ 
++/// HST: "Print page numbers" of a spreadsheet as the PDF options dialog last set it in this session when that
++/// differed from the page style of the shown sheet; unset otherwise. "Xuất PDF" (Export Directly as PDF) and the
++/// booklet of a spreadsheet's window print the page numbers so (FilterData "HstPageNumbers"); never stored in
++/// the profile.
++std::optional<bool>& HstSheetsPageNumbersThisSession();
++
+ class ImplErrorDialog : public weld::MessageDialogController
+ {
+ private:
+--- a/filter/source/pdf/pdffilter.cxx
++++ b/filter/source/pdf/pdffilter.cxx
+@@ -184,6 +184,14 @@ bool PDFFilter::implExport( const Sequence< PropertyValue >& rDescriptor )
+             aFilterData.realloc(nSize + 1);
+             aFilterData.getArray()[nSize] = comphelper::makePropertyValue(u"SheetRange"_ustr, aActiveSheets);
+         }
++        // and the page numbers as the PDF options dialog set them in this session ("In số trang")
++        const std::optional<bool>& oPageNumbers = HstSheetsPageNumbersThisSession();
++        if (oPageNumbers && HstIsSpreadsheet(mxSrcDoc))
++        {
++            sal_Int32 nSize = aFilterData.getLength();
++            aFilterData.realloc(nSize + 1);
++            aFilterData.getArray()[nSize] = comphelper::makePropertyValue(u"HstPageNumbers"_ustr, *oPageNumbers);
++        }
+     }
+ 
+ 
+--- a/filter/uiconfig/ui/pdfgeneralpage.ui
++++ b/filter/uiconfig/ui/pdfgeneralpage.ui
+@@ -260,7 +260,7 @@
+                     <property name="draw-indicator">True</property>
+                     <child internal-child="accessible">
+                       <object class="AtkObject" id="pagenumbers-atkobject">
+-                        <property name="AtkObject::accessible-description" translatable="yes" context="pdfgeneralpage|extended_tip|pagenumbers">Prints "Page N" at the bottom of every page of this PDF. Starts as the page style of the current sheet prints its footer; the spreadsheet is not changed.</property>
++                        <property name="AtkObject::accessible-description" translatable="yes" context="pdfgeneralpage|extended_tip|pagenumbers">Prints "Page N" at the bottom of every page of this PDF. Starts as the page style of the current sheet prints its footer, or as you last set it; Export Directly as PDF keeps your choice until the program is closed. The spreadsheet is not changed.</property>
+                       </object>
+                     </child>
+                   </object>
+--- a/translations/source/vi/filter/messages.po
++++ b/translations/source/vi/filter/messages.po
+@@ -504,8 +504,8 @@ msgstr "In số trang (_N)"
+ #. hstPN
+ #: filter/uiconfig/ui/pdfgeneralpage.ui
+ msgctxt "pdfgeneralpage|extended_tip|pagenumbers"
+-msgid "Prints \"Page N\" at the bottom of every page of this PDF. Starts as the page style of the current sheet prints its footer; the spreadsheet is not changed."
+-msgstr "In “Trang N” ở cuối mỗi trang của tệp PDF này. Ban đầu theo chân trang của kiểu trang trang tính đang xem; bảng tính không bị thay đổi."
++msgid "Prints \"Page N\" at the bottom of every page of this PDF. Starts as the page style of the current sheet prints its footer, or as you last set it; Export Directly as PDF keeps your choice until the program is closed. The spreadsheet is not changed."
++msgstr "In “Trang N” ở cuối mỗi trang của tệp PDF này. Ban đầu theo chân trang của kiểu trang trang tính đang xem, hoặc theo lựa chọn lần trước của bạn; nút Xuất PDF giữ lựa chọn này tới khi đóng chương trình. Bảng tính không bị thay đổi."
+ 
+ #. hstBt
+ #: filter/uiconfig/ui/pdfgeneralpage.ui

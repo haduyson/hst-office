@@ -1,0 +1,59 @@
+HST Office: switching a header or footer on in the page style dialog starts from its spacing (0.25 cm in HST Sheets), not 0.00 cm.
+
+A new HST Sheets workbook has its footer off (hst-sheets-new-workbook-no-header-footer.patch); its page style
+still holds the footer's spacing (0.25 cm) and height (0.50 cm). SvxHFPage::Reset filled Spacing, Height and
+the margins only for a header or footer that was on, so the dialog showed 0.00 cm for one that was off. Ticking
+"Footer on" ("Hiện chân trang") then printed the footer right against the cells, and OK wrote that 0 back into
+the style even with the footer left off.
+
+- svx hdft.cxx SvxHFPage::Reset: a header or footer that is off shows the spacing, height and margins its set
+  holds; a set without spacing or height (both 0) gets the defaults used when there is no set at all (Calc
+  0.25 cm, Writer 0.50 cm; height 0.50 cm). A header or footer that is on is unchanged.
+
+License: these upstream files remain under their original license (MPL-2.0).
+Test: tests/unit/test_sheets_pdf_export_choices_patches.py; runtime: Format > Page Style > Footer of a new
+workbook on Linux (Xvfb), Spacing 0.25 cm before and after ticking "Footer on".
+---
+--- a/svx/source/dialog/hdft.cxx
++++ b/svx/source/dialog/hdft.cxx
+@@ -355,6 +355,8 @@ void SvxHFPage::Reset( const SfxItemSet* rSet )
+ 
+     // Evaluate header-/footer- attributes
+     const SvxSetItem* pSetItem = nullptr;
++    // HST Office: no spacing and height known for the header/footer: show the defaults
++    bool bHstDefaultSpacing = false;
+ 
+     if ( SfxItemState::SET == rSet->GetItemState( GetWhich(m_nId), false,
+                                             reinterpret_cast<const SfxPoolItem**>(&pSetItem) ) )
+@@ -400,9 +402,31 @@ void SvxHFPage::Reset( const SfxItemSet* rSet )
+             m_xCntSharedBox->set_active(rShared.GetValue());
+         }
+         else
++        {
++            // HST Office: a header or footer that is off keeps its spacing and height in the set (a new
++            // HST Sheets workbook: footer off, 0.25 cm). Show them, so switching it on here starts from
++            // them, not from 0.00 cm; a set without them gets the defaults below.
++            const SvxSizeItem& rSize = rHeaderSet.Get( GetWhich( SID_ATTR_PAGE_SIZE ) );
++            const SvxULSpaceItem& rUL = rHeaderSet.Get( GetWhich( SID_ATTR_ULSPACE ) );
++            const tools::Long nDist = m_nId == SID_ATTR_PAGE_HEADERSET ? rUL.GetLower() : rUL.GetUpper();
++            const tools::Long nHeight = rSize.GetSize().Height() - nDist;
++            if ( nDist > 0 && nHeight > 0 )
++            {
++                SetMetricValue( *m_xDistEdit, nDist, eUnit );
++                SetMetricValue( *m_xHeightEdit, nHeight, eUnit );
++            }
++            else
++                bHstDefaultSpacing = true;
++            const SvxLRSpaceItem& rLR = rHeaderSet.Get( GetWhich( SID_ATTR_LRSPACE ) );
++            SetMetricValue(*m_xLMEdit, rLR.ResolveLeft(), eUnit);
++            SetMetricValue(*m_xRMEdit, rLR.ResolveRight({}), eUnit);
+             pSetItem = nullptr;
++        }
+     }
+     else
++        bHstDefaultSpacing = true;
++
++    if ( bHstDefaultSpacing )
+     {
+         // defaults for distance and height
+         tools::Long nDefaultDist = m_bIsCalc ? DEF_DIST_CALC : DEF_DIST_WRITER;

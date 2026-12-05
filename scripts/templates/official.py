@@ -12,6 +12,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import PurePosixPath
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
+from . import bhxh_print
 from .odf import EXT, MIME, NS, epoch, q
 
 GENERATOR = "HST Office template generator"
@@ -136,6 +137,7 @@ def normalize(raw_path, target, entry, codes):
         parts["settings.xml"] = _settings(parts["settings.xml"])
     for name in ("styles.xml", "content.xml"):
         parts[name] = _vietnamese(parts[name])
+    parts["styles.xml"], parts["content.xml"] = bhxh_print.fix(entry["id"], parts["styles.xml"], parts["content.xml"])
     if entry["module"] == "sheets":
         parts["content.xml"] = _unused_names(parts["content.xml"])
     else:
@@ -225,6 +227,7 @@ def check_official_archive(path, entry):
             items = {e.get(q("config:name")) for e in trees["settings.xml"].iter(q("config:config-item"))}
             _require(not items & PRINTER_ITEMS, "printer of the converting machine kept")
         _check_vietnamese(trees["styles.xml"], trees["content.xml"], entry["module"])
+        bhxh_print.check(entry["id"], trees["styles.xml"], trees["content.xml"])
         if entry["module"] == "sheets":
             _check_sheet_page_styles(trees["styles.xml"], trees["content.xml"])
         else:

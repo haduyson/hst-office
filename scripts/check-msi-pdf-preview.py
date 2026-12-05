@@ -4,6 +4,7 @@
 """Check the Windows MSI's registration of the HST PDF preview handler and thumbnail provider.
 
     check-msi-pdf-preview.py --msi FILE
+    check-msi-pdf-preview.py            (Quality CI: no MSI is built there; prints SKIP and exits 0)
 
 hstpdfpreview.dll (Explorer preview pane and thumbnails of PDF files, rendered with the office's own
 pdfiumlo.dll) must be installed next to the other Explorer extensions and registered without taking
@@ -13,7 +14,8 @@ anything from another PDF program:
 - SystemFileAssociations\\.pdf\\ShellEx, the shell's lowest-priority slot, each value in its own
   component whose condition installs it only when AppSearch found the slot empty or already ours;
 - nothing under .pdf\\ShellEx or any other ProgID.
-Needs msiinfo (msitools), or msilib on Windows Python <= 3.12."""
+Needs msiinfo (msitools), or msilib on Windows Python <= 3.12. Everything checked here exists only in a built MSI:
+windows-smoke.yml runs it with --msi on every installer it tests; a --msi that is not a file still fails."""
 import argparse
 import importlib.util
 from pathlib import Path
@@ -119,8 +121,12 @@ def msi_errors(tables):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--msi", type=Path, required=True, help="built MSI")
+    parser.add_argument("--msi", type=Path, help="built MSI (without it nothing is checked: SKIP)")
     args = parser.parse_args(argv)
+    if args.msi is None:
+        print("SKIP: PDF preview registration needs a built MSI (--msi FILE); none is given here. "
+              "windows-smoke.yml checks every installer it builds.")
+        return 0
     try:
         if not args.msi.is_file():
             raise RuntimeError(f"{args.msi} is not a file")

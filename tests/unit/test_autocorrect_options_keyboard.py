@@ -150,9 +150,14 @@ class AutoCorrectOptionsKeyboardTest(unittest.TestCase):
         self.assertIn("alt shift f10", last.find(f"prop[@{oor}name='Words']/value").text)
 
     def test_shortcut_lists_name_the_key(self):
-        self.assertIn("Alt</kbd>+<kbd>Shift</kbd>+<kbd>F10</kbd>", read(os.path.join(EXT, "help", "phim-tat.html")))
+        help_page = read(os.path.join(EXT, "help", "phim-tat.html"))
+        self.assertIn("Alt</kbd>+<kbd>Shift</kbd>+<kbd>F10</kbd>", help_page)
+        # macOS: Option+Shift+F10; F10 is the mute key of a MacBook unless fn is held
+        mac = help_page.split("<caption>Các phím khác trên macOS</caption>", 1)[1].split("</table>", 1)[0]
+        self.assertIn("<kbd>fn</kbd>+<kbd>⌥ Option</kbd>+<kbd>Shift</kbd>+<kbd>F10</kbd>", mac)
         doc = read(os.path.join(ROOT, "docs", "SHORTCUTS-MSOFFICE.md"))
         self.assertIn("| Alt+Shift+F10 |", doc)
+        self.assertIn("MacBook: fn+Option+Shift+F10", doc)
         self.assertIn("hst-autocorrect-options-keyboard.patch", doc)
 
 
