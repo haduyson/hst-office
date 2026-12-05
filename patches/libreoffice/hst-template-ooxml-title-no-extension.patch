@@ -1,0 +1,122 @@
+HST Office: a DOTX, XLTX or POTX template is listed without its extension ("Name", not "Name.dotx"), as an ODF
+template, on the New page, in the Templates dialog and on the Start Center.
+The templates service passed the file name to getTitleFromURL, which kept it when the document properties could not
+be read (OOXML) instead of cutting the extension. A template already listed with its extension is renamed at the next
+update of the template folders.
+- sfx2 doctemplates.cxx: getTitleFromURL starts from an empty title. The entries of a group are told apart by title,
+  so in one folder the second of "Name.ott" and "Name.dotx" keeps its file name instead of hiding the first.
+
+License: these upstream files remain under their original license (MPL-2.0); the test is HST's own
+(LicenseRef-HST-Proprietary).
+Test: CppunitTest_sfx2_hst_backstage_templates (testOoxmlTemplateIsListedWithoutExtension).
+---
+diff --git a/sfx2/qa/cppunit/hstbackstagetemplates.cxx b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
+index 7d5f560..fc8ad5d 100644
+--- a/sfx2/qa/cppunit/hstbackstagetemplates.cxx
++++ b/sfx2/qa/cppunit/hstbackstagetemplates.cxx
+@@ -234,6 +234,51 @@ CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testSavedTemplateIsListed)
+     }
+     CPPUNIT_ASSERT_MESSAGE(aListed.toUtf8().getStr(), std::any_of(aAfter.begin(), aAfter.end(), isOurs));
+ }
++
++CPPUNIT_TEST_FIXTURE(HstBackstageTemplatesTest, testOoxmlTemplateIsListedWithoutExtension)
++{
++    // a DOTX template is named as an ODF one, without its extension ("Name", not "Name.dotx"),
++    // on the New page and in the Templates dialog; an ODF and a DOTX template of the same name
++    // in one folder are both listed
++    const OUString aFolder = GetUserTemplateFolder();
++    CPPUNIT_ASSERT(!aFolder.isEmpty());
++    loadFromURL(u"private:factory/swriter"_ustr);
++    uno::Reference<frame::XStorable> xStorable(mxComponent, uno::UNO_QUERY_THROW);
++    const struct
++    {
++        OUString aFile, aFilter;
++    } aFiles[] = {
++        { u"hst-mau-dotx.dotx"_ustr, u"MS Word 2007 XML Template"_ustr },
++        { u"hst-mau-trung.dotx"_ustr, u"MS Word 2007 XML Template"_ustr },
++        { u"hst-mau-trung.ott"_ustr, u"writer8_template"_ustr },
++    };
++    for (const auto& rFile : aFiles)
++        xStorable->storeToURL(aFolder + "/" + rFile.aFile,
++                              { comphelper::makePropertyValue(u"FilterName"_ustr, rFile.aFilter) });
++
++    const std::vector<BackstageTemplate> aList = GetTemplateList(BackstageApp::Writer);
++    for (const auto& rFile : aFiles)
++        osl::File::remove(aFolder + "/" + rFile.aFile);
++
++    const auto titleOf = [&aList](const OUString& rFile) {
++        for (const BackstageTemplate& r : aList)
++            if (r.aTarget.endsWith(Concat2View("/" + rFile)))
++            {
++                CPPUNIT_ASSERT_EQUAL(GetMyTemplatesGroupName(), r.aGroup);
++                return r.aTitle;
++            }
++        CPPUNIT_FAIL(OUString("not listed: " + rFile).toUtf8().getStr());
++        return OUString();
++    };
++    CPPUNIT_ASSERT_EQUAL(u"hst-mau-dotx"_ustr, titleOf(u"hst-mau-dotx.dotx"_ustr));
++    // the two of the same name: one is "hst-mau-trung", the other keeps its file name
++    const OUString aDotx = titleOf(u"hst-mau-trung.dotx"_ustr);
++    const OUString aOtt = titleOf(u"hst-mau-trung.ott"_ustr);
++    CPPUNIT_ASSERT(aDotx != aOtt);
++    CPPUNIT_ASSERT(aDotx == "hst-mau-trung" || aOtt == "hst-mau-trung");
++    CPPUNIT_ASSERT(aDotx == "hst-mau-trung" || aDotx == "hst-mau-trung.dotx");
++    CPPUNIT_ASSERT(aOtt == "hst-mau-trung" || aOtt == "hst-mau-trung.ott");
++}
+ }
+ 
+ CPPUNIT_PLUGIN_IMPLEMENT();
+diff --git a/sfx2/source/doc/doctemplates.cxx b/sfx2/source/doc/doctemplates.cxx
+index ae06d2a..3f1929d 100644
+--- a/sfx2/source/doc/doctemplates.cxx
++++ b/sfx2/source/doc/doctemplates.cxx
+@@ -23,6 +23,7 @@
+ #include <rtl/uri.hxx>
+ #include <rtl/ustring.hxx>
+ #include <sal/log.hxx>
++#include <set>
+ #include <utility>
+ #include <vcl/svapp.hxx>
+ #include <vcl/wrkwin.hxx>
+@@ -652,6 +653,11 @@ bool SfxDocTplService::setTitleForURL( const OUString& rURL, const OUString& aTi
+ void SfxDocTplService::getTitleFromURL( const OUString& rURL, OUString& aTitle, OUString& aType, bool& bDocHasTitle )
+ {
+     bDocHasTitle = false;
++    // HST Office: the title is the document's own or the file name without its extension. A caller
++    // passed the file name in aTitle; a template whose properties cannot be read here (the OOXML
++    // templates .dotx/.xltx/.potx) kept it, extension and all, and was listed as "Name.dotx"
++    // where an ODF template of the same name was listed as "Name"
++    aTitle.clear();
+ 
+     if (m_xDocProps.is())
+     {
+@@ -2290,19 +2296,27 @@ void SfxDocTplService::addFsysGroup( GroupList_Impl& rList,
+     uno::Reference< XContentAccess > xContentAccess( xResultSet, UNO_QUERY );
+     uno::Reference< XRow > xRow( xResultSet, UNO_QUERY );
+ 
++    // HST Office: the entries of a group are told apart by title. Without the extension "Name.ott"
++    // and "Name.dotx" in one folder would get the same title and one of them would not be listed:
++    // the second keeps its file name
++    std::set< OUString > aFolderTitles;
+     try
+     {
+         while ( xResultSet->next() )
+         {
+-            OUString aChildTitle( xRow->getString( 1 ) );
++            const OUString aFileName( xRow->getString( 1 ) );
+             const OUString aTargetURL {xContentAccess->queryContentIdentifierString()};
+             OUString aType;
+ 
+-            if ( aChildTitle == "sfx.tlx" || aChildTitle == "groupuinames.xml" )
++            if ( aFileName == "sfx.tlx" || aFileName == "groupuinames.xml" )
+                 continue;
+ 
++            OUString aChildTitle;
+             bool bDocHasTitle = false;
+             getTitleFromURL( aTargetURL, aChildTitle, aType, bDocHasTitle );
++            if ( !bDocHasTitle && aFolderTitles.count( aChildTitle ) )
++                aChildTitle = aFileName;
++            aFolderTitles.insert( aChildTitle );
+ 
+             pGroup->addEntry( aChildTitle, aTargetURL, aType, OUString() );
+         }
