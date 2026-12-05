@@ -1,49 +1,478 @@
-HST Office: a print job no longer renegotiates the job setup with the driver for every page.
+HST Office: a print job no longer renegotiates the job setup with the driver for every page; pages are matched to the paper sizes of Microsoft Word.
 
-Printer::SetPaperSizeUser decided "the paper changes" by comparing the paper of the job setup (1/100 mm,
-as the driver reports it) with the requested size after a round trip through device pixels. For A4 at
-600 dpi that is 21000 x 29700 against 21002 x 29701, so the answer was always "changed" (A3 and A5 too;
-Letter and Legal survive the round trip); a landscape job setup keeps the portrait measures of its paper
-and never compared equal either. PrinterController calls SetPaperSizeUser three times per page, so on
-Windows every page cost three rounds of OpenPrinter / DocumentProperties / DeviceCapabilities / CreateIC
-plus a new printer font list, and ResetDC before StartPage. With a v4 driver (Microsoft Print to PDF,
-IPP/WSD class drivers) that is about 1.7 of the 2.1 seconds a Writer page takes.
+Printer::SetPaperSizeUser decided "the paper changes" by comparing the paper of the job setup (1/100 mm, as the driver
+reports it) with the requested size after a round trip through device pixels. For A4 at 600 dpi that is 21000 x 29700
+against 21002 x 29701, so the answer was always "changed" (A3 and A5 too; Letter and Legal survive the round trip); a
+landscape job setup keeps the portrait measures of its paper and never compared equal either. PrinterController calls
+SetPaperSizeUser three times per page (modifyJobSetup, getFilteredPageFile, printFilteredPage), so on Windows every page
+of Writer, Sheets, Slides, Draw and of a PDF printed through Draw cost three rounds of OpenPrinter / DocumentProperties /
+DeviceCapabilities / CreateIC plus a new printer font list, and ResetDC before StartPage: about 1.7 of the 2.1 seconds
+a Writer page took with a v4 driver (Microsoft Print to PDF, IPP/WSD class drivers).
 
-The comparison is now made in device pixels and in the orientation of the job setup. The checks of the
-paper format and of the orientation that follow are unchanged.
+Now the requested size goes to 1/100 mm directly (no device pixels) and onto the Word paper it is, within 1.25 pt
+(vcl/inc/hst/printpaper.hxx: the Windows DMPAPER_* table that Word's "Size" list shows, e.g. A4 210 x 297 mm, Letter
+215.9 x 279.4 mm, B4 (JIS) 257 x 364 mm). It is the paper already set when the job setup's paper, in the job setup's
+orientation, is the same Word paper, or the same user size within the driver's 0.1 mm. The size handed to the driver
+when the paper does change is that Word size (a .docx A4 page is 21001 x 29700 from its twips; the job gets 21000 x
+29700). The check of the orientation the device reports stays. The check of the paper format name (#i122984#) goes:
+with the same measures the driver gives the same paper back, and the names disagree for one paper (Ledger is Tabloid
+turned; i18nutil's Envelope #14 is 5.5 in wide, Windows' 5 in), which only made a printer renegotiate every page.
 
-License: the upstream file remains under its original license (MPL-2.0).
-Test: not built yet (investigation branch); measure with a per-call trace of the Windows print APIs.
+Differences from i18nutil's PaperInfo table, which stays as it is (documents keep their page sizes; the Word table is
+only used to decide and to hand over the paper of a print job): Quarto 215 x 275 mm (i18nutil 610 x 780 pt, within
+the tolerance), Envelope #14 5 x 11.5 in (i18nutil 5.5 in), German Std Fanfold 8.5 x 12 in (i18nutil 8.5 x 13), and
+the Windows papers i18nutil does not have (Folio, Letter/Legal/Tabloid/A4/A3/A5 Extra, PRC 16K/32K and envelopes).
+
+License: the upstream file remains under its original license (MPL-2.0); the new files are HST's.
+Test: CppunitTest_vcl_hst_print_paper; tests/unit/test_print_same_paper_patch.py; a per-call trace of the Windows print
+APIs (scripts/perf/print-speed/gdi-call-tracer.py) shows one CreateIC and one ResetDC per print job.
 ---
+--- /dev/null
++++ b/vcl/CppunitTest_vcl_hst_print_paper.mk
+@@ -0,0 +1,23 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# SPDX-License-Identifier: LicenseRef-HST-Proprietary
++# Copyright (C) HASON TECH. HST Office.
++#
++# When a page asks for the paper a print job already has, with the paper sizes of Microsoft Word.
++
++$(eval $(call gb_CppunitTest_CppunitTest,vcl_hst_print_paper))
++
++$(eval $(call gb_CppunitTest_set_include,vcl_hst_print_paper,\
++	$$(INCLUDE) \
++	-I$(SRCDIR)/vcl/inc \
++))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,vcl_hst_print_paper, \
++	vcl/qa/cppunit/hst/printpaper \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,vcl_hst_print_paper, \
++	sal \
++))
++
++# vim: set noet sw=4 ts=4:
+--- a/vcl/Module_vcl.mk
++++ b/vcl/Module_vcl.mk
+@@ -250,6 +250,7 @@
+     CppunitTest_vcl_treeview \
+     CppunitTest_vcl_hst_print_panel \
+     CppunitTest_vcl_hst_altgr_same_char \
++    CppunitTest_vcl_hst_print_paper \
+     CppunitTest_vcl_font_ttf_structure_test \
+     CppunitTest_vcl_filters_test \
+     CppunitTest_vcl_mnemonic \
+--- /dev/null
++++ b/vcl/inc/hst/printpaper.hxx
+@@ -0,0 +1,169 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ * Copyright (C) HASON TECH. HST Office.
++ */
++
++#pragma once
++
++#include <sal/types.h>
++#include <tools/long.hxx>
++
++#include <iterator>
++
++// Paper sizes as Microsoft Word (and the Windows printer drivers it lists them from) gives them, and the one rule
++// that decides whether a page asks for the paper a print job already has. Printer::SetPaperSizeUser uses it for
++// every page of Writer, Sheets, Slides, Draw and PDF printing: a page on the paper already set must not make the
++// job renegotiate its setup with the driver (on Windows three rounds of DocumentProperties, DeviceCapabilities and
++// CreateIC plus a new printer font list, then ResetDC: about two seconds a page).
++namespace vcl::hst
++{
++/// A paper size in 1/100 mm, width x height as the page has it (portrait or landscape).
++struct PaperSize
++{
++    tools::Long nWidth;
++    tools::Long nHeight;
++};
++
++constexpr bool operator==(const PaperSize& rA, const PaperSize& rB)
++{
++    return rA.nWidth == rB.nWidth && rA.nHeight == rB.nHeight;
++}
++
++/// A standard paper: its Windows DMPAPER_* number (wingdi.h, also the w:code of a Word page size) and its portrait
++/// size in 1/100 mm.
++struct StandardPaper
++{
++    sal_uInt16 nDmPaper;
++    const char* pName;
++    tools::Long nWidth;
++    tools::Long nHeight;
++};
++
++namespace paperdetail
++{
++// 1/100 mm from millimetres and from inches, rounded half up (8.5 in = 21590; 3 7/8 in = 9842.5 -> 9843).
++constexpr tools::Long Mm(double fMm) { return static_cast<tools::Long>(fMm * 100.0 + 0.5); }
++constexpr tools::Long In(double fIn) { return static_cast<tools::Long>(fIn * 2540.0 + 0.5); }
++constexpr tools::Long Abs(tools::Long n) { return n < 0 ? -n : n; }
++}
++
++/// The paper sizes of Word's "Size" list, from the Windows paper table (DMPAPER_*, learn.microsoft.com "Paper
++/// Sizes"), portrait. Sizes listed twice there appear once: Note and Letter Small are Letter, 11x17 and Ledger
++/// (17 x 11) are Tabloid, A4 Small is A4, German Legal Fanfold is Folio, Envelope B4/B5/B6 are ISO B4/B5/B6, PRC
++/// Envelope #5/#9/#10 are DL/C4/C3; transverse and rotated papers are the same papers turned.
++constexpr StandardPaper aWordPapers[] = {
++    { 1, "Letter", paperdetail::In(8.5), paperdetail::In(11) },
++    { 3, "Tabloid", paperdetail::In(11), paperdetail::In(17) },
++    { 5, "Legal", paperdetail::In(8.5), paperdetail::In(14) },
++    { 6, "Statement", paperdetail::In(5.5), paperdetail::In(8.5) },
++    { 7, "Executive", paperdetail::In(7.25), paperdetail::In(10.5) },
++    { 8, "A3", paperdetail::Mm(297), paperdetail::Mm(420) },
++    { 9, "A4", paperdetail::Mm(210), paperdetail::Mm(297) },
++    { 11, "A5", paperdetail::Mm(148), paperdetail::Mm(210) },
++    { 12, "B4 (JIS)", paperdetail::Mm(257), paperdetail::Mm(364) },
++    { 13, "B5 (JIS)", paperdetail::Mm(182), paperdetail::Mm(257) },
++    { 14, "Folio", paperdetail::In(8.5), paperdetail::In(13) },
++    { 15, "Quarto", paperdetail::Mm(215), paperdetail::Mm(275) },
++    { 16, "10x14", paperdetail::In(10), paperdetail::In(14) },
++    { 19, "Envelope #9", paperdetail::In(3.875), paperdetail::In(8.875) },
++    { 20, "Envelope #10", paperdetail::In(4.125), paperdetail::In(9.5) },
++    { 21, "Envelope #11", paperdetail::In(4.5), paperdetail::In(10.375) },
++    { 22, "Envelope #12", paperdetail::In(4.75), paperdetail::In(11) },
++    { 23, "Envelope #14", paperdetail::In(5), paperdetail::In(11.5) },
++    { 24, "C size sheet", paperdetail::In(17), paperdetail::In(22) },
++    { 25, "D size sheet", paperdetail::In(22), paperdetail::In(34) },
++    { 26, "E size sheet", paperdetail::In(34), paperdetail::In(44) },
++    { 27, "Envelope DL", paperdetail::Mm(110), paperdetail::Mm(220) },
++    { 28, "Envelope C5", paperdetail::Mm(162), paperdetail::Mm(229) },
++    { 29, "Envelope C3", paperdetail::Mm(324), paperdetail::Mm(458) },
++    { 30, "Envelope C4", paperdetail::Mm(229), paperdetail::Mm(324) },
++    { 31, "Envelope C6", paperdetail::Mm(114), paperdetail::Mm(162) },
++    { 32, "Envelope C65", paperdetail::Mm(114), paperdetail::Mm(229) },
++    { 34, "B5 (ISO)", paperdetail::Mm(176), paperdetail::Mm(250) },
++    { 35, "B6 (ISO)", paperdetail::Mm(125), paperdetail::Mm(176) },
++    { 36, "Envelope Italy", paperdetail::Mm(110), paperdetail::Mm(230) },
++    { 37, "Envelope Monarch", paperdetail::In(3.875), paperdetail::In(7.5) },
++    { 38, "Envelope 6 3/4", paperdetail::In(3.625), paperdetail::In(6.5) },
++    { 39, "US Std Fanfold", paperdetail::In(11), paperdetail::In(14.875) },
++    { 40, "German Std Fanfold", paperdetail::In(8.5), paperdetail::In(12) },
++    { 42, "B4 (ISO)", paperdetail::Mm(250), paperdetail::Mm(353) },
++    { 43, "Japanese Postcard", paperdetail::Mm(100), paperdetail::Mm(148) },
++    { 44, "9x11", paperdetail::In(9), paperdetail::In(11) },
++    { 45, "10x11", paperdetail::In(10), paperdetail::In(11) },
++    { 46, "15x11", paperdetail::In(11), paperdetail::In(15) },
++    { 47, "Envelope Invite", paperdetail::Mm(220), paperdetail::Mm(220) },
++    { 50, "Letter Extra", paperdetail::In(9.5), paperdetail::In(12) },
++    { 51, "Legal Extra", paperdetail::In(9.5), paperdetail::In(15) },
++    { 52, "Tabloid Extra", paperdetail::In(11.69), paperdetail::In(18) },
++    { 53, "A4 Extra", paperdetail::In(9.27), paperdetail::In(12.69) },
++    { 57, "SuperA/A4", paperdetail::Mm(227), paperdetail::Mm(356) },
++    { 58, "SuperB/A3", paperdetail::Mm(305), paperdetail::Mm(487) },
++    { 59, "Letter Plus", paperdetail::In(8.5), paperdetail::In(12.69) },
++    { 60, "A4 Plus", paperdetail::Mm(210), paperdetail::Mm(330) },
++    { 63, "A3 Extra", paperdetail::Mm(322), paperdetail::Mm(445) },
++    { 64, "A5 Extra", paperdetail::Mm(174), paperdetail::Mm(235) },
++    { 65, "B5 (ISO) Extra", paperdetail::Mm(201), paperdetail::Mm(276) },
++    { 66, "A2", paperdetail::Mm(420), paperdetail::Mm(594) },
++    { 69, "Japanese Double Postcard", paperdetail::Mm(148), paperdetail::Mm(200) },
++    { 70, "A6", paperdetail::Mm(105), paperdetail::Mm(148) },
++    { 88, "B6 (JIS)", paperdetail::Mm(128), paperdetail::Mm(182) },
++    { 90, "12x11", paperdetail::In(11), paperdetail::In(12) },
++    { 93, "PRC 16K", paperdetail::Mm(146), paperdetail::Mm(215) },
++    { 94, "PRC 32K", paperdetail::Mm(97), paperdetail::Mm(151) },
++    { 96, "PRC Envelope #1", paperdetail::Mm(102), paperdetail::Mm(165) },
++    { 97, "PRC Envelope #2", paperdetail::Mm(102), paperdetail::Mm(176) },
++    { 99, "PRC Envelope #4", paperdetail::Mm(110), paperdetail::Mm(208) },
++    { 101, "PRC Envelope #6", paperdetail::Mm(120), paperdetail::Mm(230) },
++    { 102, "PRC Envelope #7", paperdetail::Mm(160), paperdetail::Mm(230) },
++    { 103, "PRC Envelope #8", paperdetail::Mm(120), paperdetail::Mm(309) },
++};
++
++/// How far a size may be from a standard paper and still be that paper: 1.25 pt, as i18nutil's PaperInfo allows.
++/// Covers a document's page stored in twips (A4 = 11906 x 16838 twips = 21001 x 29700), a printer that reports A4
++/// in points (595 x 842 pt = 20990 x 29704) and the Windows driver's 0.1 mm. Two papers of the table are never
++/// this close to each other.
++constexpr tools::Long StandardPaperTolerance = 44;
++
++/// How far two sizes outside the table may differ and still be the same paper: the 0.1 mm of the Windows DEVMODE
++/// (dmPaperWidth / dmPaperLength), which is all a driver keeps of a user size.
++constexpr tools::Long UserPaperTolerance = 10;
++
++/// The standard paper (in rSize's orientation) rSize is, or rSize itself when it is none of them.
++constexpr PaperSize ToStandardPaper(const PaperSize& rSize)
++{
++    for (const StandardPaper& rPaper : aWordPapers)
++    {
++        if (paperdetail::Abs(rSize.nWidth - rPaper.nWidth) <= StandardPaperTolerance
++            && paperdetail::Abs(rSize.nHeight - rPaper.nHeight) <= StandardPaperTolerance)
++            return { rPaper.nWidth, rPaper.nHeight };
++        if (paperdetail::Abs(rSize.nWidth - rPaper.nHeight) <= StandardPaperTolerance
++            && paperdetail::Abs(rSize.nHeight - rPaper.nWidth) <= StandardPaperTolerance)
++            return { rPaper.nHeight, rPaper.nWidth };
++    }
++    return rSize;
++}
++
++/// The paper a job setup prints on, in the page's terms. A landscape job setup keeps the portrait measures of its
++/// paper (the Windows driver reports DC_PAPERSIZE portrait), so landscape puts the long side across; a portrait one
++/// is as it is stored (a display printer or a user size can be stored wider than high).
++constexpr PaperSize JobSetupPaper(tools::Long nPaperWidth, tools::Long nPaperHeight, bool bLandscape)
++{
++    if (bLandscape && nPaperWidth < nPaperHeight)
++        return { nPaperHeight, nPaperWidth };
++    return { nPaperWidth, nPaperHeight };
++}
++
++/// True if a page of rRequested (1/100 mm, as the page has it) prints on the paper rCurrent already set: both are
++/// the same standard paper in the same orientation, or two user sizes within the driver's 0.1 mm. Never a matter
++/// of device pixels: A4 at 600 dpi is 4961 pixels, 21002 when converted back.
++constexpr bool IsSamePaper(const PaperSize& rRequested, const PaperSize& rCurrent)
++{
++    const PaperSize aRequested = ToStandardPaper(rRequested);
++    const PaperSize aCurrent = ToStandardPaper(rCurrent);
++    return paperdetail::Abs(aRequested.nWidth - aCurrent.nWidth) <= UserPaperTolerance
++           && paperdetail::Abs(aRequested.nHeight - aCurrent.nHeight) <= UserPaperTolerance;
++}
++}
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+--- /dev/null
++++ b/vcl/qa/cppunit/hst/printpaper.cxx
+@@ -0,0 +1,166 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ * Copyright (C) HASON TECH. HST Office.
++ */
++
++#include <cppunit/TestAssert.h>
++#include <cppunit/TestFixture.h>
++#include <cppunit/extensions/HelperMacros.h>
++#include <cppunit/plugin/TestPlugIn.h>
++
++#include <hst/printpaper.hxx>
++
++#include <string_view>
++
++namespace
++{
++using vcl::hst::aWordPapers;
++using vcl::hst::IsSamePaper;
++using vcl::hst::JobSetupPaper;
++using vcl::hst::PaperSize;
++using vcl::hst::StandardPaper;
++using vcl::hst::ToStandardPaper;
++
++const StandardPaper& Paper(sal_uInt16 nDmPaper)
++{
++    for (const StandardPaper& rPaper : aWordPapers)
++        if (rPaper.nDmPaper == nDmPaper)
++            return rPaper;
++    CPPUNIT_FAIL("DMPAPER number not in the table");
++    return aWordPapers[0];
++}
++
++/// When a page asks for the paper a print job already has (vcl::hst::IsSamePaper, used by
++/// Printer::SetPaperSizeUser), and the Word paper sizes it is decided with.
++class HstPrintPaperTest : public CppUnit::TestFixture
++{
++public:
++    void testWordSizes()
++    {
++        // The sizes Word lists, in 1/100 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(21000), Paper(9).nWidth); // A4 210 x 297 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(29700), Paper(9).nHeight);
++        CPPUNIT_ASSERT_EQUAL(tools::Long(29700), Paper(8).nWidth); // A3 297 x 420 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(42000), Paper(8).nHeight);
++        CPPUNIT_ASSERT_EQUAL(tools::Long(14800), Paper(11).nWidth); // A5 148 x 210 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(21000), Paper(11).nHeight);
++        CPPUNIT_ASSERT_EQUAL(tools::Long(21590), Paper(1).nWidth); // Letter 8.5 x 11 in = 215.9 x 279.4 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(27940), Paper(1).nHeight);
++        CPPUNIT_ASSERT_EQUAL(tools::Long(35560), Paper(5).nHeight); // Legal 8.5 x 14 in = 355.6 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(18415), Paper(7).nWidth); // Executive 7.25 x 10.5 in
++        CPPUNIT_ASSERT_EQUAL(tools::Long(26670), Paper(7).nHeight);
++        CPPUNIT_ASSERT_EQUAL(tools::Long(43180), Paper(3).nHeight); // Tabloid / Ledger / 11x17
++        CPPUNIT_ASSERT_EQUAL(tools::Long(25700), Paper(12).nWidth); // B4 (JIS) 257 x 364 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(36400), Paper(12).nHeight);
++        CPPUNIT_ASSERT_EQUAL(tools::Long(18200), Paper(13).nWidth); // B5 (JIS) 182 x 257 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(25000), Paper(42).nWidth); // B4 (ISO) 250 x 353 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(35300), Paper(42).nHeight);
++        CPPUNIT_ASSERT_EQUAL(tools::Long(17600), Paper(34).nWidth); // B5 (ISO) 176 x 250 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(33020), Paper(14).nHeight); // Folio 8.5 x 13 in
++        CPPUNIT_ASSERT_EQUAL(tools::Long(21500), Paper(15).nWidth); // Quarto 215 x 275 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(9843), Paper(19).nWidth); // Envelope #9 3 7/8 in
++        CPPUNIT_ASSERT_EQUAL(tools::Long(11000), Paper(27).nWidth); // Envelope DL 110 x 220 mm
++        CPPUNIT_ASSERT_EQUAL(tools::Long(22000), Paper(27).nHeight);
++    }
++
++    void testTablePapersAreDistinct()
++    {
++        // No two papers of the table fall within each other's tolerance (either orientation), and each is portrait.
++        for (const StandardPaper& rPaper : aWordPapers)
++        {
++            CPPUNIT_ASSERT_MESSAGE(rPaper.pName, rPaper.nWidth <= rPaper.nHeight);
++            const PaperSize aPortrait{ rPaper.nWidth, rPaper.nHeight };
++            CPPUNIT_ASSERT_MESSAGE(rPaper.pName, ToStandardPaper(aPortrait) == aPortrait);
++            for (const StandardPaper& rOther : aWordPapers)
++            {
++                if (&rOther == &rPaper)
++                    continue;
++                CPPUNIT_ASSERT_MESSAGE(rPaper.pName, std::string_view(rPaper.pName) != rOther.pName);
++                CPPUNIT_ASSERT_MESSAGE(rPaper.pName, !IsSamePaper(aPortrait, { rOther.nWidth, rOther.nHeight }));
++                CPPUNIT_ASSERT_MESSAGE(rPaper.pName, !IsSamePaper(aPortrait, { rOther.nHeight, rOther.nWidth }));
++            }
++        }
++    }
++
++    void testA4AfterDevicePixels()
++    {
++        // The bug: A4 at 600 dpi is 4961 x 7016 pixels, 21002 x 29701 back in 1/100 mm; the driver has 21000 x 29700.
++        CPPUNIT_ASSERT(IsSamePaper({ 21002, 29701 }, JobSetupPaper(21000, 29700, false)));
++        // 300 dpi: 2480 x 3508 pixels = 20997 x 29701
++        CPPUNIT_ASSERT(IsSamePaper({ 20997, 29701 }, JobSetupPaper(21000, 29700, false)));
++        // A3 and A5 at 600 dpi
++        CPPUNIT_ASSERT(IsSamePaper({ 29701, 42001 }, JobSetupPaper(29700, 42000, false)));
++        CPPUNIT_ASSERT(IsSamePaper({ 14799, 21002 }, JobSetupPaper(14800, 21000, false)));
++        // A page stored in twips (Writer, .docx): 11906 x 16838 twips = 21001 x 29700
++        CPPUNIT_ASSERT(IsSamePaper({ 21001, 29700 }, JobSetupPaper(21000, 29700, false)));
++        // A printer that reports A4 in points: 595 x 842 pt
++        CPPUNIT_ASSERT(IsSamePaper({ 21000, 29700 }, JobSetupPaper(20990, 29704, false)));
++        CPPUNIT_ASSERT((ToStandardPaper({ 21002, 29701 }) == PaperSize{ 21000, 29700 }));
++    }
++
++    void testLetterAndLegal()
++    {
++        CPPUNIT_ASSERT(IsSamePaper({ 21590, 27940 }, JobSetupPaper(21590, 27940, false)));
++        CPPUNIT_ASSERT(IsSamePaper({ 21590, 35560 }, JobSetupPaper(21590, 35560, false)));
++        // Letter is not A4, Legal is not Folio
++        CPPUNIT_ASSERT(!IsSamePaper({ 21590, 27940 }, JobSetupPaper(21000, 29700, false)));
++        CPPUNIT_ASSERT(!IsSamePaper({ 21590, 35560 }, JobSetupPaper(21590, 33020, false)));
++    }
++
++    void testLandscape()
++    {
++        // A landscape job setup keeps the portrait measures of its paper: a landscape A4 page is on it ...
++        CPPUNIT_ASSERT(IsSamePaper({ 29701, 21002 }, JobSetupPaper(21000, 29700, true)));
++        CPPUNIT_ASSERT(IsSamePaper({ 42000, 29700 }, JobSetupPaper(29700, 42000, true)));
++        // ... a portrait A4 page is not, nor a landscape page on a portrait setup.
++        CPPUNIT_ASSERT(!IsSamePaper({ 21000, 29700 }, JobSetupPaper(21000, 29700, true)));
++        CPPUNIT_ASSERT(!IsSamePaper({ 29700, 21000 }, JobSetupPaper(21000, 29700, false)));
++        // A setup stored wider than high stays so (a display printer, Ledger, a user size)
++        CPPUNIT_ASSERT(IsSamePaper({ 43180, 27940 }, JobSetupPaper(43180, 27940, false)));
++        CPPUNIT_ASSERT(IsSamePaper({ 43180, 27940 }, JobSetupPaper(43180, 27940, true)));
++        CPPUNIT_ASSERT(IsSamePaper({ 29700, 21000 }, JobSetupPaper(29700, 21000, false)));
++    }
++
++    void testMixedPapersStayDifferent()
++    {
++        // A document mixing A4 portrait, A4 landscape, Letter, A3 and Legal changes paper at every switch.
++        const PaperSize aPages[] = { { 21000, 29700 }, { 29700, 21000 }, { 21590, 27940 },
++                                     { 29700, 42000 }, { 21590, 35560 } };
++        for (const PaperSize& rPage : aPages)
++            for (const PaperSize& rOther : aPages)
++                CPPUNIT_ASSERT_EQUAL(&rPage == &rOther, IsSamePaper(rPage, rOther));
++    }
++
++    void testUserSizes()
++    {
++        // Outside the table: the same within the driver's 0.1 mm (DEVMODE dmPaperWidth / dmPaperLength) ...
++        CPPUNIT_ASSERT(IsSamePaper({ 20005, 25009 }, JobSetupPaper(20000, 25000, false)));
++        CPPUNIT_ASSERT(IsSamePaper({ 12345, 17777 }, JobSetupPaper(12340, 17770, false)));
++        // ... a different paper beyond it
++        CPPUNIT_ASSERT(!IsSamePaper({ 20020, 25000 }, JobSetupPaper(20000, 25000, false)));
++        CPPUNIT_ASSERT(!IsSamePaper({ 20000, 25100 }, JobSetupPaper(20000, 25000, false)));
++        // A size just outside the A4 tolerance is not A4
++        CPPUNIT_ASSERT(!IsSamePaper({ 21045, 29700 }, JobSetupPaper(21000, 29700, false)));
++        CPPUNIT_ASSERT((ToStandardPaper({ 21045, 29700 }) == PaperSize{ 21045, 29700 }));
++        // A slide (Slides 16:9, 28 x 15.75 cm) is a user size
++        CPPUNIT_ASSERT((ToStandardPaper({ 28000, 15750 }) == PaperSize{ 28000, 15750 }));
++    }
++
++    CPPUNIT_TEST_SUITE(HstPrintPaperTest);
++    CPPUNIT_TEST(testWordSizes);
++    CPPUNIT_TEST(testTablePapersAreDistinct);
++    CPPUNIT_TEST(testA4AfterDevicePixels);
++    CPPUNIT_TEST(testLetterAndLegal);
++    CPPUNIT_TEST(testLandscape);
++    CPPUNIT_TEST(testMixedPapersStayDifferent);
++    CPPUNIT_TEST(testUserSizes);
++    CPPUNIT_TEST_SUITE_END();
++};
++
++CPPUNIT_TEST_SUITE_REGISTRATION(HstPrintPaperTest);
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
 --- a/vcl/source/gdi/print.cxx
 +++ b/vcl/source/gdi/print.cxx
-@@ -1310,8 +1310,18 @@
+@@ -38,6 +38,7 @@
  
-     const Size aPixSize = LogicToPixel( rSize );
-     const Size aPageSize = PixelToLogic(aPixSize, MapMode(MapUnit::Map100thMM));
+ #include <jobset.h>
+ #include <print.h>
++#include <hst/printpaper.hxx>
+ #include <CoordinateMapper.hxx>
+ #include <ImplOutDevData.hxx>
+ #include <font/PhysicalFontCollection.hxx>
+@@ -1308,31 +1309,36 @@
+     if ( mbInPrintPage )
+         return false;
+ 
+-    const Size aPixSize = LogicToPixel( rSize );
+-    const Size aPageSize = PixelToLogic(aPixSize, MapMode(MapUnit::Map100thMM));
 -    bool bNeedToChange(maJobSetup.ImplGetConstData().GetPaperWidth() != aPageSize.Width() ||
 -        maJobSetup.ImplGetConstData().GetPaperHeight() != aPageSize.Height());
-+    // HST: aPageSize went through device pixels, so for the paper the job setup already has it is off by
-+    // the rounding of one pixel (A4 at 600 dpi: 21000 -> 4961 px -> 21002), and a landscape job setup
-+    // keeps the portrait measures of its paper. Both are the paper already set: compare in pixels and
-+    // in the orientation of the job setup. Otherwise every page of a print job asks the driver for the
-+    // same job setup again (three times a page) and resets the printer DC.
-+    const ImplJobSetup& rCurSetup = maJobSetup.ImplGetConstData();
-+    const bool bSetupLandscape = rCurSetup.GetOrientation() == Orientation::Landscape;
-+    Size aSetupPixSize = LogicToPixel(Size(rCurSetup.GetPaperWidth(), rCurSetup.GetPaperHeight()),
-+                                      MapMode(MapUnit::Map100thMM));
-+    if (bSetupLandscape)
-+        aSetupPixSize = Size(aSetupPixSize.Height(), aSetupPixSize.Width());
-+    bool bNeedToChange(aSetupPixSize != aPixSize);
- 
-     if(!bNeedToChange)
-     {
-@@ -1320,7 +1330,7 @@
-         // and will replace maJobSetup.ImplGetConstData()->GetPaperFormat(). This leads to
-         // unnecessary JobSetups, e.g. when printing a multi-page fax, but also with
-         // normal print
+-
+-    if(!bNeedToChange)
+-    {
+-        // #i122984# only need to change when Paper is different from PAPER_USER and
+-        // the mapped Paper which will created below in the call to ImplFindPaperFormatForUserSize
+-        // and will replace maJobSetup.ImplGetConstData()->GetPaperFormat(). This leads to
+-        // unnecessary JobSetups, e.g. when printing a multi-page fax, but also with
+-        // normal print
 -        const Paper aPaper = ImplGetPaperFormat(aPageSize.Width(), aPageSize.Height());
-+        const Paper aPaper = ImplGetPaperFormat(aPageSize.Width(), aPageSize.Height(), bSetupLandscape);
+-
+-        bNeedToChange = maJobSetup.ImplGetConstData().GetPaperFormat() != PAPER_USER &&
+-            maJobSetup.ImplGetConstData().GetPaperFormat() != aPaper;
+-
+-        if (!bNeedToChange)
+-        {
+-            Size aPaperSize = GetPaperSizePixel();
+-            bNeedToChange = (aPageSize.Width() < aPageSize.Height()
+-                             && aPaperSize.Width() > aPaperSize.Height())
+-                            || (aPageSize.Width() > aPageSize.Height()
+-                                && aPaperSize.Width() < aPaperSize.Height());
+-        }
++    // HST: the page's size in 1/100 mm without a round trip through device pixels, on the Word paper it is if it
++    // is one (vcl/inc/hst/printpaper.hxx). The round trip made A4 at 600 dpi 21002 x 29701 against the driver's
++    // 21000 x 29700, and a landscape job setup keeps the portrait measures of its paper, so every page of A4, A3,
++    // A5 or landscape asked for "new" paper: three times a page (PrinterController) the job setup went to the
++    // driver again (on Windows OpenPrinter, DocumentProperties, DeviceCapabilities, CreateIC, a new printer font
++    // list) and the printer DC was reset (ResetDC), about two seconds a page.
++    const MapUnit eUnit = GetMapMode().GetMapUnit();
++    const Size aRequestSize = (eUnit == MapUnit::MapPixel || eUnit == MapUnit::MapRelative)
++                                  ? PixelToLogic(LogicToPixel(rSize), MapMode(MapUnit::Map100thMM))
++                                  : OutputDevice::LogicToLogic(rSize, GetMapMode(), MapMode(MapUnit::Map100thMM));
++    const vcl::hst::PaperSize aRequested
++        = vcl::hst::ToStandardPaper({ aRequestSize.Width(), aRequestSize.Height() });
++    const Size aPageSize(aRequested.nWidth, aRequested.nHeight);
++    const ImplJobSetup& rCurSetup = maJobSetup.ImplGetConstData();
++    // The paper of the job setup is the driver's own measure of the paper set (DEVMODE, DC_PAPERSIZE), so when it is
++    // the requested paper in the requested orientation nothing changes. Upstream also asked again when the setup's
++    // paper format differed from the format the size maps to (#i122984#), but with the same measures the driver
++    // gives the same paper back, and the names disagree for the same paper (Ledger is Tabloid turned; i18nutil's
++    // Envelope #14 is 5.5 in wide, the Windows one 5 in): that only made a printer renegotiate every page.
++    bool bNeedToChange = !vcl::hst::IsSamePaper(
++        aRequested, vcl::hst::JobSetupPaper(rCurSetup.GetPaperWidth(), rCurSetup.GetPaperHeight(),
++                                            rCurSetup.GetOrientation() == Orientation::Landscape));
++
++    if (!bNeedToChange)
++    {
++        Size aPaperSize = GetPaperSizePixel();
++        bNeedToChange = (aPageSize.Width() < aPageSize.Height()
++                         && aPaperSize.Width() > aPaperSize.Height())
++                        || (aPageSize.Width() > aPageSize.Height()
++                            && aPaperSize.Width() < aPaperSize.Height());
+     }
  
-         bNeedToChange = maJobSetup.ImplGetConstData().GetPaperFormat() != PAPER_USER &&
-             maJobSetup.ImplGetConstData().GetPaperFormat() != aPaper;
+     if(bNeedToChange)
