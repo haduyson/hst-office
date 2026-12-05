@@ -6,8 +6,8 @@ import json
 import os
 import plistlib
 import re
-import sys
 from xml.dom import minidom
+from extension_exceptions import line_limit, refused_imports, without_xml_namespaces
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REQUIRED = ("description.xml", "META-INF/manifest.xml", "license/LICENSE.txt", "license/NOTICES.txt", "data/provenance.json", "data/solutions.json",
@@ -125,7 +125,7 @@ def check_content(zf, names, errors):
         if name.endswith((".xml", ".xcu")):
             parse_xml(data, errors, name)
         if name.endswith((".xml", ".xcu", ".py")):
-            text = data.decode("utf-8", "replace")
+            text = without_xml_namespaces(data.decode("utf-8", "replace"))
             for host in re.findall(r"https?://([^/\s\"'<>)]+)", text):
                 if not host.endswith(HOST_ALLOW) and not any(name.startswith(prefix) and host.endswith(hosts)
                                                              for prefix, hosts in CITATION_HOSTS):
@@ -158,11 +158,11 @@ def check_content(zf, names, errors):
                 errors.append("%s: not an ASCII Windows .reg file" % name)
         if name.endswith(".py"):
             text = data.decode("utf-8")
-            if (LOCAL_TOOL_IMPORT if name in DEFAULT_APPS + LOCAL_SYSTEM else USB_WORKER_IMPORT if name in (USB_TOKEN_WORKER, UPDATE_ELEVATE) else UPDATE_FETCH_IMPORT if name in (UPDATE_FETCH, UPDATE_DOWNLOAD, BANNER_FETCH, ERROR_REPORT_HTTP, CITATION_LOOKUP_HTTP, AI_HTTP) else UPDATE_LAUNCH_IMPORT
-                    if name in (UPDATE_LAUNCH, USB_TOKEN_NSS, BANNER_DEADLINE, CRASH_SIGNATURE) else NETWORK_IMPORT).search(text):
+            if refused_imports(name, LOCAL_TOOL_IMPORT if name in DEFAULT_APPS + LOCAL_SYSTEM else USB_WORKER_IMPORT if name in (USB_TOKEN_WORKER, UPDATE_ELEVATE) else UPDATE_FETCH_IMPORT if name in (UPDATE_FETCH, UPDATE_DOWNLOAD, BANNER_FETCH, ERROR_REPORT_HTTP, CITATION_LOOKUP_HTTP, AI_HTTP) else UPDATE_LAUNCH_IMPORT
+                    if name in (UPDATE_LAUNCH, USB_TOKEN_NSS, BANNER_DEADLINE, CRASH_SIGNATURE) else NETWORK_IMPORT, text):
                 errors.append("network/process module imported in %s" % name)
-            if text.count("\n") + 1 > MAX_LINES:
-                errors.append("%s exceeds %d lines" % (name, MAX_LINES))
+            if text.count("\n") + 1 > line_limit(name, MAX_LINES):
+                errors.append("%s exceeds %d lines" % (name, line_limit(name, MAX_LINES)))
             if "SPDX-License-Identifier: LicenseRef-HST-Proprietary" not in text[:300]:
                 errors.append("%s lacks the SPDX header" % name)
         if name.endswith(".json"):

@@ -116,11 +116,14 @@ class ExtensionShipsNoSchema(unittest.TestCase):
     def test_the_package_check_rejects_a_schema_in_the_extension(self):
         import importlib.util
         import io
+        import sys
         import zipfile
-        spec = importlib.util.spec_from_file_location("extension_content",
-                                                      os.path.join(_paths.ROOT, "scripts", "extension_content.py"))
+        from unittest import mock
+        scripts = os.path.join(_paths.ROOT, "scripts")
+        spec = importlib.util.spec_from_file_location("extension_content", os.path.join(scripts, "extension_content.py"))
         content = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(content)
+        with mock.patch.object(sys, "path", [scripts] + sys.path):  # it imports its sibling extension_exceptions
+            spec.loader.exec_module(content)
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
             archive.writestr("welcome.xcs", "<x/>")
