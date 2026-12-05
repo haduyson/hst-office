@@ -15,6 +15,8 @@ BOOKMARKS = "hst-sheets-pdf-no-sheet-bookmarks.patch"
 PAGE_NUMBERS = "hst-sheets-pdf-page-numbers-this-session.patch"
 HF_SPACING = "hst-page-style-header-footer-off-keeps-spacing.patch"
 HF_EDIT = "hst-sheets-header-footer-always-editable.patch"
+RIBBON = "hst-sheets-page-numbers-ribbon-placement.patch"
+CALC_UI = "sc/uiconfig/scalc/ui/notebookbar.ui"
 PDF_FILTER = "filter/source/pdf/pdffilter.cxx"
 
 
@@ -91,6 +93,45 @@ class SheetsPdfExportChoicesPatches(unittest.TestCase):
         self.assertIn("SC_DLLPUBLIC bool SwitchOnEditedHeaderFooter",
                       added(HF_EDIT, "sc/source/ui/inc/hstpagenumbers.hxx"))
         self.assertIn("testHstHeaderFooterAlwaysEditable", added(HF_EDIT, "sc/qa/extras/scpdfexport.cxx"))
+
+    def test_page_numbers_after_header_footer_and_in_print_preview(self):
+        self.assert_after(RIBBON, HF_EDIT, "hst-sheets-page-number-toggle.patch", "hst-ribbon-v3-ui.patch")
+        import json
+        import sys
+        sys.path.insert(0, os.path.join(ROOT, "scripts", "patches"))
+        import ribbon_v3_tree_check as check
+        with open(check.DATA, encoding="utf-8") as handle:
+            data = json.load(handle)
+        with open(check.LATER, encoding="utf-8") as handle:
+            data = check.later_design(data, json.load(handle))
+        sheets = next(app for app in data["apps"] if app["id"] == "sheets")
+        groups = {(tab["id"], group["id"]): [item["k"] for item in group["items"]]
+                  for tab in sheets["tabs"] for group in tab["groups"]}
+        for key in (("LayoutLabel", "gdLayoutPage"), ("PrintLabel", "gdPrintPage")):
+            keys = groups[key]
+            self.assertEqual(keys.index("EditHeaderAndFooter") + 1, keys.index("HstPageNumbers"), key)
+            self.assertEqual(1, keys.count("HstPageNumbers"))
+        ui = added(RIBBON, CALC_UI)
+        self.assertIn('id="btnPrintHstPageNumbers"', ui)
+        self.assertIn("kinds=MMMMM", ui)
+        self.assertIn("SID_HST_PAGE_NUMBERS", added(RIBBON, "sc/sdi/prevwsh.sdi"))
+        self.assertIn("sc::pagenumbers::Execute( *pDocShell, pPreview->GetTab(), rReq );",
+                      added(RIBBON, "sc/source/ui/view/prevwsh.cxx"))
+        self.assertIn('msgctxt "TabbedCalc|btnPrintHstPageNumbers"\nmsgid "Page Numbers"\nmsgstr "Số trang"',
+                      added(RIBBON, "translations/source/vi/sc/messages.po"))
+        with open(os.path.join(ROOT, "scripts", "patches", "check-ribbon-v3-parity.py"), encoding="utf-8") as handle:
+            self.assertIn(RIBBON, handle.read())
+
+    def test_items_after_rejects_a_missing_anchor(self):
+        import sys
+        sys.path.insert(0, os.path.join(ROOT, "scripts", "patches"))
+        import ribbon_v3_tree_check as check
+        data = {"apps": [{"id": "a", "tabs": [{"id": "T", "groups": [{"id": "G", "items": [{"k": "X"}]}]}]}]}
+        later = {"apps": {"a": {"items_after": {"T": {"G": {"Y": [{"k": "Z"}]}}}}}}
+        with self.assertRaises(ValueError):
+            check.later_design(data, later)
+        later = {"apps": {"a": {"items_after": {"T": {"G": {"X": [{"k": "Z"}]}}}}}}
+        self.assertEqual(["X", "Z"], [i["k"] for i in check.later_design(data, later)["apps"][0]["tabs"][0]["groups"][0]["items"]])
 
 
 if __name__ == "__main__":
