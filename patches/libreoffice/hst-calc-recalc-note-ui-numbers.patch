@@ -1,0 +1,38 @@
+HST Office: the note after an .xlsx was recalculated during its load writes its numbers as the interface language does.
+
+hst-calc-xlsx-recalc-progress.patch formatted the number of formulas with ScGlobal::getLocaleData(), the locale of the
+documents, which is en-US on a PC whose regional format is English: the Vietnamese sentence read "453,000 công thức".
+Both numbers (formulas, seconds) now come from the UI locale (Application::GetSettings().GetUILocaleDataWrapper()):
+"453.000" in Vietnamese, "453,000" in English. Numbers in cells keep following the locale setting.
+
+License: the file remains MPL-2.0.
+Test: tests/unit/test_calc_recalc_note_ui_numbers_patch.py; open a large .xlsx without stored formula results with the
+Vietnamese interface and an English locale setting.
+---
+--- a/sc/source/core/tool/hstloadrecalcprogress.cxx
++++ b/sc/source/core/tool/hstloadrecalcprogress.cxx
+@@ -17,6 +17,7 @@
+ #include <sfx2/objsh.hxx>
+ #include <unotools/localedatawrapper.hxx>
+ #include <vcl/locktoplevels.hxx>
++#include <vcl/settings.hxx>
+ #include <vcl/svapp.hxx>
+ 
+ #include <dociter.hxx>
+@@ -206,11 +207,13 @@
+         return;
+     const sal_Int64 nSeconds
+         = std::chrono::duration_cast<std::chrono::milliseconds>(aTook).count() / 1000;
++    // the numbers are part of the sentence: written as the interface language writes them
++    // ("453.000" in Vietnamese), not as the locale of the documents does
++    const LocaleDataWrapper& rUILocale = Application::GetSettings().GetUILocaleDataWrapper();
+     const OUString aMessage
+         = ScResId(STR_HST_RECALC_ON_LOAD_DONE)
+-              .replaceFirst("%1", ScGlobal::getLocaleData().getNum(
+-                                      static_cast<sal_Int64>(mnFormulaCells), 0))
+-              .replaceFirst("%2", OUString::number(nSeconds));
++              .replaceFirst("%1", rUILocale.getNum(static_cast<sal_Int64>(mnFormulaCells), 0))
++              .replaceFirst("%2", rUILocale.getNum(nSeconds, 0));
+     pShell->AppendInfoBarWhenReady(u"hst-recalc-on-load"_ustr, OUString(), aMessage,
+                                    InfobarType::INFO, true);
+ }
