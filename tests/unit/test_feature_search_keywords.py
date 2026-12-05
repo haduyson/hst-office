@@ -73,7 +73,9 @@ COMMON = (
     ("công thức mới", ".uno:InsertObjectStarMath"), ("công thức mới", ".uno:InsertMath"),
     ("phương trình", ".uno:InsertObjectStarMath"), ("phương trình", ".uno:InsertMath"),
     ("bản ghi", ".uno:TrackChanges"), ("ghi lại thay đổi", ".uno:TrackChanges"),
-    ("hiện thay đổi được theo dõi", ".uno:ShowTrackedChanges"))
+    ("hiện thay đổi được theo dõi", ".uno:ShowTrackedChanges"),
+    ("hiện thay đổi được theo dõi", ".uno:ViewTrackChanges"), ("theo dõi thay đổi", ".uno:TraceChangeMode"),
+    ("ghi lại thay đổi", ".uno:TraceChangeMode"))
 # commands on no HST ribbon or menu: their keywords would add a second, different entry for the same name
 NOT_ON_RIBBON = (".uno:LeftPara", ".uno:RightPara", ".uno:FontColor", ".uno:NewDoc", ".uno:AutoFilter")
 

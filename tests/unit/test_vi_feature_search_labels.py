@@ -62,6 +62,8 @@ EXPECTED = {
     key("WriterCommands", "TrackChanges", "TooltipLabel"): ("Record Tracked Changes", "Ghi lại thay đổi"),
     key("WriterCommands", "ShowTrackedChanges", "Label"): ("Show Tracked Changes", "Hiện thay đổi"),
     key("WriterCommands", "ShowTrackedChanges", "TooltipLabel"): ("Show tracked changes", "Hiện thay đổi"),
+    key("WriterCommands", "ViewTrackChanges", "Label"): ("Show Tracked ~Changes", "Hiện tha~y đổi"),
+    key("CalcCommands", "TraceChangeMode", "Label"): ("~Record", "~Ghi lại thay đổi"),
 }
 # ribbon buttons with their own text: (file, msgctxt, English source) -> Vietnamese
 RIBBON = {
@@ -69,6 +71,7 @@ RIBBON = {
     ("sc/messages.po", "TabbedCalc|btnHstAutoSum1", "AutoSum"): "Tự động tính tổng",
     ("sc/messages.po", "TabbedCalc|btnFunctionsHstAutoSum", "AutoSum"): "Tự động tính tổng",
     ("sc/messages.po", "TabbedCalc|btnDataHandleDuplicateRecords", "Remove Duplicates"): "Loại bỏ trùng lặp",
+    ("sc/messages.po", "TabbedCalc|btnReviewTraceChangeMode", "Track\\nChanges"): "Ghi lại\\nthay đổi",
 }
 # labels reviewed and kept: owner decisions and the approved ribbon names
 KEPT = {
