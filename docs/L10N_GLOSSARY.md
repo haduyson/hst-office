@@ -67,10 +67,10 @@ của bản rà soát ribbon, chỉ nhãn lệnh trong `UI.po` và chuỗi giao 
 | Đính lưới | Bám lưới | | Kiểu dáng trang (lệnh của HST Writer) | Thiết lập trang |
 | Xẻ bảng | Tách bảng | | Xén | Cắt xén |
 | Có điều kiện | Định dạng có điều kiện | | Gộp và chỉnh giữa ô | Gộp và căn giữa |
-| Canh lề trên / dưới | Căn trên / dưới | | Hàm / Tổng | Chèn hàm / Tự tính tổng |
+| Canh lề trên / dưới | Căn trên / dưới | | Hàm / Tổng | Chèn hàm / Tự động tính tổng |
 | Tạo tên | Tạo từ vùng chọn | | Theo vết tiền lệ / phụ thuộc, Bỏ mọi vết | Truy vết ô nguồn / ô phụ thuộc, Xóa mũi tên |
 | Nhãn dữ liệu sai | Khoanh dữ liệu sai | | Tự động lọc / Lọc chuẩn / Lọc cấp cao / Đặt lại bộ lọc | Lọc / Lọc tùy chỉnh / Lọc nâng cao / Xóa lọc |
-| Văn bản thành cột | Tách văn bản thành cột | | Trùng lặp | Xóa trùng lặp |
+| Văn bản thành cột | Tách văn bản thành cột | | Trùng lặp | Loại bỏ trùng lặp |
 | Tính hợp lệ | Xác thực dữ liệu | | Kết hợp | Hợp nhất dữ liệu |
 | Giải phương trình | Bộ giải (Solver) | | Chèn Ngắt Hàng / Cột | Chèn ngắt hàng / cột |
 | Xem đường lưới / Xem tiêu đề | Đường lưới / Tiêu đề hàng, cột | | Bắt đầu từ trang chiếu đầu / hiện tại | Từ đầu / Từ trang hiện tại |
@@ -101,8 +101,10 @@ trong danh sách kết quả. Đã sửa bằng `l10n/vi-overrides.jsonl`, khóa
 - Thụt lề (Indent): "Tăng thụt lề"/"Giảm thụt lề" cả trong trình đơn; không dùng "căn lề" (căn lề là canh lề, lề trang).
 - `.uno:InsertSection`: "Phần" (trước là "Cột", trùng nghĩa với cột bảng/cột trang); `.uno:ResetAttributes` của biểu
   đồ: "Xóa định dạng" (trước là "Xóa" trơn, trùng nút Xóa).
-- Tên lệnh của Microsoft Office tiếng Việt khác nhãn HST là từ khóa tìm: "cọ định dạng", "hiển thị đánh dấu",
-  "tự động tính tổng", "loại bỏ trùng lặp", "phương trình".
+- Tên lệnh của Microsoft Office tiếng Việt khác nhãn HST là từ khóa tìm: "cọ định dạng", "hiển thị đánh dấu".
+- Quyết định của chủ dự án (2026-12-05), thay các nhãn ngắn trước đó: "Tự động tính tổng" (AutoSum), "Loại bỏ trùng
+  lặp" (Remove Duplicates), "Phương trình" (Equation, thay "Công thức mới"), "Ghi lại thay đổi" (`.uno:TrackChanges` của
+  Writer, trước là "Bản ghi"), "Hiện thay đổi" (`.uno:ShowTrackedChanges`, như ribbon). Tên cũ là từ khóa tìm.
 
 ## Đợt rà soát 2026-10-30 (đã sửa)
 

@@ -67,7 +67,13 @@ COMMON = (
     ("merge & center", ".uno:ToggleMergeCells"), ("insert rows", ".uno:InsertRowsBefore"),
     ("insert sheet columns", ".uno:InsertColumnsBefore"), ("delete rows", ".uno:DeleteRows"),
     ("insert pivot table", ".uno:DataDataPilotRun"), ("clear all formatting", ".uno:ResetAttributes"),
-    ("change case", ".uno:ChangeCaseToUpper"), ("paper size", ".uno:PageDialog"), ("start mail merge", ".uno:MailMergeWizard"))
+    ("change case", ".uno:ChangeCaseToUpper"), ("paper size", ".uno:PageDialog"), ("start mail merge", ".uno:MailMergeWizard"),
+    # the labels before 2026-12-05 still find their command
+    ("tự tính tổng", ".uno:AutoSum"), ("xóa trùng lặp", ".uno:HandleDuplicateRecords"),
+    ("công thức mới", ".uno:InsertObjectStarMath"), ("công thức mới", ".uno:InsertMath"),
+    ("phương trình", ".uno:InsertObjectStarMath"), ("phương trình", ".uno:InsertMath"),
+    ("bản ghi", ".uno:TrackChanges"), ("ghi lại thay đổi", ".uno:TrackChanges"),
+    ("hiện thay đổi được theo dõi", ".uno:ShowTrackedChanges"))
 # commands on no HST ribbon or menu: their keywords would add a second, different entry for the same name
 NOT_ON_RIBBON = (".uno:LeftPara", ".uno:RightPara", ".uno:FontColor", ".uno:NewDoc", ".uno:AutoFilter")
 
