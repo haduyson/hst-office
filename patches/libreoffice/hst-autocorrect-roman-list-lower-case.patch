@@ -1,15 +1,17 @@
-HST Office: "i) abc" and Enter make the list i), ii), iii) in lower case, as in the reference suite.
+HST Office: "i) abc" or "i. abc" and Enter make the list i), ii), iii) or i., ii., iii. in lower case, as in the reference suite.
 
 With AutoCorrect's "Bulleted and numbered lists" on (the ribbon's Tự sửa switch; off by default), one letter typed as
-the label at the start of a paragraph ("i) ", "(i) ") stays as typed. Before, the replacement table of the text's
-language changed the letter as a word when the blank after the label was typed ("i" -> "I" in English, the default
-text language), so the list made at Enter was upper-case roman: I), II), III). Upper-case labels typed as "I) " stay
+the label at the start of a paragraph ("i) ", "(i) ", "i. ") stays as typed. Before, the replacement table of the
+text's language changed the letter as a word when the blank or the full stop after it was typed ("i" -> "I" in
+English, the default text language), so the list made at Enter was upper-case roman: I), II), III) or I., II., III.
+"i." inside a sentence ("we saw i.") is still replaced. Upper-case labels typed as "I) " stay
 I), II). Nothing changes while lists are not made: then "i) " is text and the table works as before.
 
-- SwAutoCorrDoc::ChgAutoCorrWord: no replacement for a one-letter "x)" or "(x)" label alone at the start of a
-  paragraph that is not in a list yet, while lists are made while typing.
-- sw qa core doc: "i) abc" typed with real key presses gives i), ii), iii) (with a check that the table replaces
-  "i" in the test's language), "(i)" in the label kinds, and "I) abc" stays replaced while lists are not made.
+- SwAutoCorrDoc::ChgAutoCorrWord: no replacement for a one-letter "x)", "(x)" or "x." label alone at the start of
+  a paragraph that is not in a list yet, while lists are made while typing.
+- sw qa core doc: "i) abc" and "i. abc" typed with real key presses give i), ii), iii) and i., ii., iii. (with checks
+  that the table replaces "i" in the test's language, also before a full stop inside a sentence), "(i)" and "i." in
+  the label kinds, and "I) abc", "I. abc" stay replaced while lists are not made.
 Needs hst-autocorrect-letter-list.patch (the label kinds test).
 License: modified upstream files keep their license (MPL-2.0).
 Test: make CppunitTest_sw_core_doc (testHstAutoRomanListKeepsLowerCaseLabel, testHstAutoLetterListKinds,
@@ -17,7 +19,7 @@ testHstOneLetterLabelReplacedWhileListsAreNotMade).
 ---
 --- a/sw/qa/core/doc/doc.cxx
 +++ b/sw/qa/core/doc/doc.cxx
-@@ -1781,8 +1781,9 @@
+@@ -1781,8 +1781,10 @@
          // (two letters: a longer first word is capitalized at the start of a sentence, "Iii.")
          { u"ii. abc", u"ii.", u"iii.", false },
          { u"I) abc", u"I)", u"II)", false },
@@ -26,10 +28,11 @@ testHstOneLetterLabelReplacedWhileListsAreNotMade).
 +        // "i" alone and labels of more letters stay roman numbers; "i" stays lower case, as typed
 +        { u"i) abc", u"i)", u"ii)", false },
 +        { u"(i) abc", u"(i)", u"(ii)", false },
++        { u"i. abc", u"i.", u"ii.", false },
          { u"iv) abc", u"iv)", u"v)", false },
          { u"ci) abc", u"ci)", u"cii)", false },
          // letters that stay text
-@@ -1850,6 +1851,61 @@
+@@ -1850,6 +1852,88 @@
      ErrorRegistry::Reset();
  }
  
@@ -65,6 +68,25 @@ testHstOneLetterLabelReplacedWhileListsAreNotMade).
 +    CPPUNIT_ASSERT_EQUAL(u"i)"_ustr, pFirst->GetNumString());
 +    CPPUNIT_ASSERT_EQUAL(u"ii)"_ustr, pSecond->GetNumString());
 +    CPPUNIT_ASSERT_EQUAL(u"iii)"_ustr, pThird->GetNumString());
++
++    // When the list is ended and "i. abc", Enter, "def" and Enter start a new one after an empty paragraph:
++    lcl_typeIntoEditWin(rEditWin, u"\n\ni. abc\ndef\n");
++
++    // Then the list is i., ii., iii. too (without the fix, I., II., III.):
++    const SwNodeOffset nDotThird = pWrtShell->GetCursor()->GetPointNode().GetIndex();
++    SwTextNode* pDotFirst = pDoc->GetNodes()[nDotThird - SwNodeOffset(2)]->GetTextNode();
++    CPPUNIT_ASSERT(pDotFirst);
++    CPPUNIT_ASSERT_MESSAGE("no list after i. abc + Enter", pDotFirst->GetNumRule());
++    CPPUNIT_ASSERT_EQUAL(u"i."_ustr, pDotFirst->GetNumString());
++    CPPUNIT_ASSERT_EQUAL(u"ii."_ustr,
++                         pDoc->GetNodes()[nDotThird - SwNodeOffset(1)]->GetTextNode()->GetNumString());
++    CPPUNIT_ASSERT_EQUAL(u"iii."_ustr, pWrtShell->GetCursor()->GetPointNode().GetTextNode()->GetNumString());
++
++    // And "i" followed by a full stop inside a sentence is still the word "I" of the table:
++    lcl_typeIntoEditWin(rEditWin, u"\n\nwe saw i. it\n");
++    const SwNodeOffset nSentence = pWrtShell->GetCursor()->GetPointNode().GetIndex() - SwNodeOffset(1);
++    const OUString aSentence = pDoc->GetNodes()[nSentence]->GetTextNode()->GetText();
++    CPPUNIT_ASSERT_MESSAGE(aSentence.toUtf8().getStr(), aSentence.indexOf(u"saw I.") >= 0);
 +    ErrorRegistry::Reset();
 +}
 +
@@ -85,6 +107,14 @@ testHstOneLetterLabelReplacedWhileListsAreNotMade).
 +    CPPUNIT_ASSERT(pFirst);
 +    CPPUNIT_ASSERT(!pFirst->GetNumRule());
 +    CPPUNIT_ASSERT_EQUAL(u"I) abc"_ustr, pFirst->GetText());
++
++    // And so is "i. abc":
++    lcl_typeIntoEditWin(pDocShell->GetView()->GetEditWin(), u"i. abc\n");
++    SwTextNode* pDot
++        = getSwDoc()->GetNodes()[pWrtShell->GetCursor()->GetPointNode().GetIndex() - SwNodeOffset(1)]->GetTextNode();
++    CPPUNIT_ASSERT(pDot);
++    CPPUNIT_ASSERT(!pDot->GetNumRule());
++    CPPUNIT_ASSERT(pDot->GetText().startsWith(u"I. "));
 +    ErrorRegistry::Reset();
 +}
 +
@@ -93,7 +123,7 @@ testHstOneLetterLabelReplacedWhileListsAreNotMade).
      // Given lists made while typing:
 --- a/sw/source/core/edit/acorrect.cxx
 +++ b/sw/source/core/edit/acorrect.cxx
-@@ -34,15 +34,39 @@
+@@ -34,15 +34,40 @@
  #include <com/sun/star/linguistic2/XHyphenator.hpp>
  #include <com/sun/star/linguistic2/XHyphenatedWord.hpp>
  #include <osl/diagnose.h>
@@ -108,9 +138,9 @@ testHstOneLetterLabelReplacedWhileListsAreNotMade).
  using namespace ::com::sun::star;
  
  namespace {
-+// HST: true for one letter typed as the label of a list at the start of a paragraph ("i) ", "(i) ")
-+// while AutoCorrect makes lists: the label stays as typed, as in the reference suite, so "i) abc" and
-+// Enter make the list i), ii) and not I), II). Otherwise the replacement table changes the letter as a
++// HST: true for one letter typed as the label of a list at the start of a paragraph ("i) ", "(i) ",
++// "i. ") while AutoCorrect makes lists: the label stays as typed, as in the reference suite, so "i) abc"
++// and Enter make the list i), ii) and not I), II). Otherwise the replacement table changes the letter as a
 +// word ("i" -> "I" in English) before Enter reads the label.
 +bool lcl_IsHstOneLetterListLabel(const SwTextNode& rNode, std::u16string_view rText,
 +                                 sal_Int32 nSttPos, sal_Int32 nEndPos)
@@ -118,10 +148,11 @@ testHstOneLetterLabelReplacedWhileListsAreNotMade).
 +    const sal_Int32 nLen = static_cast<sal_Int32>(rText.size());
 +    if (nEndPos != nSttPos + 1 || nEndPos >= nLen || !rtl::isAsciiAlpha(rText[nSttPos]))
 +        return false;
-+    // "x)" or "(x)" from the start of the paragraph, then only the blank just typed
++    // "x)", "(x)" or "x." from the start of the paragraph, then only the blank just typed (or nothing
++    // yet: the table looks at "x." when the full stop is typed); "x." elsewhere stays a word ("so i." -> "so I.")
 +    if (nSttPos == 1 ? rText[0] != '(' : nSttPos != 0)
 +        return false;
-+    if (rText[nEndPos] != ')')
++    if (rText[nEndPos] != ')' && (rText[nEndPos] != '.' || nSttPos != 0))
 +        return false;
 +    for (sal_Int32 i = nEndPos + 1; i < nLen; ++i)
 +        if (rText[i] != ' ' && rText[i] != '\t')
@@ -133,7 +164,7 @@ testHstOneLetterLabelReplacedWhileListsAreNotMade).
  
  class PaMIntoCursorShellRing
  {
-@@ -399,6 +423,8 @@
+@@ -399,6 +424,8 @@
      assert(pFrame);
  
      OUString sFrameText = pFrame->GetText();
