@@ -12,6 +12,7 @@ from patch_sections import added, sections
 
 BOOKLET = "hst-sheets-pdf-booklet-selected-sheets.patch"
 BOOKMARKS = "hst-sheets-pdf-no-sheet-bookmarks.patch"
+PAGE_NUMBERS = "hst-sheets-pdf-page-numbers-this-session.patch"
 PDF_FILTER = "filter/source/pdf/pdffilter.cxx"
 
 
@@ -51,6 +52,19 @@ class SheetsPdfExportChoicesPatches(unittest.TestCase):
         qa = added(BOOKMARKS, "filter/qa/pdf.cxx")
         for name in ("testCalcPdfMakesNoSheetBookmarks", "testWriterPdfKeepsHeadingBookmarks"):
             self.assertIn(name, qa)
+
+    def test_direct_export_keeps_page_numbers_choice(self):
+        self.assert_after(PAGE_NUMBERS, BOOKMARKS, "hst-sheets-page-number-toggle.patch")
+        dialog = added(PAGE_NUMBERS, "filter/source/pdf/impdialog.cxx")
+        self.assertIn("HstSheetsPageNumbersThisSession().value_or( mbHstPageNumbersOfStyle )", dialog)
+        self.assertIn("HstSheetsPageNumbersThisSession().reset();", dialog)
+        # kept for the session only: never in the profile's PDF options
+        self.assertNotIn("WriteBool", dialog)
+        code = added(PAGE_NUMBERS, PDF_FILTER)
+        self.assertIn('makePropertyValue(u"HstPageNumbers"_ustr, *oPageNumbers)', code)
+        tip = added(PAGE_NUMBERS, "translations/source/vi/filter/messages.po")
+        self.assertIn("nút Xuất PDF giữ lựa chọn này", tip)
+        self.assertIn("Export Directly as PDF keeps your choice", added(PAGE_NUMBERS, "filter/uiconfig/ui/pdfgeneralpage.ui"))
 
 
 if __name__ == "__main__":
