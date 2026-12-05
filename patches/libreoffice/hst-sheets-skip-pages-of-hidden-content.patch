@@ -8,15 +8,17 @@ which counts the cells of hidden rows and columns; content there made the page "
   no merged cell and no cell note (kept as before: a merge starting in a hidden cell can show, notes can print).
   IsPrintEmpty then goes on with its drawing object and overflowing text checks as before.
 - sc printfun.cxx, pagedata.cxx/.hxx, gridwin4.cxx: the Page Break Preview numbers the pages as they print; a page
-  that is not printed (also an empty one, which upstream numbered) has no number. ScPrintRangeData and
-  ScPageBreakData are exported for the test.
+  that is not printed (also an empty one, which upstream numbered) has no number. Its ScPrintFunc has page data, which
+  turns aTableParam.bSkipEmpty off, so FillPageData tests the pages itself (IsPrintEmpty per row band, then column page
+  by column page as printing does) when the print options skip empty pages (tried on 1.0.6 trial: a page of hidden
+  rows was "Page 2" and a third page "Page 3" while the PDF had 2 pages). ScPrintRangeData and ScPageBreakData are
+  exported for the test.
 - sc CppunitTest_sc_hst_print_hidden_content: hidden rows and columns, visible text, border, background, drawing
   object, merged cell, note, text overflow, print area set by hand, repeated rows, PDF count, Page Break Preview.
 
 License: these upstream files remain under their original license (MPL-2.0); the test and its makefile are HST's own
 (LicenseRef-HST-Proprietary).
-Test: CppunitTest_sc_hst_print_hidden_content.
----
+Test: CppunitTest_sc_hst_print_hidden_content.---
 diff --git a/sc/CppunitTest_sc_hst_print_hidden_content.mk b/sc/CppunitTest_sc_hst_print_hidden_content.mk
 new file mode 100644
 index 0000000..176a89f
@@ -116,10 +118,10 @@ index a28ef29..b23d547 100644
      bool            IsHorOverlapped( SCCOL nCol, SCROW nRow, SCTAB nTab ) const;
 diff --git a/sc/qa/unit/uicalc/hstprinthiddencontent.cxx b/sc/qa/unit/uicalc/hstprinthiddencontent.cxx
 new file mode 100644
-index 0000000..d11117c
+index 0000000..f7010f0
 --- /dev/null
 +++ b/sc/qa/unit/uicalc/hstprinthiddencontent.cxx
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,263 @@
 +/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
 +/*
 + * SPDX-License-Identifier: LicenseRef-HST-Proprietary
@@ -229,11 +231,23 @@ index 0000000..d11117c
 +{
 +    // the cause: the page of rows 2-3 had text only in hidden row 3 and printed blank
 +    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), printedPages(hiddenRowText));
++    // the Page Break Preview gives that page no number (it numbered it "Page 2": its ScPrintFunc
++    // has page data, which turned the skipping of empty pages off)
++    CPPUNIT_ASSERT_EQUAL(u"1 -1"_ustr, previewNumbers());
++    // a page that prints after it is page 2 in print and in the Page Break Preview (it was
++    // "Page 3" there while the PDF had 2 pages)
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([](ScDocument& rDoc) {
++                             hiddenRowText(rDoc);
++                             rDoc.SetRowBreak(4, 0, false, true);
++                             rDoc.SetString(ScAddress(0, 4, 0), u"page 2"_ustr);
++                         }));
++    CPPUNIT_ASSERT_EQUAL(u"1 -1 2"_ustr, previewNumbers());
 +    // shown, the text prints on page 2
 +    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([](ScDocument& rDoc) {
 +                             hiddenRowText(rDoc);
 +                             rDoc.SetRowHidden(2, 2, 0, false);
 +                         }));
++    CPPUNIT_ASSERT_EQUAL(u"1 2"_ustr, previewNumbers());
 +    // as B09-TS: visible empty rows, then the hidden list that ends the sheet
 +    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), printedPages([](ScDocument& rDoc) {
 +                             rowPages(rDoc);
@@ -241,6 +255,7 @@ index 0000000..d11117c
 +                                 rDoc.SetString(ScAddress(0, nRow, 0), u"list"_ustr);
 +                             rDoc.SetRowHidden(3, 7, 0, true);
 +                         }));
++    CPPUNIT_ASSERT_EQUAL(u"1 -1"_ustr, previewNumbers());
 +    // an empty page stays left out, and a page of visible text stays printed
 +    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), printedPages(rowPages));
 +    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([](ScDocument& rDoc) {
@@ -597,33 +612,49 @@ index 7adc9b2..79a86e3 100644
                              OUString aThisPageStr = aPageStr.replaceFirst("%1", OUString::number(nPageNo));
  
 diff --git a/sc/source/ui/view/printfun.cxx b/sc/source/ui/view/printfun.cxx
-index a162c70..b7ddddd 100644
+index a162c70..df48582 100644
 --- a/sc/source/ui/view/printfun.cxx
 +++ b/sc/source/ui/view/printfun.cxx
-@@ -385,6 +385,30 @@ void ScPrintFunc::FillPageData()
+@@ -354,6 +354,9 @@ bool ScPrintFunc::GetLastSourceRange( ScRange& rRange ) const
+     return bSourceRangeValid;
+ }
+ 
++static void lcl_SetHidden( const ScDocument& rDoc, SCTAB nPrintTab, ScPageRowEntry& rPageRowEntry,
++                    SCCOL nStartCol, const std::vector< SCCOL >& rPageEndX );
++
+ void ScPrintFunc::FillPageData()
+ {
+     if (!pPageData)
+@@ -385,6 +388,36 @@ void ScPrintFunc::FillPageData()
          rData.SetPagesY( m_aRanges.m_nTotalY, m_aRanges.m_xPageEndY->data());
      }
  
 +    // HST Office: the pages that are left out (empty, or with content only in hidden cells), so the
-+    // Page Break Preview numbers the pages as they print
++    // Page Break Preview numbers the pages as they print. The Page Break Preview builds this
++    // ScPrintFunc with pPageData, which turns aTableParam.bSkipEmpty off (InitParam: only the
++    // breaks count there); a print or PDF export skips empty pages when the print options say so,
++    // on by default. The same tests as PrintPageRanges::calculate, page by page.
 +    std::vector<bool> aSkipped;
-+    if (aTableParam.bSkipEmpty && !m_aRanges.m_xPageEndY->empty() && !m_aRanges.m_xPageEndX->empty())
++    const bool bSkipEmpty = aTableParam.bSkipEmpty
++                            || (pPageData && ScModule::get()->GetPrintOptions().GetSkipEmpty());
++    if (bSkipEmpty && !m_aRanges.m_xPageEndY->empty() && !m_aRanges.m_xPageEndX->empty())
 +    {
 +        const size_t nPagesX = m_aRanges.m_nPagesX;
 +        aSkipped.assign(m_aRanges.m_nTotalY * nPagesX, false);
 +        SCROW nBandStart = nStartRow;
 +        for (size_t nY = 0; nY < m_aRanges.m_nTotalY; ++nY)
 +        {
-+            const ScPageRowEntry* pEntry = nullptr;
-+            for (const auto& [nIndex, rEntry] : *m_aRanges.m_xPageRows)
-+                if (nIndex < m_aRanges.m_nPagesY && rEntry.GetStartRow() == nBandStart)
-+                {
-+                    pEntry = &rEntry;
-+                    break;
-+                }
++            const SCROW nBandEnd = (*m_aRanges.m_xPageEndY)[nY];
++            const bool bBandEmpty = rDoc.IsPrintEmpty(nStartCol, nBandStart, nEndCol, nBandEnd, nPrintTab);
++            ScPageRowEntry aBand;
++            aBand.SetStartRow(nBandStart);
++            aBand.SetEndRow(nBandEnd);
++            aBand.SetPagesX(nPagesX);
++            if (!bBandEmpty)
++                lcl_SetHidden(rDoc, nPrintTab, aBand, nStartCol, *m_aRanges.m_xPageEndX);
 +            for (size_t nX = 0; nX < nPagesX; ++nX)
-+                aSkipped[nY * nPagesX + nX] = !pEntry || pEntry->IsHidden(nX);
-+            nBandStart = (*m_aRanges.m_xPageEndY)[nY] + 1;
++                aSkipped[nY * nPagesX + nX] = bBandEmpty || aBand.IsHidden(nX);
++            nBandStart = nBandEnd + 1;
 +        }
 +    }
 +    rData.SetSkipped(std::move(aSkipped));
