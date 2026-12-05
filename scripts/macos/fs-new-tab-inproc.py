@@ -3,7 +3,8 @@
 """In-process probe script (profile Scripts/python). Every function runs its work on the main thread
 (AsyncCallback) and writes JSON to `path`: NSWindows (Space, full screen, native tabs, parent, key), the
 office frames (title, visible, enabled, active), a main-thread document load / new-tab dispatch, and
-switching the macOS full screen dialog adopter (hst_office.mac_full_screen_dialogs) off. Evidence only."""
+switching the macOS full screen dialog adopter (hst_office.mac_full_screen_dialogs) off, a dispatch on the active
+frame after the callback returned (dialogs run their own loop) and a copy of a Writer document. Evidence only."""
 import ctypes
 import json
 import sys
@@ -238,3 +239,55 @@ def watch(path, seconds, fix=0):
     def post():
         ctx.ServiceManager.createInstanceWithContext("com.sun.star.awt.AsyncCallback", ctx).addCallback(_W(), None)
     post()
+
+
+class _Later(unohelper.Base, XCallback):
+    def __init__(self, ctx, work):
+        self.ctx, self.work = ctx, work
+
+    def notify(self, data):
+        try:
+            self.work(self.ctx)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _active_frame(ctx):
+    desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
+    frames = desktop.getFrames()
+    for i in range(frames.getCount()):
+        f = frames.getByIndex(i)
+        if f.isActive() and f.getContainerWindow().isVisible():
+            return f
+    return desktop.getCurrentFrame()
+
+
+def dispatch(path, url):
+    """Dispatch url on the active frame in a later callback: a modal dialog it opens must not hold this one."""
+    def run(ctx):
+        helper = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.DispatchHelper", ctx)
+        helper.executeDispatch(_active_frame(ctx), url, "", 0, ())
+
+    def work(ctx):
+        ctx.ServiceManager.createInstanceWithContext("com.sun.star.awt.AsyncCallback", ctx).addCallback(
+            _Later(ctx, run), None)
+        frame = _active_frame(ctx)
+        return {"dispatching": url, "frame": frame.getTitle() if frame else None}
+    _post(path, work)
+
+
+def save_copy(path, url):
+    """storeToURL of a Writer document (the document keeps its own location and modified state)."""
+    def work(ctx):
+        desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
+        frames = desktop.getFrames()
+        for i in range(frames.getCount()):
+            controller = frames.getByIndex(i).getController()
+            model = controller.getModel() if controller is not None else None
+            if model is not None and model.supportsService("com.sun.star.text.TextDocument"):
+                arg = PropertyValue()
+                arg.Name, arg.Value = "FilterName", "writer8"
+                model.storeToURL(url, (arg,))
+                return {"saved": url, "from": frames.getByIndex(i).getTitle()}
+        return {"error": "no Writer document"}
+    _post(path, work)

@@ -14,9 +14,13 @@ on:
         type: string
         default: ''
       layouts:
-        description: 'Probe layouts (fullscreen windowed switch)'
+        description: 'Probe layouts (fullscreen windowed switch spaces)'
         type: string
         default: 'fullscreen windowed'
+      tabbing:
+        description: 'macOS "Prefer tabs" values (default = unset/In Full Screen, manual = Never, always)'
+        type: string
+        default: 'default'
       runner:
         description: 'macOS runner image'
         type: choice
@@ -64,6 +68,7 @@ jobs:
         shell: bash
         env:
           LAYOUTS: ${{ inputs.layouts }}
+          TABBING: ${{ inputs.tabbing }}
         run: |
           set -eu
           dmg=$(find "$RUNNER_TEMP/dmg" -name '*.dmg' -print -quit)

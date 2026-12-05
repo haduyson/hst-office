@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LicenseRef-HST-Proprietary
 # Copyright (C) 2026 HASON TECH
 """Native full screen "+" probe (bundled Python, UNO over a pipe):
-  fs-new-tab-probe.py <pid> <out> <label> <pipe> <profile> <layout: writer-fs|both-fs> <adopter: on|off>
+  fs-new-tab-probe.py <pid> <out> <label> <pipe> <profile> <layout: fullscreen|windowed|switch|spaces> <adopter: on|off>
 Writer from the Start Center (Command-N), a Sheets window, native full screen (AXFullScreen), then the tab strip
 "+" -> New document (real click; in-process dispatch as fallback), then typing. In-process state dumps
 (NSWindows, frames, enabled) at each stage. RESULT lines go to the summary."""
@@ -264,6 +264,14 @@ def switch_probe(office):
 
 def main():
     office = Office()
+    if LAYOUT == "spaces":
+        time.sleep(2)
+        spec = importlib.util.spec_from_file_location("fstabspaces", os.path.join(HERE, "fs-tab-spaces.py"))
+        spaces = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(spaces)
+        spaces.run(sys.modules[__name__], office)
+        office.state("end")
+        os._exit(0)
     if LAYOUT == "switch":
         time.sleep(2)
         switch_probe(office)
