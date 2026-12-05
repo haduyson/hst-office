@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-HST-Proprietary
 # Copyright (C) 2026 HASON TECH
-"""B09-TS prints no blank page 3 and B02-TS no extra pages of cut-off columns, through the print setup only."""
+"""B09-TS prints no blank page 3, B02-TS and B01-TS no extra pages of cut-off columns, through the print setup only."""
 import json
 from pathlib import Path
 import re
@@ -17,6 +17,9 @@ from templates.official import check_official_archive, normalize  # noqa: E402
 from templates.odf import q  # noqa: E402
 
 B09, B02 = BASE / "templates/bhxh/bhxh-b09-ts.ots", BASE / "templates/bhxh/bhxh-b02-ts.ots"
+B01 = BASE / "templates/bhxh/bhxh-b01-ts.ots"
+# the issued paper, orientation, left margin and scale of the fitted forms
+ISSUED = {B02: ("42cm", "landscape", "0.508cm", "50%"), B01: ("21.001cm", "portrait", "1.035cm", "90%")}
 
 
 def parts(path):
@@ -40,8 +43,8 @@ def unfixed_b09(content):
     return text.encode("utf-8")
 
 
-def unfixed_b02(styles):
-    return styles.replace(b'style:scale-to-X="1"', b'style:scale-to="50%"')
+def unfixed_b02(styles, scale="50%"):
+    return styles.replace(b'style:scale-to-X="1"', b'style:scale-to="%s"' % scale.encode())
 
 
 class BhxhPrintPagesTest(unittest.TestCase):
@@ -66,37 +69,45 @@ class BhxhPrintPagesTest(unittest.TestCase):
         # the issuer's hidden list is still there, to be shown and printed
         self.assertIn("Tổng số", "".join(rows[45].itertext()))
 
-    def test_b02_fits_every_sheet_to_one_page_wide(self):
-        styles, _ = parts(B02)
-        root = ET.fromstring(styles)
-        bhxh_print.check("bhxh-b02-ts", root, None)
-        layout = next(p for p in root.iter(q("style:page-layout")) if p.get(q("style:name")) == "Mpm3")
-        props = layout.find(q("style:page-layout-properties"))
-        self.assertEqual(props.get(q("style:scale-to-X")), "1")
-        self.assertIsNone(props.get(q("style:scale-to-Y")))  # as many pages tall as needed
-        self.assertIsNone(props.get(q("style:scale-to")))
-        # the issued paper, orientation and margins stay
-        self.assertEqual((props.get(q("fo:page-width")), props.get(q("style:print-orientation")),
-                          props.get(q("fo:margin-left"))), ("42cm", "landscape", "0.508cm"))
+    def test_b02_and_b01_fit_every_sheet_to_one_page_wide(self):
+        for path, issued in ISSUED.items():
+            styles, content = parts(path)
+            root = ET.fromstring(styles)
+            bhxh_print.check(path.stem, root, None)
+            layout = next(p for p in root.iter(q("style:page-layout")) if p.get(q("style:name")) == "Mpm3")
+            props = layout.find(q("style:page-layout-properties"))
+            self.assertEqual(props.get(q("style:scale-to-X")), "1")
+            self.assertIsNone(props.get(q("style:scale-to-Y")))  # as many pages tall as needed
+            self.assertIsNone(props.get(q("style:scale-to")))
+            # the issued paper, orientation and margins stay
+            self.assertEqual((props.get(q("fo:page-width")), props.get(q("style:print-orientation")),
+                              props.get(q("fo:margin-left"))), issued[:3])
+            # every sheet prints with that layout
+            masters = {m.get(q("style:name")): m.get(q("style:page-layout-name")) for m in root.iter(q("style:master-page"))}
+            tables = {s.get(q("style:name")): s.get(q("style:master-page-name"))
+                      for s in ET.fromstring(content).iter(q("style:style")) if s.get(q("style:family")) == "table"}
+            for table in ET.fromstring(content).iter(q("table:table")):
+                self.assertEqual(masters[tables[table.get(q("table:style-name"))]], "Mpm3")
 
     def test_fix_is_exactly_the_difference_and_idempotent(self):
         styles, content = parts(B09)
         self.assertEqual(bhxh_print.fix("bhxh-b09-ts", styles, unfixed_b09(content)), (styles, content))
         self.assertEqual(bhxh_print.fix("bhxh-b09-ts", styles, content), (styles, content))
-        styles, content = parts(B02)
-        self.assertEqual(bhxh_print.fix("bhxh-b02-ts", unfixed_b02(styles), content), (styles, content))
-        self.assertEqual(bhxh_print.fix("bhxh-b02-ts", styles, content), (styles, content))
+        for path, issued in ISSUED.items():
+            styles, content = parts(path)
+            self.assertEqual(bhxh_print.fix(path.stem, unfixed_b02(styles, issued[3]), content), (styles, content))
+            self.assertEqual(bhxh_print.fix(path.stem, styles, content), (styles, content))
         # other templates pass through unchanged
-        other = parts(BASE / "templates/bhxh/bhxh-b01-ts.ots")
-        self.assertEqual(bhxh_print.fix("bhxh-b01-ts", *other), other)
+        other = parts(BASE / "templates/bhxh/bhxh-b16-ts.ots")
+        self.assertEqual(bhxh_print.fix("bhxh-b16-ts", *other), other)
 
     def test_checker_rejects_the_unfixed_forms(self):
         styles, content = parts(B09)
         with self.assertRaisesRegex(ValueError, "page 3"):
             bhxh_print.check("bhxh-b09-ts", ET.fromstring(styles), ET.fromstring(unfixed_b09(content)))
-        styles, content = parts(B02)
-        with self.assertRaisesRegex(ValueError, "one page wide"):
-            bhxh_print.check("bhxh-b02-ts", ET.fromstring(unfixed_b02(styles)), None)
+        for path, issued in ISSUED.items():
+            with self.assertRaisesRegex(ValueError, "one page wide"):
+                bhxh_print.check(path.stem, ET.fromstring(unfixed_b02(parts(path)[0], issued[3])), None)
 
     def test_a_changed_issue_of_the_form_is_refused_not_guessed(self):
         styles, content = parts(B09)
@@ -111,7 +122,7 @@ class BhxhPrintPagesTest(unittest.TestCase):
             bhxh_print.fix("bhxh-b02-ts", parts(B02)[0].replace(b'"Mpm3"', b'"Mpm9"'), b"")
 
     def test_normalize_keeps_the_fix_and_the_checker_accepts_the_files(self):
-        for path, ident in ((B09, "bhxh-b09-ts"), (B02, "bhxh-b02-ts")):
+        for path, ident in ((B09, "bhxh-b09-ts"), (B02, "bhxh-b02-ts"), (B01, "bhxh-b01-ts")):
             check_official_archive(path, entry(ident))
             with ZipFile(path) as archive:
                 meta = ET.fromstring(archive.read("meta.xml"))

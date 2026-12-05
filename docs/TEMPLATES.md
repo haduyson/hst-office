@@ -241,7 +241,7 @@ Anh, Bồ Đào Nha (Bra-xin) ở TK1-TS, Afrikaans, Hà Lan, Thụy Điển ho�
 Việt; ngôn ngữ châu Á và CTL không áp cho chữ Việt nên giữ nguyên; trình kiểm từ chối ngôn ngữ khác), siêu dữ liệu mới (tiêu đề “`<Ký hiệu> – <tên chính thức>`”, người tạo “Bảo hiểm xã hội Việt Nam”, `Nguồn`, `Ký hiệu`,
 `License`), bỏ tên người tạo/sửa, công ty, máy in, cấu hình giao diện; ảnh thu nhỏ do HST Office kết xuất từ chính tệp.
 
-Thiết lập in của hai biểu mẫu được chỉnh để không in trang trắng; chữ, ô, định dạng, chiều cao hàng và độ rộng cột giữ
+Thiết lập in của ba biểu mẫu được chỉnh để không in trang trắng; chữ, ô, định dạng, chiều cao hàng và độ rộng cột giữ
 nguyên ([bhxh_print.py](../scripts/templates/bhxh_print.py), gọi từ `normalize`, trình kiểm từ chối khi thiếu):
 - **B09-TS**, trang tính “Mẫu B09b-TS”: hàng 1–32 kín trang 2; hàng 33–34 trống, hàng 35–45 là danh mục nhóm đối tượng
   BHXH để ẩn. Trang in nào chỉ có nội dung ở hàng ẩn vẫn được in, nên trang 3 in trắng. Hai hàng trống 33–34 được ẩn
@@ -250,6 +250,11 @@ nguyên ([bhxh_print.py](../scripts/templates/bhxh_print.py), gọi từ `normal
 - **B02-TS**: sáu trang tính rộng hơn khổ A3 ngang ở tỉ lệ 50 % của tệp gốc, nên các cột cuối in sang trang riêng (trang
   dưới chỉ có lưới viền của vài cột cuối). Kiểu trang (chung cho sáu trang tính) đổi sang “vừa 1 trang chiều ngang”,
   chiều dọc bao nhiêu trang cũng được (tỉ lệ thực khoảng 45–47 %): 12 trang thay vì 24, không bỏ hàng hay cột nào.
+- **B01-TS**: cùng cách cho ba trang tính (A4 dọc, tệp gốc 90 %): cột G “Chuyển kỳ sau” của B01a-TS không còn in
+  sang trang riêng; 42 trang thay vì 52, không bỏ hàng hay cột nào.
+
+Từ 1.0.6, lõi HST Sheets cũng không in (và không xuất PDF) trang mà nội dung chỉ nằm ở hàng hoặc cột ẩn
+(`hst-sheets-skip-pages-of-hidden-content.patch`), nên tệp xlsx gốc của B09-TS cũng hết trang 3 trắng.
 
 Danh mục khai báo ở `catalog.json`: `officialGroups` (thư mục, ứng dụng, tên nhóm) và `official` (mỗi mẫu: `group`,
 `basis` = nguồn, `keywords`, `license`). Chia nhóm theo cột `ung_dung` (Bảng tính vào HST Sheets, Văn bản vào Writer),

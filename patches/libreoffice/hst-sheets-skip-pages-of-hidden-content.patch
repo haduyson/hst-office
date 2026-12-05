@@ -1,0 +1,633 @@
+HST Office: Sheets does not print or export a page whose content is all in hidden rows or columns, as Excel (with
+"Suppress output of empty pages", on by default). A form ending in hidden rows of text (the hidden audience list
+under BHXH B09-TS) printed a blank last page; a hidden column of text between two manual breaks printed a blank page.
+Cause, shown with minimal workbooks on 1.0.5: ScDocument::IsPrintEmpty asked IsBlockEmpty of the whole page range,
+which counts the cells of hidden rows and columns; content there made the page "not empty".
+- sc documen9.cxx, document.hxx: IsContentOnlyInHiddenCells() - the page has content or borders only in hidden rows or
+  columns: every visible block has no content, border, background, shadow or conditional format, and the range has
+  no merged cell and no cell note (kept as before: a merge starting in a hidden cell can show, notes can print).
+  IsPrintEmpty then goes on with its drawing object and overflowing text checks as before.
+- sc printfun.cxx, pagedata.cxx/.hxx, gridwin4.cxx: the Page Break Preview numbers the pages as they print; a page
+  that is not printed (also an empty one, which upstream numbered) has no number. ScPrintRangeData and
+  ScPageBreakData are exported for the test.
+- sc CppunitTest_sc_hst_print_hidden_content: hidden rows and columns, visible text, border, background, drawing
+  object, merged cell, note, text overflow, print area set by hand, repeated rows, PDF count, Page Break Preview.
+
+License: these upstream files remain under their original license (MPL-2.0); the test and its makefile are HST's own
+(LicenseRef-HST-Proprietary).
+Test: CppunitTest_sc_hst_print_hidden_content.
+---
+diff --git a/sc/CppunitTest_sc_hst_print_hidden_content.mk b/sc/CppunitTest_sc_hst_print_hidden_content.mk
+new file mode 100644
+index 0000000..176a89f
+--- /dev/null
++++ b/sc/CppunitTest_sc_hst_print_hidden_content.mk
+@@ -0,0 +1,65 @@
++# -*- Mode: makefile-gmake; tab-width: 4; indent-tabs-mode: t -*-
++#
++# SPDX-License-Identifier: LicenseRef-HST-Proprietary
++# Copyright (C) HASON TECH. HST Office.
++#
++# HST Office: a page whose content is all in hidden rows or columns is not printed, as in Excel; no
++# page that shows something is lost, and the Page Break Preview numbers the pages as they print.
++#
++
++$(eval $(call gb_CppunitTest_CppunitTest,sc_hst_print_hidden_content))
++
++$(eval $(call gb_CppunitTest_use_externals,sc_hst_print_hidden_content, \
++	boost_headers \
++	mdds_headers \
++	libxml2 \
++))
++
++$(eval $(call gb_CppunitTest_add_exception_objects,sc_hst_print_hidden_content, \
++    sc/qa/unit/uicalc/hstprinthiddencontent \
++))
++
++$(eval $(call gb_CppunitTest_use_libraries,sc_hst_print_hidden_content, \
++    comphelper \
++    cppu \
++    cppuhelper \
++    editeng \
++    i18nlangtag \
++    sal \
++    sc \
++    scqahelper \
++    sfx \
++    sot \
++    subsequenttest \
++    svl \
++    svl \
++    svx \
++    svxcore \
++    test \
++    tl \
++    unotest \
++    utl \
++    vcl \
++    $(if $(filter -fsanitize=vptr,$(gb_CXX)),salhelper) \
++))
++
++$(eval $(call gb_CppunitTest_set_include,sc_hst_print_hidden_content,\
++    -I$(SRCDIR)/sc/source/ui/inc \
++    -I$(SRCDIR)/sc/inc \
++    $$(INCLUDE) \
++))
++
++$(eval $(call gb_CppunitTest_use_sdk_api,sc_hst_print_hidden_content))
++
++$(eval $(call gb_CppunitTest_use_ure,sc_hst_print_hidden_content))
++$(eval $(call gb_CppunitTest_use_vcl,sc_hst_print_hidden_content))
++
++$(eval $(call gb_CppunitTest_use_rdb,sc_hst_print_hidden_content,services))
++
++$(eval $(call gb_CppunitTest_use_configuration,sc_hst_print_hidden_content))
++
++$(eval $(call gb_CppunitTest_add_arguments,sc_hst_print_hidden_content, \
++    -env:arg-env=$(gb_Helper_LIBRARY_PATH_VAR)"$$$${$(gb_Helper_LIBRARY_PATH_VAR)+=$$$$$(gb_Helper_LIBRARY_PATH_VAR)}" \
++))
++
++# vim: set noet sw=4 ts=4:
+diff --git a/sc/Module_sc.mk b/sc/Module_sc.mk
+index b5ffe98..507a76d 100644
+--- a/sc/Module_sc.mk
++++ b/sc/Module_sc.mk
+@@ -120,6 +120,7 @@ $(eval $(call gb_Module_add_slowcheck_targets,sc, \
+ 	CppunitTest_sc_hst_excel1900_dates \
+ 	CppunitTest_sc_hst_view_mode \
+ 	CppunitTest_sc_hst_page_layout \
++	CppunitTest_sc_hst_print_hidden_content \
+ 	CppunitTest_sc_vba_macro_test \
+ 	CppunitTest_sc_a11y \
+ 	CppunitTest_sc_filter_html \
+diff --git a/sc/inc/document.hxx b/sc/inc/document.hxx
+index a28ef29..b23d547 100644
+--- a/sc/inc/document.hxx
++++ b/sc/inc/document.hxx
+@@ -1560,6 +1560,9 @@ public:
+                                     bool bLeftIsEmpty = false,
+                                     ScRange* pLastRange = nullptr,
+                                     tools::Rectangle* pLastMM = nullptr ) const;
++    /// HST Office: the range has content or borders only in hidden rows or columns (IsPrintEmpty)
++    bool              IsContentOnlyInHiddenCells( SCCOL nStartCol, SCROW nStartRow,
++                                                  SCCOL nEndCol, SCROW nEndRow, SCTAB nTab ) const;
+ 
+     void            SkipOverlapped( SCCOL& rCol, SCROW& rRow, SCTAB nTab ) const;
+     bool            IsHorOverlapped( SCCOL nCol, SCROW nRow, SCTAB nTab ) const;
+diff --git a/sc/qa/unit/uicalc/hstprinthiddencontent.cxx b/sc/qa/unit/uicalc/hstprinthiddencontent.cxx
+new file mode 100644
+index 0000000..d11117c
+--- /dev/null
++++ b/sc/qa/unit/uicalc/hstprinthiddencontent.cxx
+@@ -0,0 +1,250 @@
++/* -*- Mode: C++; tab-width: 4; indent-tabs-mode: nil; c-basic-offset: 4 -*- */
++/*
++ * SPDX-License-Identifier: LicenseRef-HST-Proprietary
++ * Copyright (c) HASON TECH. HST Office.
++ */
++
++// HST Office: as in Excel, a page whose content is all in hidden rows or columns is not printed or
++// exported (with "Suppress output of empty pages", on by default). A form that ends in hidden rows
++// of text printed a blank last page. No page that shows something is lost: content, a border, a
++// background, a drawing object or text overflowing from the left keeps it, so do a merged cell and
++// a cell note in hidden cells; a print area set by hand and repeated rows work the same way; the
++// Page Break Preview numbers the pages as they print.
++// Each case is a new workbook whose pages are set by manual breaks.
++
++#include "../helper/qahelper.hxx"
++
++#include <com/sun/star/awt/Point.hpp>
++#include <com/sun/star/awt/Size.hpp>
++#include <com/sun/star/drawing/XDrawPagesSupplier.hpp>
++#include <com/sun/star/drawing/XShape.hpp>
++#include <com/sun/star/drawing/XShapes.hpp>
++#include <com/sun/star/lang/XMultiServiceFactory.hpp>
++#include <com/sun/star/view/XRenderable.hpp>
++#include <comphelper/propertyvalue.hxx>
++#include <editeng/borderline.hxx>
++#include <editeng/boxitem.hxx>
++#include <editeng/brushitem.hxx>
++#include <vcl/scheduler.hxx>
++#include <docsh.hxx>
++#include <document.hxx>
++#include <pagedata.hxx>
++#include <postit.hxx>
++#include <scitems.hxx>
++#include <tabvwsh.hxx>
++
++#include <rtl/ustrbuf.hxx>
++
++#include <functional>
++
++using namespace css;
++
++namespace
++{
++class ScHstPrintHiddenContentTest : public ScModelTestBase
++{
++public:
++    ScHstPrintHiddenContentTest()
++        : ScModelTestBase(u"sc/qa/unit/uicalc/data"_ustr)
++    {
++    }
++
++    /// A new workbook made by rBuild; the number of pages it prints (and exports).
++    sal_Int32 printedPages(const std::function<void(ScDocument&)>& rBuild)
++    {
++        if (mxComponent.is())
++            dispose();
++        createScDoc();
++        rBuild(*getScDoc());
++        uno::Reference<view::XRenderable> xRenderable(mxComponent, uno::UNO_QUERY_THROW);
++        const sal_Int32 nPrinted = xRenderable->getRendererCount(
++            uno::Any(mxComponent), { comphelper::makePropertyValue(u"IsPrinter"_ustr, true) });
++        // a PDF export counts the pages the same way
++        CPPUNIT_ASSERT_EQUAL(nPrinted,
++                             xRenderable->getRendererCount(uno::Any(mxComponent), {}));
++        return nPrinted;
++    }
++
++    /// The page numbers of the Page Break Preview of the first sheet, page by page (left to right
++    /// per row band), -1 for a page that is not printed: "1 -1 2".
++    OUString previewNumbers()
++    {
++        dispatchCommand(mxComponent, u".uno:PagebreakMode"_ustr, {});
++        Scheduler::ProcessEventsToIdle();
++        ScPageBreakData* pData = getViewShell()->GetPageBreakData();
++        CPPUNIT_ASSERT(pData);
++        CPPUNIT_ASSERT_EQUAL(size_t(1), pData->GetCount());
++        const ScPrintRangeData& rRange = pData->GetData(0);
++        OUStringBuffer aNumbers;
++        for (size_t nRow = 0; nRow < rRange.GetPagesY(); ++nRow)
++            for (size_t nCol = 0; nCol < rRange.GetPagesX(); ++nCol)
++            {
++                if (!aNumbers.isEmpty())
++                    aNumbers.append(' ');
++                aNumbers.append(static_cast<sal_Int64>(rRange.GetPageNumber(nRow, nCol)));
++            }
++        return aNumbers.makeStringAndClear();
++    }
++
++    /// A1 on page 1, a manual break before row 2: what rows 2-4 hold decides page 2.
++    static void rowPages(ScDocument& rDoc)
++    {
++        rDoc.SetString(ScAddress(0, 0, 0), u"page 1"_ustr);
++        rDoc.SetRowBreak(1, 0, false, true);
++    }
++
++    /// rowPages and text in row 3, hidden.
++    static void hiddenRowText(ScDocument& rDoc)
++    {
++        rowPages(rDoc);
++        rDoc.SetString(ScAddress(0, 2, 0), u"hidden"_ustr);
++        rDoc.SetRowHidden(2, 2, 0, true);
++    }
++};
++}
++
++CPPUNIT_TEST_FIXTURE(ScHstPrintHiddenContentTest, testHiddenRowsOnlyPageIsNotPrinted)
++{
++    // the cause: the page of rows 2-3 had text only in hidden row 3 and printed blank
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), printedPages(hiddenRowText));
++    // shown, the text prints on page 2
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([](ScDocument& rDoc) {
++                             hiddenRowText(rDoc);
++                             rDoc.SetRowHidden(2, 2, 0, false);
++                         }));
++    // as B09-TS: visible empty rows, then the hidden list that ends the sheet
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), printedPages([](ScDocument& rDoc) {
++                             rowPages(rDoc);
++                             for (SCROW nRow = 3; nRow < 8; ++nRow)
++                                 rDoc.SetString(ScAddress(0, nRow, 0), u"list"_ustr);
++                             rDoc.SetRowHidden(3, 7, 0, true);
++                         }));
++    // an empty page stays left out, and a page of visible text stays printed
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), printedPages(rowPages));
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([](ScDocument& rDoc) {
++                             rowPages(rDoc);
++                             rDoc.SetString(ScAddress(0, 2, 0), u"shown"_ustr);
++                         }));
++}
++
++CPPUNIT_TEST_FIXTURE(ScHstPrintHiddenContentTest, testHiddenColumnsOnlyPageIsNotPrinted)
++{
++    // pages A, B:C and D by manual breaks; C (hidden) holds the only text of page 2
++    const auto aColumnPages = [](ScDocument& rDoc) {
++        rDoc.SetString(ScAddress(0, 0, 0), u"page 1"_ustr);
++        rDoc.SetColBreak(1, 0, false, true);
++        rDoc.SetString(ScAddress(2, 0, 0), u"hidden"_ustr);
++        rDoc.SetColHidden(2, 2, 0, true);
++        rDoc.SetColBreak(3, 0, false, true);
++        rDoc.SetString(ScAddress(3, 0, 0), u"page 3"_ustr);
++    };
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages(aColumnPages));
++    // the Page Break Preview shows the page of B:C unnumbered, D as page 2, as printed
++    CPPUNIT_ASSERT_EQUAL(u"1 -1 2"_ustr, previewNumbers());
++
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(3), printedPages([&aColumnPages](ScDocument& rDoc) {
++                             aColumnPages(rDoc);
++                             rDoc.SetColHidden(2, 2, 0, false);
++                         }));
++    CPPUNIT_ASSERT_EQUAL(u"1 2 3"_ustr, previewNumbers());
++}
++
++CPPUNIT_TEST_FIXTURE(ScHstPrintHiddenContentTest, testWhatShowsKeepsThePage)
++{
++    // page 2 has its text in hidden row 3 and something that shows in visible row 2
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([](ScDocument& rDoc) {
++                             hiddenRowText(rDoc);
++                             ::editeng::SvxBorderLine aLine(nullptr, 20);
++                             SvxBoxItem aBox(ATTR_BORDER);
++                             aBox.SetLine(&aLine, SvxBoxItemLine::BOTTOM);
++                             rDoc.ApplyAttr(0, 1, 0, aBox);
++                         }));
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([](ScDocument& rDoc) {
++                             hiddenRowText(rDoc);
++                             rDoc.ApplyAttr(0, 1, 0, SvxBrushItem(COL_YELLOW, ATTR_BACKGROUND));
++                         }));
++    // a drawing object over row 2
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([this](ScDocument& rDoc) {
++                             hiddenRowText(rDoc);
++                             const tools::Rectangle aCell = rDoc.GetMMRect(0, 1, 0, 1, 0);
++                             uno::Reference<lang::XMultiServiceFactory> xFactory(
++                                 mxComponent, uno::UNO_QUERY_THROW);
++                             uno::Reference<drawing::XShape> xShape(
++                                 xFactory->createInstance(u"com.sun.star.drawing.RectangleShape"_ustr),
++                                 uno::UNO_QUERY_THROW);
++                             uno::Reference<drawing::XDrawPagesSupplier> xPages(
++                                 mxComponent, uno::UNO_QUERY_THROW);
++                             uno::Reference<drawing::XShapes> xPage(
++                                 xPages->getDrawPages()->getByIndex(0), uno::UNO_QUERY_THROW);
++                             xPage->add(xShape);
++                             xShape->setPosition(awt::Point(aCell.Left(), aCell.Top()));
++                             xShape->setSize(awt::Size(1000, 300));
++                         }));
++    // a merge that starts in the hidden row and ends in a visible one is kept as before
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([](ScDocument& rDoc) {
++                             hiddenRowText(rDoc);
++                             rDoc.DoMerge(0, 2, 0, 3, 0);
++                         }));
++    // a cell note in the hidden row is kept as before (notes can print with the page)
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([](ScDocument& rDoc) {
++                             hiddenRowText(rDoc);
++                             rDoc.GetOrCreateNote(ScAddress(0, 2, 0))
++                                 ->SetText(ScAddress(0, 2, 0), u"note"_ustr);
++                         }));
++}
++
++CPPUNIT_TEST_FIXTURE(ScHstPrintHiddenContentTest, testTextOverflowKeepsThePage)
++{
++    // print area A1:C1 by hand, a break before B, text in hidden C: the page of B:C is empty
++    // unless the text of A1 runs on into B
++    const auto aPrintArea = [](ScDocument& rDoc, const OUString& rText) {
++        rDoc.SetString(ScAddress(0, 0, 0), rText);
++        rDoc.SetColBreak(1, 0, false, true);
++        rDoc.SetString(ScAddress(2, 0, 0), u"hidden"_ustr);
++        rDoc.SetColHidden(2, 2, 0, true);
++        rDoc.ClearPrintRanges(0);
++        rDoc.AddPrintRange(0, ScRange(0, 0, 0, 2, 0, 0));
++    };
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), printedPages([&aPrintArea](ScDocument& rDoc) {
++                             aPrintArea(rDoc, u"A"_ustr);
++                         }));
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([&aPrintArea](ScDocument& rDoc) {
++                             aPrintArea(rDoc, u"a text far wider than column A, it runs on into B"_ustr);
++                         }));
++}
++
++CPPUNIT_TEST_FIXTURE(ScHstPrintHiddenContentTest, testPrintAreaAndRepeatedRows)
++{
++    // a print area set by hand: the same as the used area
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), printedPages([](ScDocument& rDoc) {
++                             hiddenRowText(rDoc);
++                             rDoc.ClearPrintRanges(0);
++                             rDoc.AddPrintRange(0, ScRange(0, 0, 0, 0, 4, 0));
++                         }));
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([](ScDocument& rDoc) {
++                             hiddenRowText(rDoc);
++                             rDoc.SetString(ScAddress(0, 3, 0), u"shown"_ustr);
++                             rDoc.ClearPrintRanges(0);
++                             rDoc.AddPrintRange(0, ScRange(0, 0, 0, 0, 4, 0));
++                         }));
++    // row 1 repeated on every page: a page holding only the repeated row and hidden text is
++    // left out, one with text of its own prints with the repeated row
++    const auto aRepeated = [](ScDocument& rDoc, bool bShowRow4) {
++        rDoc.SetString(ScAddress(0, 0, 0), u"title"_ustr);
++        rDoc.SetString(ScAddress(0, 1, 0), u"page 1"_ustr);
++        rDoc.SetRepeatRowRange(0, ScRange(0, 0, 0, 0, 0, 0));
++        rDoc.SetRowBreak(2, 0, false, true);
++        rDoc.SetString(ScAddress(0, 3, 0), u"row 4"_ustr);
++        rDoc.SetRowHidden(3, 3, 0, !bShowRow4);
++    };
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(1), printedPages([&aRepeated](ScDocument& rDoc) {
++                             aRepeated(rDoc, false);
++                         }));
++    CPPUNIT_ASSERT_EQUAL(sal_Int32(2), printedPages([&aRepeated](ScDocument& rDoc) {
++                             aRepeated(rDoc, true);
++                         }));
++}
++
++CPPUNIT_PLUGIN_IMPLEMENT();
++
++/* vim:set shiftwidth=4 softtabstop=4 expandtab: */
+diff --git a/sc/source/core/data/documen9.cxx b/sc/source/core/data/documen9.cxx
+index 2acf3b2..f3f4ea2 100644
+--- a/sc/source/core/data/documen9.cxx
++++ b/sc/source/core/data/documen9.cxx
+@@ -51,6 +51,8 @@
+ #include <conditio.hxx>
+ #include <documentlinkmgr.hxx>
+ #include <userdat.hxx>
++#include <algorithm>
++#include <dociter.hxx>
+ #include <tablestyle.hxx>
+ #include <TableStyleGenerator.hxx>
+ #include <HstTableStyles.hxx>
+@@ -466,16 +468,71 @@ SdrObject* ScDocument::GetObjectAtPoint( SCTAB nTab, const Point& rPos )
+     return pFound;
+ }
+ 
++// HST Office: as Excel, a page whose content is all in hidden rows or columns prints nothing and is
++// left out with the empty pages: a sheet that ends in hidden rows of text (the hidden list below a
++// form) printed a blank last page. True only when the range has content or borders, every visible
++// part of it has none (no cell content, border, background, shadow or conditional format), and it
++// has no merged cell (a merge that starts in a hidden cell can show in visible ones) and no cell
++// note (notes can be printed with the page). Drawing objects and text overflowing from the left are
++// checked by IsPrintEmpty as before.
++bool ScDocument::IsContentOnlyInHiddenCells( SCCOL nStartCol, SCROW nStartRow,
++                                             SCCOL nEndCol, SCROW nEndRow, SCTAB nTab ) const
++{
++    const ScRange aRange(nStartCol, nStartRow, nTab, nEndCol, nEndRow, nTab);
++    // no hidden row and no hidden column: what is there shows (the visible and the hidden columns
++    // alternate, so the first run of visible columns reaches the end when none is hidden)
++    SCCOL nVisibleEnd = nStartCol;
++    if (!HasHiddenRows(nStartRow, nEndRow, nTab) && !ColHidden(nStartCol, nTab, nullptr, &nVisibleEnd)
++        && nVisibleEnd >= nEndCol)
++        return false;
++    if (HasAttrib(aRange, HasAttrFlags::Merged | HasAttrFlags::Overlapped)
++        || !IsNotesBlockEmpty(nStartCol, nStartRow, nEndCol, nEndRow, nTab))
++        return false;
++
++    // the visible blocks: runs of visible rows by runs of visible columns
++    for (SCROW nRow = nStartRow; nRow <= nEndRow;)
++    {
++        SCROW nLastRow = nRow;
++        const bool bRowHidden = RowHidden(nRow, nTab, nullptr, &nLastRow);
++        nLastRow = std::clamp(nLastRow, nRow, nEndRow);
++        for (SCCOL nCol = nStartCol; !bRowHidden && nCol <= nEndCol;)
++        {
++            SCCOL nLastCol = nCol;
++            const bool bColHidden = ColHidden(nCol, nTab, nullptr, &nLastCol);
++            nLastCol = std::clamp(nLastCol, nCol, nEndCol);
++            if (!bColHidden)
++            {
++                if (!IsBlockEmpty(nCol, nRow, nLastCol, nLastRow, nTab)
++                    || HasAttrib(ScRange(nCol, nRow, nTab, nLastCol, nLastRow, nTab),
++                                 HasAttrFlags::Lines | HasAttrFlags::Shadow
++                                     | HasAttrFlags::Conditional))
++                    return false;
++                // a background (or any other visible attribute) shows on the page
++                ScDocAttrIterator aAttrIter(const_cast<ScDocument&>(*this), nTab, nCol, nRow,
++                                            nLastCol, nLastRow);
++                SCCOL nAttrCol = 0;
++                SCROW nAttrRow1 = 0, nAttrRow2 = 0;
++                while (const ScPatternAttr* pPattern = aAttrIter.GetNext(nAttrCol, nAttrRow1, nAttrRow2))
++                    if (pPattern->IsVisible())
++                        return false;
++            }
++            nCol = nLastCol + 1;
++        }
++        nRow = nLastRow + 1;
++    }
++    return true;
++}
++
+ bool ScDocument::IsPrintEmpty( SCCOL nStartCol, SCROW nStartRow,
+                                 SCCOL nEndCol, SCROW nEndRow,
+                                 SCTAB nTab, bool bLeftIsEmpty,
+                                 ScRange* pLastRange, tools::Rectangle* pLastMM ) const
+ {
+-    if (!IsBlockEmpty( nStartCol, nStartRow, nEndCol, nEndRow, nTab ))
+-        return false;
+-
+-    if (HasAttrib(ScRange(nStartCol, nStartRow, nTab, nEndCol, nEndRow, nTab), HasAttrFlags::Lines))
+-        // We want to print sheets with borders even if there is no cell content.
++    // We want to print sheets with borders even if there is no cell content.
++    // HST Office: not content or borders that are all in hidden rows or columns.
++    if ((!IsBlockEmpty( nStartCol, nStartRow, nEndCol, nEndRow, nTab )
++         || HasAttrib(ScRange(nStartCol, nStartRow, nTab, nEndCol, nEndRow, nTab), HasAttrFlags::Lines))
++        && !IsContentOnlyInHiddenCells(nStartCol, nStartRow, nEndCol, nEndRow, nTab))
+         return false;
+ 
+     tools::Rectangle aMMRect;
+diff --git a/sc/source/ui/docshell/pagedata.cxx b/sc/source/ui/docshell/pagedata.cxx
+index f109b9d..914fbc3 100644
+--- a/sc/source/ui/docshell/pagedata.cxx
++++ b/sc/source/ui/docshell/pagedata.cxx
+@@ -46,6 +46,43 @@ void ScPrintRangeData::SetPagesY( size_t nCount, const SCROW* pData )
+     std::copy_n( pData, nCount, mvPageEndY.data() );
+ }
+ 
++bool ScPrintRangeData::IsSkipped( size_t nRowPos, size_t nColPos ) const
++{
++    const size_t nIndex = nRowPos * mvPageEndX.size() + nColPos;
++    return nIndex < mvSkipped.size() && mvSkipped[nIndex];
++}
++
++tools::Long ScPrintRangeData::CountPrinted() const
++{
++    tools::Long nCount = 0;
++    for (size_t nRowPos = 0; nRowPos < mvPageEndY.size(); ++nRowPos)
++        for (size_t nColPos = 0; nColPos < mvPageEndX.size(); ++nColPos)
++            if (!IsSkipped(nRowPos, nColPos))
++                ++nCount;
++    return nCount;
++}
++
++tools::Long ScPrintRangeData::GetPageNumber( size_t nRowPos, size_t nColPos ) const
++{
++    if (IsSkipped(nRowPos, nColPos))
++        return -1;
++    // the pages printed before it, in the print order (top to bottom first, or left to right first)
++    tools::Long nPage = nFirstPage;
++    const size_t nOuter = bTopDown ? mvPageEndX.size() : mvPageEndY.size();
++    const size_t nInner = bTopDown ? mvPageEndY.size() : mvPageEndX.size();
++    for (size_t nO = 0; nO < nOuter; ++nO)
++        for (size_t nI = 0; nI < nInner; ++nI)
++        {
++            const size_t nRow = bTopDown ? nI : nO;
++            const size_t nCol = bTopDown ? nO : nI;
++            if (nRow == nRowPos && nCol == nColPos)
++                return nPage;
++            if (!IsSkipped(nRow, nCol))
++                ++nPage;
++        }
++    return -1;
++}
++
+ ScPageBreakData::ScPageBreakData(size_t nMax)
+ {
+     nUsed = 0;
+@@ -92,7 +129,8 @@ void ScPageBreakData::AddPages()
+         tools::Long nPage = pData[0].GetFirstPage();
+         for (size_t i=0; i+1<nUsed; i++)
+         {
+-            nPage += static_cast<tools::Long>(pData[i].GetPagesX())*pData[i].GetPagesY();
++            // HST Office: only the pages that are printed are numbered
++            nPage += pData[i].CountPrinted();
+             pData[i+1].SetFirstPage( nPage );
+         }
+     }
+diff --git a/sc/source/ui/inc/pagedata.hxx b/sc/source/ui/inc/pagedata.hxx
+index 265a857..de253a0 100644
+--- a/sc/source/ui/inc/pagedata.hxx
++++ b/sc/source/ui/inc/pagedata.hxx
+@@ -21,10 +21,13 @@
+ 
+ #include <tools/long.hxx>
+ #include <address.hxx>
++#include <scdllapi.h>
+ #include <memory>
++#include <utility>
+ #include <vector>
+ 
+-class ScPrintRangeData
++// HST Office: exported for CppunitTest_sc_hst_print_hidden_content (the Page Break Preview's numbers)
++class SC_DLLPUBLIC ScPrintRangeData
+ {
+ private:
+     ScRange     aPrintRange;
+@@ -32,6 +35,10 @@ private:
+                 mvPageEndX;
+     std::vector<SCROW>
+                 mvPageEndY;
++    /// HST Office: the pages that are not printed (empty, or content only in hidden cells), row
++    /// band by row band; empty when every page prints
++    std::vector<bool>
++                mvSkipped;
+     tools::Long        nFirstPage;
+     bool        bTopDown;
+     bool        bAutomatic;
+@@ -51,6 +58,14 @@ public:
+     size_t          GetPagesY() const       { return mvPageEndY.size();   }
+     const SCROW*    GetPageEndY() const     { return mvPageEndY.data(); }
+ 
++    /// HST Office: rSkipped[nRowPos * GetPagesX() + nColPos] is true for a page that is not printed
++    void            SetSkipped( std::vector<bool>&& rSkipped ) { mvSkipped = std::move(rSkipped); }
++    bool            IsSkipped( size_t nRowPos, size_t nColPos ) const;
++    /// the number of the pages that are printed
++    tools::Long     CountPrinted() const;
++    /// the printed page number of a page (the Page Break Preview's label), -1 when not printed
++    tools::Long     GetPageNumber( size_t nRowPos, size_t nColPos ) const;
++
+     void            SetFirstPage( tools::Long nNew )   { nFirstPage = nNew; }
+     tools::Long            GetFirstPage() const        { return nFirstPage; }
+     void            SetTopDown( bool bSet )     { bTopDown = bSet; }
+@@ -59,7 +74,7 @@ public:
+     bool            IsAutomatic() const         { return bAutomatic; }
+ };
+ 
+-class ScPageBreakData
++class SC_DLLPUBLIC ScPageBreakData
+ {
+ private:
+     size_t              nAlloc;
+diff --git a/sc/source/ui/view/gridwin4.cxx b/sc/source/ui/view/gridwin4.cxx
+index 7adc9b2..79a86e3 100644
+--- a/sc/source/ui/view/gridwin4.cxx
++++ b/sc/source/ui/view/gridwin4.cxx
+@@ -2091,11 +2091,14 @@ void ScGridWindow::DrawPagePreview( SCCOL nX1, SCROW nY1, SCCOL nX2, SCROW nY2,
+                             Point aPageEnd = mrViewData.GetScrPos(
+                                                     nPrEndX+1,nPrEndY+1, eWhich, true );
+ 
+-                            tools::Long nPageNo = rData.GetFirstPage();
+-                            if ( rData.IsTopDown() )
+-                                nPageNo += static_cast<tools::Long>(nColPos)*nRowBreaks+nRowPos;
+-                            else
+-                                nPageNo += static_cast<tools::Long>(nRowPos)*nColBreaks+nColPos;
++                            // HST Office: the number the page prints with; a page that is not
++                            // printed (empty, or content only in hidden cells) has none
++                            const tools::Long nPageNo = rData.GetPageNumber(nRowPos, nColPos);
++                            if ( nPageNo < 0 )
++                            {
++                                nPrStartX = nPrEndX + 1;
++                                continue;
++                            }
+ 
+                             OUString aThisPageStr = aPageStr.replaceFirst("%1", OUString::number(nPageNo));
+ 
+diff --git a/sc/source/ui/view/printfun.cxx b/sc/source/ui/view/printfun.cxx
+index a162c70..b7ddddd 100644
+--- a/sc/source/ui/view/printfun.cxx
++++ b/sc/source/ui/view/printfun.cxx
+@@ -385,6 +385,30 @@ void ScPrintFunc::FillPageData()
+         rData.SetPagesY( m_aRanges.m_nTotalY, m_aRanges.m_xPageEndY->data());
+     }
+ 
++    // HST Office: the pages that are left out (empty, or with content only in hidden cells), so the
++    // Page Break Preview numbers the pages as they print
++    std::vector<bool> aSkipped;
++    if (aTableParam.bSkipEmpty && !m_aRanges.m_xPageEndY->empty() && !m_aRanges.m_xPageEndX->empty())
++    {
++        const size_t nPagesX = m_aRanges.m_nPagesX;
++        aSkipped.assign(m_aRanges.m_nTotalY * nPagesX, false);
++        SCROW nBandStart = nStartRow;
++        for (size_t nY = 0; nY < m_aRanges.m_nTotalY; ++nY)
++        {
++            const ScPageRowEntry* pEntry = nullptr;
++            for (const auto& [nIndex, rEntry] : *m_aRanges.m_xPageRows)
++                if (nIndex < m_aRanges.m_nPagesY && rEntry.GetStartRow() == nBandStart)
++                {
++                    pEntry = &rEntry;
++                    break;
++                }
++            for (size_t nX = 0; nX < nPagesX; ++nX)
++                aSkipped[nY * nPagesX + nX] = !pEntry || pEntry->IsHidden(nX);
++            nBandStart = (*m_aRanges.m_xPageEndY)[nY] + 1;
++        }
++    }
++    rData.SetSkipped(std::move(aSkipped));
++
+     //  Settings
+     rData.SetTopDown( aTableParam.bTopDown );
+     rData.SetAutomatic( !aAreaParam.bPrintArea );
