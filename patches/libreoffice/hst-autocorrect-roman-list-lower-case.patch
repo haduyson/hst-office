@@ -1,0 +1,144 @@
+HST Office: "i) abc" and Enter make the list i), ii), iii) in lower case, as in the reference suite.
+
+With AutoCorrect's "Bulleted and numbered lists" on (the ribbon's Tự sửa switch; off by default), one letter typed as
+the label at the start of a paragraph ("i) ", "(i) ") stays as typed. Before, the replacement table of the text's
+language changed the letter as a word when the blank after the label was typed ("i" -> "I" in English, the default
+text language), so the list made at Enter was upper-case roman: I), II), III). Upper-case labels typed as "I) " stay
+I), II). Nothing changes while lists are not made: then "i) " is text and the table works as before.
+
+- SwAutoCorrDoc::ChgAutoCorrWord: no replacement for a one-letter "x)" or "(x)" label alone at the start of a
+  paragraph that is not in a list yet, while lists are made while typing.
+- sw qa core doc: "i) abc" typed with real key presses gives i), ii), iii) (with a check that the table replaces
+  "i" in the test's language), "(i)" in the label kinds, and "I) abc" stays replaced while lists are not made.
+Needs hst-autocorrect-letter-list.patch (the label kinds test).
+License: modified upstream files keep their license (MPL-2.0).
+Test: make CppunitTest_sw_core_doc (testHstAutoRomanListKeepsLowerCaseLabel, testHstAutoLetterListKinds,
+testHstOneLetterLabelReplacedWhileListsAreNotMade).
+---
+--- a/sw/qa/core/doc/doc.cxx
++++ b/sw/qa/core/doc/doc.cxx
+@@ -1781,8 +1781,9 @@
+         // (two letters: a longer first word is capitalized at the start of a sentence, "Iii.")
+         { u"ii. abc", u"ii.", u"iii.", false },
+         { u"I) abc", u"I)", u"II)", false },
+-        // "i" alone and labels of more letters stay roman numbers
+-        { u"i) abc", u"i)", u"ii)", /*bAnyCase=*/true },
++        // "i" alone and labels of more letters stay roman numbers; "i" stays lower case, as typed
++        { u"i) abc", u"i)", u"ii)", false },
++        { u"(i) abc", u"(i)", u"(ii)", false },
+         { u"iv) abc", u"iv)", u"v)", false },
+         { u"ci) abc", u"ci)", u"cii)", false },
+         // letters that stay text
+@@ -1850,6 +1851,61 @@
+     ErrorRegistry::Reset();
+ }
+ 
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoRomanListKeepsLowerCaseLabel)
++{
++    // Given AutoCorrect making lists while typing:
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/true);
++    createSwDoc();
++    SwDocShell* pDocShell = getSwDocShell();
++    SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++    SwEditWin& rEditWin = pDocShell->GetView()->GetEditWin();
++
++    // The replacement table of the text's language makes the word "i" "I" while typing:
++    lcl_typeIntoEditWin(rEditWin, u"so i do\n");
++    const SwNodeOffset nControl = pWrtShell->GetCursor()->GetPointNode().GetIndex() - SwNodeOffset(1);
++    CPPUNIT_ASSERT_EQUAL_MESSAGE("no i -> I replacement while typing", u"So I do"_ustr,
++                                getSwDoc()->GetNodes()[nControl]->GetTextNode()->GetText());
++
++    // When typing "i) abc", Enter, "def" and Enter:
++    lcl_typeIntoEditWin(rEditWin, u"i) abc\ndef\n");
++
++    // Then, as in the reference suite, the list is numbered i), ii), iii) (without the fix, the table
++    // made the typed label "I)" and the list I), II), III)):
++    SwDoc* pDoc = getSwDoc();
++    const SwNodeOffset nThird = pWrtShell->GetCursor()->GetPointNode().GetIndex();
++    SwTextNode* pFirst = pDoc->GetNodes()[nThird - SwNodeOffset(2)]->GetTextNode();
++    SwTextNode* pSecond = pDoc->GetNodes()[nThird - SwNodeOffset(1)]->GetTextNode();
++    SwTextNode* pThird = pWrtShell->GetCursor()->GetPointNode().GetTextNode();
++    CPPUNIT_ASSERT(pFirst);
++    CPPUNIT_ASSERT(pSecond);
++    CPPUNIT_ASSERT(pThird);
++    CPPUNIT_ASSERT_MESSAGE("no list after i) abc + Enter", pFirst->GetNumRule());
++    CPPUNIT_ASSERT_EQUAL(u"i)"_ustr, pFirst->GetNumString());
++    CPPUNIT_ASSERT_EQUAL(u"ii)"_ustr, pSecond->GetNumString());
++    CPPUNIT_ASSERT_EQUAL(u"iii)"_ustr, pThird->GetNumString());
++    ErrorRegistry::Reset();
++}
++
++CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstOneLetterLabelReplacedWhileListsAreNotMade)
++{
++    // Given lists made while typing turned off (the default):
++    AutoListWhileTypingGuard aGuard(/*bAutoList=*/false);
++    createSwDoc();
++    SwDocShell* pDocShell = getSwDocShell();
++    SwWrtShell* pWrtShell = pDocShell->GetWrtShell();
++
++    // When typing "i) abc" and Enter:
++    lcl_typeIntoEditWin(pDocShell->GetView()->GetEditWin(), u"i) abc\n");
++
++    // Then the paragraph is text and the replacement table works as before (no list label to keep):
++    const SwNodeOffset nFirst = pWrtShell->GetCursor()->GetPointNode().GetIndex() - SwNodeOffset(1);
++    SwTextNode* pFirst = getSwDoc()->GetNodes()[nFirst]->GetTextNode();
++    CPPUNIT_ASSERT(pFirst);
++    CPPUNIT_ASSERT(!pFirst->GetNumRule());
++    CPPUNIT_ASSERT_EQUAL(u"I) abc"_ustr, pFirst->GetText());
++    ErrorRegistry::Reset();
++}
++
+ CPPUNIT_TEST_FIXTURE(SwCoreDocTest, testHstAutoListWhileTypingSwitch)
+ {
+     // Given lists made while typing:
+--- a/sw/source/core/edit/acorrect.cxx
++++ b/sw/source/core/edit/acorrect.cxx
+@@ -34,15 +34,39 @@
+ #include <com/sun/star/linguistic2/XHyphenator.hpp>
+ #include <com/sun/star/linguistic2/XHyphenatedWord.hpp>
+ #include <osl/diagnose.h>
++#include <rtl/character.hxx>
+ #include <svl/numformat.hxx>
+ 
+ #include <editeng/acorrcfg.hxx>
++#include <editeng/swafopt.hxx>
+ #include <IDocumentRedlineAccess.hxx>
+ #include <rootfrm.hxx>
+ 
+ using namespace ::com::sun::star;
+ 
+ namespace {
++// HST: true for one letter typed as the label of a list at the start of a paragraph ("i) ", "(i) ")
++// while AutoCorrect makes lists: the label stays as typed, as in the reference suite, so "i) abc" and
++// Enter make the list i), ii) and not I), II). Otherwise the replacement table changes the letter as a
++// word ("i" -> "I" in English) before Enter reads the label.
++bool lcl_IsHstOneLetterListLabel(const SwTextNode& rNode, std::u16string_view rText,
++                                 sal_Int32 nSttPos, sal_Int32 nEndPos)
++{
++    const sal_Int32 nLen = static_cast<sal_Int32>(rText.size());
++    if (nEndPos != nSttPos + 1 || nEndPos >= nLen || !rtl::isAsciiAlpha(rText[nSttPos]))
++        return false;
++    // "x)" or "(x)" from the start of the paragraph, then only the blank just typed
++    if (nSttPos == 1 ? rText[0] != '(' : nSttPos != 0)
++        return false;
++    if (rText[nEndPos] != ')')
++        return false;
++    for (sal_Int32 i = nEndPos + 1; i < nLen; ++i)
++        if (rText[i] != ' ' && rText[i] != '\t')
++            return false;
++    const SvxSwAutoFormatFlags* pFlags = SwEditShell::GetAutoFormatFlags();
++    return SvxAutoCorrCfg::Get().IsAutoFormatByInput() && pFlags && pFlags->bSetNumRule
++           && !rNode.GetNumRule();
++}
+ 
+ class PaMIntoCursorShellRing
+ {
+@@ -399,6 +423,8 @@
+     assert(pFrame);
+ 
+     OUString sFrameText = pFrame->GetText();
++    if (lcl_IsHstOneLetterListLabel(*pTextNd, sFrameText, rSttPos, nEndPos))
++        return bRet;
+     sal_Int32 sttPos = rSttPos;
+     auto pStatus = rACorrect.SearchWordsInList(sFrameText, sttPos, nEndPos,
+                                                *this, aLanguageTag);
