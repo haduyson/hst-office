@@ -19,7 +19,9 @@ vcl/osx (macOS only; Windows and Linux do not change):
   full screen plays the Space swipe.
 - A hidden tab that owns a full screen Space is never ordered out: it is closed (tdf#161623), and only when no tab
   is entering full screen (windowDidEnterFullScreen / windowDidFailToEnterFullScreen / windowDidExitFullScreen,
-  at the latest 4 s after the transition started); shown again before that, it keeps its Space.
+  at the latest 4 s after the transition started); shown again before that, it keeps its Space. Until then it
+  ignores the mouse and is never the key window; afterwards the shown tab comes to the front so AppKit shows its
+  Space. A tab waits for another tab's transition to end before it enters full screen (one at a time).
 - Command-w closes the tab that owns the Space: the framework removes it from the group before it shows the
   neighbour, so the frame remembers it as the full screen hand-over for that tab window.
 - The tab keyed after a hide, ToTop and the full screen check use the vcl shown state (mbShown), never isVisible.
@@ -31,7 +33,7 @@ fullscreen) on the build of this branch.
 ---
 --- a/vcl/inc/osx/salframe.h
 +++ b/vcl/inc/osx/salframe.h
-@@ -111,6 +111,12 @@ public:
+@@ -111,6 +111,13 @@ public:
      // HST Office: window of a document tab group (see DocumentTabGroup in the framework)
      bool                            mbTabGroupMember;
      sal_uInt32                      mnTabGroupId;
@@ -41,10 +43,11 @@ fullscreen) on the build of this branch.
 +    bool                            mbTabFullScreenRequest;
 +    bool                            mbTabFullScreenEntering;
 +    bool                            mbTabCloseDeferred;
++    sal_uInt64                      mnTabFullScreenSerial;
  
      // Is window in native full screen mode
      bool                            mbNativeFullScreen;
-@@ -134,11 +140,17 @@ public:
+@@ -134,11 +141,17 @@ public:
      virtual void                SetTitle( const OUString& rTitle ) override;
      virtual void                SetIcon( sal_uInt16 nIcon ) override;
      virtual void                SetRepresentedURL( const OUString& ) override;
@@ -67,7 +70,7 @@ fullscreen) on the build of this branch.
      virtual void                SetMinClientSize( tools::Long nWidth, tools::Long nHeight )
 --- a/vcl/osx/salframe.cxx
 +++ b/vcl/osx/salframe.cxx
-@@ -60,6 +60,118 @@ AquaSalFrame* AquaSalFrame::s_pHeadlessFocusFrame = nullptr;
+@@ -60,6 +60,171 @@ AquaSalFrame* AquaSalFrame::s_pHeadlessFocusFrame = nullptr;
  // HST Office: frames of the document tab group, in no particular order
  static std::vector<AquaSalFrame*> s_aTabGroupFrames;
  
@@ -75,6 +78,11 @@ fullscreen) on the build of this branch.
 +// the framework removes it from the group before it shows the neighbour), and that window.
 +static AquaSalFrame* s_pFullScreenHandover = nullptr;
 +static sal_uInt32 s_nFullScreenHandoverGroup = 0;
++// HST Office: hidden tabs that left their tab window while their close waits for a transition
++static std::vector<AquaSalFrame*> s_aDeferredCloseFrames;
++// HST Office: every full screen request of a tab gets a new number (a late timeout of an earlier
++// request must not end a later transition)
++static sal_uInt64 s_nTabFullScreenSerial = 0;
 +
 +namespace
 +{
@@ -95,6 +103,33 @@ fullscreen) on the build of this branch.
 +                       { return p->mbTabFullScreenRequest || p->mbTabFullScreenEntering; });
 +}
 +
++bool lcl_otherTabEnteringFullScreen(const AquaSalFrame* pFrame)
++{
++    return std::any_of(s_aTabGroupFrames.begin(), s_aTabGroupFrames.end(),
++                       [pFrame](const AquaSalFrame* p)
++                       { return p != pFrame && p->mbTabFullScreenEntering; });
++}
++
++// The shown tab of rGroups' tab windows (the key one first) comes to the front: AppKit then shows
++// its Space, whatever Space closing a hidden tab left active.
++void lcl_frontShownTab(const std::vector<sal_uInt32>& rGroups)
++{
++    if (![NSApp isActive])
++        return;
++    AquaSalFrame* pFront = nullptr;
++    for (AquaSalFrame* pFrame : s_aTabGroupFrames)
++    {
++        if (!pFrame->mbShown || !pFrame->mpNSWindow
++            || std::find(rGroups.begin(), rGroups.end(), pFrame->mnTabGroupId) == rGroups.end()
++            || ![pFrame->mpNSWindow canBecomeKeyWindow])
++            continue;
++        if (!pFront || [pFrame->mpNSWindow isKeyWindow])
++            pFront = pFrame;
++    }
++    if (pFront)
++        [pFront->mpNSWindow makeKeyAndOrderFront: NSApp];
++}
++
 +// Tabs hidden while they owned a full screen Space are closed once no tab enters full screen
 +// any more: closing the window that owns the active Space while another window enters its own
 +// would leave the shown tab outside the active Space.
@@ -103,20 +138,36 @@ fullscreen) on the build of this branch.
 +    if (lcl_tabFullScreenTransitionRunning())
 +        return;
 +    std::vector<AquaSalFrame*> aClose;
++    std::vector<sal_uInt32> aGroups;
 +    for (AquaSalFrame* pFrame : s_aTabGroupFrames)
 +    {
 +        if (!pFrame->mbTabCloseDeferred)
 +            continue;
 +        pFrame->mbTabCloseDeferred = false;
 +        if (!pFrame->mbShown && pFrame->mpNSWindow)
++        {
++            aClose.push_back(pFrame);
++            aGroups.push_back(pFrame->mnTabGroupId);
++        }
++    }
++    for (AquaSalFrame* pFrame : s_aDeferredCloseFrames)
++    {
++        pFrame->mbTabCloseDeferred = false;
++        if (!pFrame->mbShown && pFrame->mpNSWindow)
 +            aClose.push_back(pFrame);
 +    }
++    s_aDeferredCloseFrames.clear();
 +    for (AquaSalFrame* pFrame : aClose)
 +    {
 +        // closing a window can run notifications that destroy frames
 +        if (AquaSalFrame::isAlive(pFrame) && !pFrame->mbShown && pFrame->mpNSWindow)
++        {
++            [pFrame->mpNSWindow setIgnoresMouseEvents: NO];
 +            [pFrame->mpNSWindow close]; // tdf#161623: never order out a full screen window
++        }
 +    }
++    if (!aClose.empty())
++        lcl_frontShownTab(aGroups);
 +}
 +
 +bool lcl_tabSheetOrModalRunning()
@@ -157,8 +208,10 @@ fullscreen) on the build of this branch.
 +        return;
 +    }
 +    // The file open panel is a sheet of the full screen tab (or a modal session runs) while the
-+    // opened document's window is shown: a Space transition then stalls. Wait for it to end.
-+    if (lcl_tabSheetOrModalRunning() && nTry < TAB_FULL_SCREEN_TRIES)
++    // opened document's window is shown: a Space transition then stalls. Wait for it to end, and
++    // for another tab that is entering full screen (AppKit runs one transition at a time).
++    if ((lcl_tabSheetOrModalRunning() || lcl_otherTabEnteringFullScreen(pFrame))
++        && nTry < TAB_FULL_SCREEN_TRIES)
 +    {
 +        lcl_enterTabFullScreenSoon(pFrame, nTry + 1, static_cast<int64_t>(NSEC_PER_SEC / 10));
 +        return;
@@ -172,12 +225,15 @@ fullscreen) on the build of this branch.
 +        return;
 +    }
 +    pFrame->mbTabFullScreenEntering = true;
++    const sal_uInt64 nSerial = ++s_nTabFullScreenSerial;
++    pFrame->mnTabFullScreenSerial = nSerial;
 +    [pWindow toggleFullScreen: nil];
 +    // AppKit may refuse the transition without a notification: never keep hidden tabs forever
 +    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, TAB_FULL_SCREEN_TIMEOUT_NS),
 +                   dispatch_get_main_queue(), ^{
 +        SolarMutexGuard aGuard;
-+        if (AquaSalFrame::isAlive(pFrame) && pFrame->mbTabFullScreenEntering)
++        if (AquaSalFrame::isAlive(pFrame) && pFrame->mbTabFullScreenEntering
++            && pFrame->mnTabFullScreenSerial == nSerial)
 +            pFrame->tabFullScreenTransitionEnded();
 +    });
 +}
@@ -186,22 +242,30 @@ fullscreen) on the build of this branch.
  AquaSalFrame::AquaSalFrame( SalFrame* pParent, SalFrameStyleFlags salFrameStyle ) :
      mpNSWindow(nil),
      mpNSView(nil),
-@@ -94,6 +206,9 @@ AquaSalFrame::AquaSalFrame( SalFrame* pParent, SalFrameStyleFlags salFrameStyle
+@@ -94,6 +259,10 @@ AquaSalFrame::AquaSalFrame( SalFrame* pParent, SalFrameStyleFlags salFrameStyle
      maInternalFullScreenExpectedRect( NSZeroRect ),
      mbTabGroupMember( false ),
      mnTabGroupId( 0 ),
 +    mbTabFullScreenRequest( false ),
 +    mbTabFullScreenEntering( false ),
 +    mbTabCloseDeferred( false ),
++    mnTabFullScreenSerial( 0 ),
      mbNativeFullScreen( false ),
      maNativeFullScreenRestoreRect( NSZeroRect ),
      mbHeadlessMode(Application::IsBitmapRendering())
-@@ -134,6 +249,18 @@ AquaSalFrame::~AquaSalFrame()
+@@ -134,6 +303,25 @@ AquaSalFrame::~AquaSalFrame()
      assert( GetSalData()->mpInstance->IsMainThread() );
  
      SetTabGroupMember( false );
 +    if( s_pFullScreenHandover == this )
 +        s_pFullScreenHandover = nullptr;
++    if( auto itDeferred = std::find( s_aDeferredCloseFrames.begin(), s_aDeferredCloseFrames.end(), this );
++        itDeferred != s_aDeferredCloseFrames.end() )
++    {
++        s_aDeferredCloseFrames.erase( itDeferred );
++        if( mpNSWindow && !mbHeadlessMode )
++            [mpNSWindow close];
++    }
 +    if( mbTabFullScreenRequest || mbTabFullScreenEntering )
 +    {
 +        // the transition of this window ends without a notification
@@ -215,7 +279,7 @@ fullscreen) on the build of this branch.
  
      // if the frame is destroyed and has the current menubar
      // set the default menubar
-@@ -401,18 +528,38 @@ void AquaSalFrame::SetTabGroupMember( bool bMember )
+@@ -401,18 +589,52 @@ void AquaSalFrame::SetTabGroupMember( bool bMember )
      {
          if( it == s_aTabGroupFrames.end() )
              s_aTabGroupFrames.push_back( this );
@@ -228,17 +292,31 @@ fullscreen) on the build of this branch.
 +            s_aTabGroupFrames.erase( it );
 +        // A closing tab leaves the group before the neighbour is shown: the neighbour still has to
 +        // know that the window is in native full screen.
++        // The neighbour is shown in the same call (DocumentTabGroup::removeMember).
 +        if( mbShown && !mbHeadlessMode && lcl_ownsFullScreenSpace( this ) )
 +        {
 +            s_pFullScreenHandover = this;
 +            s_nFullScreenHandoverGroup = mnTabGroupId;
++            dispatch_async(dispatch_get_main_queue(), ^{
++                SolarMutexGuard aGuard;
++                s_pFullScreenHandover = nullptr;
++            });
 +        }
 +        mbTabFullScreenRequest = false;
 +        if( mbTabCloseDeferred )
 +        {
-+            mbTabCloseDeferred = false;
-+            if( mpNSWindow && !mbShown )
-+                [mpNSWindow close];
++            // a hidden tab that keeps its Space during a transition gives it up after it
++            if( lcl_tabFullScreenTransitionRunning() )
++                s_aDeferredCloseFrames.push_back( this );
++            else
++            {
++                mbTabCloseDeferred = false;
++                if( mpNSWindow && !mbShown )
++                {
++                    [mpNSWindow setIgnoresMouseEvents: NO];
++                    [mpNSWindow close];
++                }
++            }
 +        }
      }
 -    else if( it != s_aTabGroupFrames.end() )
@@ -260,7 +338,7 @@ fullscreen) on the build of this branch.
  }
  
  void AquaSalFrame::SetTabGroupId( sal_uInt32 nGroup )
-@@ -422,41 +569,35 @@ void AquaSalFrame::SetTabGroupId( sal_uInt32 nGroup )
+@@ -422,41 +644,35 @@ void AquaSalFrame::SetTabGroupId( sal_uInt32 nGroup )
      if( mnTabGroupId == nGroup )
          return;
      mnTabGroupId = nGroup;
@@ -326,7 +404,7 @@ fullscreen) on the build of this branch.
  }
  
  void AquaSalFrame::SetRepresentedURL( const OUString& i_rDocURL )
-@@ -609,15 +750,20 @@ void AquaSalFrame::Show(bool bVisible, bool bNoActivate)
+@@ -609,15 +825,24 @@ void AquaSalFrame::Show(bool bVisible, bool bNoActivate)
          // trigger filling our backbuffer
          SendPaintEvent();
  
@@ -334,7 +412,11 @@ fullscreen) on the build of this branch.
 -        if( mbTabGroupMember )
 -            joinNativeFullScreenTabs();
 +        // HST Office: a tab shown again before its full screen Space was given up keeps it
-+        mbTabCloseDeferred = false;
++        if( mbTabCloseDeferred )
++        {
++            mbTabCloseDeferred = false;
++            [mpNSWindow setIgnoresMouseEvents: NO];
++        }
  
          if( bNoActivate || [mpNSWindow canBecomeKeyWindow] == NO )
              [mpNSWindow orderFront: NSApp];
@@ -350,7 +432,7 @@ fullscreen) on the build of this branch.
          if( mpParent )
          {
              /* #i92674# #i96433# we do not want an invisible parent to show up (which adding a visible
-@@ -653,25 +799,18 @@ void AquaSalFrame::Show(bool bVisible, bool bNoActivate)
+@@ -653,24 +878,21 @@ void AquaSalFrame::Show(bool bVisible, bool bNoActivate)
              [mpParent->mpNSWindow removeChildWindow: mpNSWindow];
  
          // HST Office: hiding a document tab. The tab that replaces it has been shown (and made
@@ -363,16 +445,6 @@ fullscreen) on the build of this branch.
 -                 || !([mpNSWindow styleMask] & NSWindowStyleMaskFullScreen) );
 -        const bool bAppWasActive = bTabGroupHide && [NSApp isActive];
 -        if( bTabGroupHide )
--        {
--            if( [mpNSWindow tabbedWindows] == nil )
--                [mpNSWindow orderOut: NSApp];
--            else if( [mpNSWindow isVisible] )
--            {
--                // still the selected tab (nothing replaced it): leave the group before hiding
--                [[mpNSWindow tabGroup] removeWindow: mpNSWindow];
--                [mpNSWindow orderOut: NSApp];
--            }
--        }
 +        // key) before, so ordering out a plain window is safe and plays no close animation. A
 +        // tab that owns a native full screen Space (or is entering one) is never ordered out: it
 +        // is closed below (tdf#161623), and only once the shown tab entered its own Space.
@@ -384,11 +456,22 @@ fullscreen) on the build of this branch.
 +        if( bTabHide && !bOwnsSpace )
 +            [mpNSWindow orderOut: NSApp];
 +        else if( bTabHide && ( mbTabFullScreenEntering || lcl_tabFullScreenTransitionRunning() ) )
+         {
+-            if( [mpNSWindow tabbedWindows] == nil )
+-                [mpNSWindow orderOut: NSApp];
+-            else if( [mpNSWindow isVisible] )
+-            {
+-                // still the selected tab (nothing replaced it): leave the group before hiding
+-                [[mpNSWindow tabGroup] removeWindow: mpNSWindow];
+-                [mpNSWindow orderOut: NSApp];
+-            }
++            // still on screen in its Space until then: no clicks into a hidden tab
 +            mbTabCloseDeferred = true;
++            [mpNSWindow setIgnoresMouseEvents: YES];
+         }
          else
          {
-         // Related: tdf#161623 close windows, don't order them out
-@@ -680,6 +819,8 @@ void AquaSalFrame::Show(bool bVisible, bool bNoActivate)
+@@ -680,6 +902,8 @@ void AquaSalFrame::Show(bool bVisible, bool bNoActivate)
          // the menubar and the Dock are hidden.
          [mpNSWindow close];
          }
@@ -397,7 +480,15 @@ fullscreen) on the build of this branch.
  
          // Related: tdf#165448 move parent window to front after closing window
          // When a floating window such as the dropdown list in the
-@@ -699,11 +840,12 @@ void AquaSalFrame::Show(bool bVisible, bool bNoActivate)
+@@ -693,25 +917,29 @@ void AquaSalFrame::Show(bool bVisible, bool bNoActivate)
+         // crash was found when rapidly dragging the border between two
+         // column headings side to side in a Calc document.
+         NSWindow *pKeyWin = [NSApp keyWindow];
+-        if( pKeyWin )
++        if( pKeyWin && !( mbTabCloseDeferred && pKeyWin == mpNSWindow ) )
+             [pKeyWin orderFront: NSApp];
+-        if( bAppWasActive )
++        if( bAppWasActive || ( mbTabCloseDeferred && pKeyWin == mpNSWindow ) )
          {
              // HST Office: the application stays in front when a tab closes: key the visible tab
              // and activate the application if hiding this window deactivated it
@@ -405,14 +496,31 @@ fullscreen) on the build of this branch.
 +            // (a tab whose close waits for the full screen transition is still on screen)
 +            if( ![NSApp keyWindow] || [NSApp keyWindow] == mpNSWindow )
              {
++                // a tab of this tab window first, then any shown tab
++                AquaSalFrame* pKey = nullptr;
                  for( AquaSalFrame* pTab : s_aTabGroupFrames )
                  {
 -                    if( pTab != this && pTab->mpNSWindow && [pTab->mpNSWindow isVisible]
+-                        && [pTab->mpNSWindow canBecomeKeyWindow] )
+-                    {
+-                        [pTab->mpNSWindow makeKeyAndOrderFront: NSApp];
+-                        break;
+-                    }
 +                    if( pTab != this && pTab->mpNSWindow && pTab->mbShown
-                         && [pTab->mpNSWindow canBecomeKeyWindow] )
-                     {
-                         [pTab->mpNSWindow makeKeyAndOrderFront: NSApp];
-@@ -1248,6 +1390,9 @@ void AquaSalFrame::ToTop(SalFrameToTop nFlags)
++                        && [pTab->mpNSWindow canBecomeKeyWindow]
++                        && ( !pKey || ( pTab->mnTabGroupId == mnTabGroupId
++                                        && pKey->mnTabGroupId != mnTabGroupId ) ) )
++                        pKey = pTab;
+                 }
++                if( pKey )
++                    [pKey->mpNSWindow makeKeyAndOrderFront: NSApp];
+             }
+-            if( ![NSApp isActive] )
++            if( bAppWasActive && ![NSApp isActive] )
+                 [NSApp activateIgnoringOtherApps: YES];
+         }
+     }
+@@ -1248,6 +1476,9 @@ void AquaSalFrame::ToTop(SalFrameToTop nFlags)
  
      OSX_SALDATA_RUNINMAIN( ToTop( nFlags ) )
  

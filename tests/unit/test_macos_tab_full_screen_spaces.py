@@ -67,7 +67,8 @@ class TabFullScreenSpaces(unittest.TestCase):
         self.assertRegex(hide, r"if\( bTabHide && !bOwnsSpace \)\s*\[mpNSWindow orderOut: NSApp\];")
         self.assertEqual(hide.count("orderOut"), 1)
         # a Space owner waits while a tab enters full screen, else it is closed (tdf#161623)
-        self.assertRegex(hide, r"mbTabFullScreenEntering \|\| lcl_tabFullScreenTransitionRunning\(\) \) \)\s*mbTabCloseDeferred = true;")
+        self.assertRegex(hide, r"mbTabFullScreenEntering \|\| lcl_tabFullScreenTransitionRunning\(\) \) \)\s*\{[^}]*"
+                               r"mbTabCloseDeferred = true;\s*\[mpNSWindow setIgnoresMouseEvents: YES\];")
         self.assertIn("[mpNSWindow close];", hide)
 
     def test_deferred_tabs_close_only_after_the_transition(self):
@@ -92,6 +93,14 @@ class TabFullScreenSpaces(unittest.TestCase):
                                r"replaces is in native full screen")
         self.assertIn("tabWindowInNativeFullScreen() )\n            requestTabFullScreen();", show)
 
+    def test_one_transition_at_a_time_and_no_stale_timeout(self):
+        enter = function(after(NAME, FRAME), "void lcl_enterTabFullScreen(AquaSalFrame* pFrame, int nTry)")
+        self.assertIn("lcl_otherTabEnteringFullScreen(pFrame)", enter)
+        self.assertIn("pFrame->mnTabFullScreenSerial == nSerial", enter)
+        flush = function(after(NAME, FRAME), "void lcl_closeDeferredTabs()")
+        self.assertIn("s_aDeferredCloseFrames", flush)
+        self.assertIn("lcl_frontShownTab(aGroups);", flush)
+
     def test_closing_tab_hands_over_full_screen(self):
         text = after(NAME, FRAME)
         member = added(NAME, FRAME)
@@ -105,6 +114,8 @@ class TabFullScreenSpaces(unittest.TestCase):
         declared = re.findall(r"^\s*bool\s+(mbTabFullScreen\w+|mbTabCloseDeferred);", added(NAME, HEADER), re.M)
         initialised = re.findall(r"^\s*(mbTabFullScreen\w+|mbTabCloseDeferred)\( false \),", added(NAME, FRAME), re.M)
         self.assertEqual(declared, ["mbTabFullScreenRequest", "mbTabFullScreenEntering", "mbTabCloseDeferred"])
+        self.assertRegex(added(NAME, HEADER), r"mbTabCloseDeferred;\n\s*sal_uInt64\s+mnTabFullScreenSerial;")
+        self.assertRegex(added(NAME, FRAME), r"mbTabCloseDeferred\( false \),\n\s*mnTabFullScreenSerial\( 0 \),")
         self.assertEqual(initialised, declared)
 
 
