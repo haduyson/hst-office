@@ -5,8 +5,10 @@
 #   signature-probe.sh <HSTOffice_*.dmg> <out-dir>
 # Writes <out-dir>/signature-probe.txt: codesign/spctl results for the shipped bundle, then for a copy
 # re-signed by scripts/macos/adhoc-sign.sh (with and without a simulated quarantine flag), then a
-# headless document conversion with the re-signed app. Exits non-zero when the re-signed copy fails
-# strict verification or the conversion; the shipped bundle's results are evidence only.
+# headless document conversion with the re-signed app. Also checks that every Mach-O file holds the runner's
+# architecture and that the Noto Sans faces the Start Center draws with are shipped. Exits non-zero when one of
+# those checks, strict verification of the re-signed copy or the conversion fails; the shipped bundle's results
+# are evidence only.
 set -Eeuo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 <dmg> <out-dir>" >&2; exit 64; }
 dmg="$1"; out="$2"; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,6 +44,28 @@ inspect "shipped bundle (read-only dmg)" "$mnt/HST Office.app"
 ditto "$mnt/HST Office.app" "$work/HST Office.app"
 hdiutil detach "$mnt" >/dev/null
 app="$work/HST Office.app"
+rc=0
+
+log ""; log "===== architecture of every Mach-O file (runner: $(uname -m))"
+# shellcheck source=scripts/macos/macho-lib.sh
+. "$here/macho-lib.sh"
+run file "$app/Contents/MacOS/soffice"
+run lipo -info "$app/Contents/MacOS/soffice"
+total=0; foreign=0
+while IFS= read -r f; do
+  total=$((total + 1))
+  archs="$(lipo -archs "$f" 2>/dev/null || echo unknown)"
+  # a universal file that holds the runner's architecture is fine; a file without it cannot load
+  case " $archs " in *" $(uname -m) "*) ;; *) foreign=$((foreign + 1)); log "not $(uname -m): ${f#"$app/"} ($archs)";; esac
+done < <(macho_files "$app" all)
+log "Mach-O files: $total, without $(uname -m): $foreign"
+if [ "$total" -eq 0 ] || [ "$foreign" -ne 0 ]; then log "FAIL: bundle is not entirely $(uname -m)"; rc=1; fi
+
+log ""; log "===== Noto Sans the Start Center draws with"
+for face in NotoSans-Regular.ttf NotoSans-Bold.ttf; do
+  found="$(find "$app/Contents" -name "$face" -type f -print -quit)"
+  if [ -n "$found" ]; then log "$face: ${found#"$app/"} ($(wc -c < "$found" | tr -d ' ') bytes)"; else log "FAIL: $face not in the bundle"; rc=1; fi
+done
 
 log ""; log "===== shipped bundle with simulated quarantine"
 xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$app"
@@ -51,8 +75,9 @@ command -v syspolicy_check >/dev/null && run syspolicy_check distribution "$app"
 xattr -d com.apple.quarantine "$app"
 
 log ""; log "===== ad-hoc re-sign (scripts/macos/adhoc-sign.sh)"
-rc=0; bash "$here/adhoc-sign.sh" "$app" 2>&1 | tee -a "$report" || rc=$?
-log "-> exit $rc"
+sign_rc=0; bash "$here/adhoc-sign.sh" "$app" 2>&1 | tee -a "$report" || sign_rc=$?
+log "-> exit $sign_rc"
+[ "$sign_rc" -eq 0 ] || rc="$sign_rc"
 inspect "re-signed copy" "$app"
 codesign --verify --deep --strict "$app" || { log "FAIL: re-signed copy does not verify"; rc=1; }
 
