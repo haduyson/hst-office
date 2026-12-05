@@ -1,22 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 name: macOS tab probe
-# Probe branch variant: "open another tab" timing (new-tab-hang-probe.sh) for the 1.0.3 release dmg and a
-# desktop macOS run's dmg, on macOS 14 and 15. Evidence only.
+# Probe branch: native full screen + tab strip "+" (fs-new-tab-probe.sh, in-process NSWindow trace) for a release
+# dmg and, optionally, a desktop macOS run's dmg. Evidence only.
 on:
   workflow_dispatch:
     inputs:
       tag:
         description: 'Release tag whose arm64 dmg is probed'
         type: string
-        default: v1.0.3
+        default: v1.0.5
       run_id:
-        description: 'Desktop macOS run id whose dmg artifact is probed'
+        description: 'Desktop macOS run id whose dmg artifact is probed (empty: release dmg only)'
         type: string
-        default: '45105332888'
+        default: ''
       layouts:
         description: 'Probe layouts (fullscreen windowed switch)'
         type: string
         default: 'fullscreen windowed'
+      runner:
+        description: 'macOS runner image'
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
 permissions:
   contents: read
 jobs:
@@ -24,10 +29,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { build: run, adopter: 'on', tips: 'off' }
-          - { build: release, adopter: 'on', tips: 'off' }
-    runs-on: macos-15
+        build: ${{ fromJSON(inputs.run_id == '' && '["release"]' || '["run","release"]') }}
+        adopter: ['on']
+        tips: ['off']
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 75
     permissions:
       contents: read
