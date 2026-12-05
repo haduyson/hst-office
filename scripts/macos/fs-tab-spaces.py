@@ -107,8 +107,9 @@ def run(P, office):
     P.osa('tell application "System Events" to key code 53')
     verdict(P, office, "09-document-dialog-closed", True, settle=3)
     # open a document through the file panel (a sheet of the full screen window, or a modal panel)
-    sheet_doc = "/tmp/hst-probe-sheet-open.odt"
-    finder_doc = "/tmp/hst-probe-finder-open.odt"
+    # one pair per run: a document left open by an earlier run is locked ("document in use" dialog)
+    sheet_doc = f"/tmp/hst-probe-{P.LABEL}-panel.odt"
+    finder_doc = f"/tmp/hst-probe-{P.LABEL}-finder.odt"
     for path in (sheet_doc, finder_doc):
         P.log("save copy", office.call("save_copy", "file://" + path))
     P.log("open panel", office.call("dispatch", ".uno:Open"))
