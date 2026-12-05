@@ -2,10 +2,15 @@
 # Copyright (C) 2026 HASON TECH
 """scripts/check-msi-pdf-preview.py: the MSI registers the HST PDF preview/thumbnail handlers without taking
 another PDF program's slot."""
+import contextlib
 import copy
 import importlib.util
+import io
+import os
 from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("check_msi_pdf_preview", ROOT / "scripts/check-msi-pdf-preview.py")
@@ -91,6 +96,36 @@ class PdfPreviewMsi(unittest.TestCase):
                 tables["Registry"].append({"Registry": "x", "Root": "0", "Key": key, "Name": "",
                                            "Value": check.PREVIEW_CLSID, "Component_": EXT})
                 self.assertTrue(any("belongs to the user's PDF program" in e for e in check.msi_errors(tables)))
+
+
+class CommandLine(unittest.TestCase):
+    def run_main(self, argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = check.main(argv)
+        return code, out.getvalue()
+
+    def test_without_msi_it_skips_and_says_why(self):
+        code, out = self.run_main([])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("SKIP: "), out)
+        self.assertIn("--msi", out)
+
+    def test_an_msi_that_is_not_a_file_still_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for argv in (["--msi", os.path.join(folder, "missing.msi")], ["--msi", folder], ["--msi", ""]):
+                with self.subTest(argv=argv):
+                    code, out = self.run_main(argv)
+                    self.assertEqual(code, 1)
+                    self.assertIn("FAIL", out)
+
+    def test_a_given_msi_is_checked(self):
+        with mock.patch.object(check._no_cli, "table_names", return_value=set(check.COLUMNS)), \
+                mock.patch.object(check, "read_tables", return_value={"File": []}), \
+                tempfile.NamedTemporaryFile(suffix=".msi") as msi:
+            code, out = self.run_main(["--msi", msi.name])
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL: hstpdfpreview.dll is not in the File table", out)
 
 
 if __name__ == "__main__":
