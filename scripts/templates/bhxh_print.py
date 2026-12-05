@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-HST-Proprietary
 # Copyright (C) 2026 HASON TECH
-"""Print setup of two issued BHXH forms that printed a blank or nearly blank page (owner decision for 1.0.6).
+"""Print setup of three issued BHXH forms that printed blank, nearly blank or cut-off pages (owner decision for 1.0.6).
 
 Only the print setup changes: no cell, text, format, row height or column width of the form does.
 
@@ -13,6 +13,8 @@ Only the print setup changes: no cell, text, format, row height or column width 
   printed on extra pages, the lower one holding nothing but the grid of the last columns. The page style (one for all
   six sheets) fits every sheet to one page wide, as many pages tall as it needs: 12 pages instead of 24, no row or
   column left out.
+- B01-TS: the same for its three sheets (A4 portrait, issued at 90 %): column G ("Chuyển kỳ sau") of B01a-TS printed
+  on pages of its own.
 
 `fix` runs in `official.normalize` (so a new import keeps it); `check` is the checker's test of the result.
 """
@@ -23,7 +25,8 @@ from .odf import q
 B09_SHEET = "Mẫu B09b-TS"
 B09_EMPTY_ROWS = (33, 34)  # 1-based, directly above the hidden rows 35-45
 B09_HIDDEN_FROM = 35
-B02_LAYOUT = "Mpm3"
+# the page layout of the sheets of a form that is fitted to one page wide (one layout shared by all its sheets)
+FIT_WIDTH = {"bhxh-b02-ts": "Mpm3", "bhxh-b01-ts": "Mpm3"}
 ROW_START = re.compile(r"<table:table-row\b([^>]*?)(/?)>")
 
 
@@ -59,22 +62,17 @@ def _fix_b09(content):
     return text.encode("utf-8")
 
 
-def _b02_layout_tag(text):
-    match = re.search(rf'<style:page-layout style:name="{B02_LAYOUT}">\s*<style:page-layout-properties\b[^>]*>', text)
-    if not match:
-        raise ValueError(f"page layout {B02_LAYOUT} missing; the issued form changed")
-    return match
-
-
-def _fix_b02(styles):
+def _fit_width(styles, layout):
     text = styles.decode("utf-8")
-    match = _b02_layout_tag(text)
+    match = re.search(rf'<style:page-layout style:name="{layout}">\s*<style:page-layout-properties\b[^>]*>', text)
+    if not match:
+        raise ValueError(f"page layout {layout} missing; the issued form changed")
     tag = match.group(0)
     if 'style:scale-to-X="1"' in tag:
         return styles
     fitted, count = re.subn(r'style:scale-to="[^"]*"', 'style:scale-to-X="1"', tag)
     if count != 1:
-        raise ValueError(f"page layout {B02_LAYOUT} has no scale; the issued form changed")
+        raise ValueError(f"page layout {layout} has no scale; the issued form changed")
     return (text[:match.start()] + fitted + text[match.end():]).encode("utf-8")
 
 
@@ -82,8 +80,8 @@ def fix(ident, styles, content):
     """(styles.xml, content.xml) of the template `ident` with its print fix; other templates unchanged."""
     if ident == "bhxh-b09-ts":
         content = _fix_b09(content)
-    elif ident == "bhxh-b02-ts":
-        styles = _fix_b02(styles)
+    elif ident in FIT_WIDTH:
+        styles = _fit_width(styles, FIT_WIDTH[ident])
     return styles, content
 
 
@@ -101,7 +99,7 @@ def check(ident, styles, content):
                 break
         if not {*B09_EMPTY_ROWS, B09_HIDDEN_FROM} <= hidden:
             raise ValueError(f"{B09_SHEET}: rows 33-34 visible, page 3 prints blank")
-    elif ident == "bhxh-b02-ts":
+    elif ident in FIT_WIDTH:
         layouts = {p.get(q("style:name")): p.find(q("style:page-layout-properties"))
                    for p in styles.iter(q("style:page-layout"))}
         used = {m.get(q("style:page-layout-name")) for m in styles.iter(q("style:master-page"))
