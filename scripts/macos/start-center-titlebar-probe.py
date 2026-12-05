@@ -7,7 +7,7 @@ With the Start Center on screen: its own title row (full size content, transpare
 client area as large as the window), light and dark screenshots, dragging the row (cliclick), double-clicking it
 twice (zoom and back, or as AppleActionOnDoubleClick says), native full screen in and out (AXFullScreen: the window
 comes back at the same place and size with the row), a document opened from the Start Center (the system title bar
-comes back, the window keeps its frame), the Start Center again after closing it, and a document opened from a full
+comes back, the window keeps its frame), a new Start Center window (closing the last document on macOS leaves no window), and a document opened from a full
 screen Start Center (the system title bar is back once full screen ends). RESULT lines go to the summary; state
 dumps (NSWindow and office frames, in-process) and screenshots to <out-dir>. Evidence only: a failed check is a
 RESULT line, never an exception."""
@@ -53,10 +53,11 @@ def main():
 
     if before:
         x, y = P.row_point(before)
-        P.click(f"m:{x},{y}", "w:200", f"dd:{x},{y}", "w:150", f"dm:{x + 60},{y + 40}", "w:150",
-              f"dm:{x + 120},{y + 80}", "w:150", f"du:{x + 120},{y + 80}")
+        P.click(f"m:{x},{y}", "w:200", f"dd:{x},{y}", "w:150", f"dm:{x + 60},{y - 30}", "w:150",
+              f"dm:{x + 120},{y - 60}", "w:150", f"du:{x + 120},{y - 60}")
         moved = P.ax_frame()
-        expected = [before[0] + 120, before[1] + 80, before[2], before[3]]
+        # up and right: down, the window server stops the window at the screen's bottom edge
+        expected = [before[0] + 120, before[1] - 60, before[2], before[3]]
         P.result("drag the title row", P.same(moved, expected, 4), f"window {before} -> {moved}, expected {expected}")
         P.shot("02-dragged")
 
@@ -120,12 +121,12 @@ def main():
     P.result("document keeps the window frame", P.same(now, start), f"window {start} -> {now}")
     P.shot("07-document")
 
-    # closing it shows the Start Center again with its row
-    office.call("close_document")
+    # a Start Center in a window of its own (closing the last document leaves no window on macOS)
+    office.call("new_start_center")
     time.sleep(6)
     P.front()
     ok, detail = P.own_row(office.state("start center again"))
-    P.result("Start Center again after closing the document", ok, detail)
+    P.result("a new Start Center window", ok, detail)
     P.shot("08-start-center-again")
 
     # a document opened while the Start Center is in full screen: the system title bar after full screen ends

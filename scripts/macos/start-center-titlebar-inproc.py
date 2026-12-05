@@ -8,7 +8,8 @@ Every function runs its work on the main thread (AsyncCallback) and writes JSON 
                            container window, visible)
   load(path, url)          loads url into the frame that shows the Start Center (target _self), as the Start Center
                            opens a document
-  close_document(path)     closes the document of the active frame (.uno:CloseDoc): the Start Center comes back in it
+  close_document(path)     closes the document of the active frame (.uno:CloseDoc)
+  new_start_center(path)   opens the Start Center in a new window
 Evidence only."""
 import ctypes
 import json
@@ -153,4 +154,12 @@ def close_document(path):
     _post(path, work)
 
 
-g_exportedScripts = (state, load, close_document)
+def new_start_center(path):
+    def work(ctx):
+        desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
+        desktop.loadComponentFromURL("private:factory/startmodule", "_blank", 0, ())
+        return {"opened": "private:factory/startmodule"}
+    _post(path, work)
+
+
+g_exportedScripts = (state, load, close_document, new_start_center)
