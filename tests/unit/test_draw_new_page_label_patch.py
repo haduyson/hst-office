@@ -70,10 +70,11 @@ class DrawNewPageLabelPatch(unittest.TestCase):
         self.assertNotIn("trang chiếu", " ".join(vi.values()).lower())
 
     def test_slides_keep_new_slide(self):
-        # the shared command label stays the Slides design's; Slides' ribbon buttons carry their own label
+        # the shared command label is Draw's "Trang mới" (1.0.6); Slides shows .uno:InsertSlide's label for it
+        # (hst-slides-insert-page-label.patch) and its ribbon buttons carry their own label
         table = overrides()
         self.assertEqual(table[("officecfg/registry/data/org/openoffice/Office/UI.po", INSERT_PAGE_LABEL,
-                                "New Page")], "Trang chiếu mới")
+                                "New Page")], "Trang mới")
         slides = read("patches", "libreoffice", "hst-ribbon-ux-impress-draw.patch")
         self.assertIn('msgctxt "TabbedImpress|hstRibbonLabel"\n+msgid "New Slide"\n+msgstr "Trang chiếu mới"', slides)
 
