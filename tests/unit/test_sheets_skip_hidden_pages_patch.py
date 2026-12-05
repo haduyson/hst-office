@@ -45,7 +45,15 @@ class SheetsSkipHiddenPagesPatchTest(unittest.TestCase):
 
     def test_page_break_preview_numbers_printed_pages(self):
         self.assertIn("rData.GetPageNumber(nRowPos, nColPos)", self.patch["sc/source/ui/view/gridwin4.cxx"])
-        self.assertIn("rData.SetSkipped(std::move(aSkipped));", self.patch["sc/source/ui/view/printfun.cxx"])
+        printfun = self.patch["sc/source/ui/view/printfun.cxx"]
+        self.assertIn("rData.SetSkipped(std::move(aSkipped));", printfun)
+        # the preview's ScPrintFunc has page data, which turns aTableParam.bSkipEmpty off: the skipped
+        # pages follow the print options instead, tested band by band as printing does
+        self.assertIn("(pPageData && ScModule::get()->GetPrintOptions().GetSkipEmpty())", printfun)
+        self.assertIn("lcl_SetHidden(rDoc, nPrintTab, aBand, nStartCol, *m_aRanges.m_xPageEndX);", printfun)
+        test = self.patch["sc/qa/unit/uicalc/hstprinthiddencontent.cxx"]
+        self.assertIn('CPPUNIT_ASSERT_EQUAL(u"1 -1"_ustr, previewNumbers());', test)
+        self.assertIn('CPPUNIT_ASSERT_EQUAL(u"1 -1 2"_ustr, previewNumbers());', test)
         self.assertIn("nPage += pData[i].CountPrinted();", self.patch["sc/source/ui/docshell/pagedata.cxx"])
 
     def test_cppunit_test_is_registered(self):
