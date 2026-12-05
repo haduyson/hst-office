@@ -105,6 +105,9 @@ trong danh sách kết quả. Đã sửa bằng `l10n/vi-overrides.jsonl`, khóa
 - Quyết định của chủ dự án (2026-12-05), thay các nhãn ngắn trước đó: "Tự động tính tổng" (AutoSum), "Loại bỏ trùng
   lặp" (Remove Duplicates), "Phương trình" (Equation, thay "Công thức mới"), "Ghi lại thay đổi" (`.uno:TrackChanges` của
   Writer, trước là "Bản ghi"), "Hiện thay đổi" (`.uno:ShowTrackedChanges`, như ribbon). Tên cũ là từ khóa tìm.
+  Cùng tên cho `.uno:TraceChangeMode` của Sheets (trước là "Theo dõi thay đổi") và mục `.uno:ViewTrackChanges` của
+  trình đơn Xem trong Writer (trước là "Hiện thay đổi được theo dõi"). Tên nhóm ribbon và trình đơn con "Theo dõi thay đổi"
+  giữ nguyên.
 
 ## Đợt rà soát 2026-10-30 (đã sửa)
 
