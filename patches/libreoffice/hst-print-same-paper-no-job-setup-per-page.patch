@@ -1,0 +1,49 @@
+HST Office: a print job no longer renegotiates the job setup with the driver for every page.
+
+Printer::SetPaperSizeUser decided "the paper changes" by comparing the paper of the job setup (1/100 mm,
+as the driver reports it) with the requested size after a round trip through device pixels. For A4 at
+600 dpi that is 21000 x 29700 against 21002 x 29701, so the answer was always "changed" (A3 and A5 too;
+Letter and Legal survive the round trip); a landscape job setup keeps the portrait measures of its paper
+and never compared equal either. PrinterController calls SetPaperSizeUser three times per page, so on
+Windows every page cost three rounds of OpenPrinter / DocumentProperties / DeviceCapabilities / CreateIC
+plus a new printer font list, and ResetDC before StartPage. With a v4 driver (Microsoft Print to PDF,
+IPP/WSD class drivers) that is about 1.7 of the 2.1 seconds a Writer page takes.
+
+The comparison is now made in device pixels and in the orientation of the job setup. The checks of the
+paper format and of the orientation that follow are unchanged.
+
+License: the upstream file remains under its original license (MPL-2.0).
+Test: not built yet (investigation branch); measure with a per-call trace of the Windows print APIs.
+---
+--- a/vcl/source/gdi/print.cxx
++++ b/vcl/source/gdi/print.cxx
+@@ -1310,8 +1310,18 @@
+ 
+     const Size aPixSize = LogicToPixel( rSize );
+     const Size aPageSize = PixelToLogic(aPixSize, MapMode(MapUnit::Map100thMM));
+-    bool bNeedToChange(maJobSetup.ImplGetConstData().GetPaperWidth() != aPageSize.Width() ||
+-        maJobSetup.ImplGetConstData().GetPaperHeight() != aPageSize.Height());
++    // HST: aPageSize went through device pixels, so for the paper the job setup already has it is off by
++    // the rounding of one pixel (A4 at 600 dpi: 21000 -> 4961 px -> 21002), and a landscape job setup
++    // keeps the portrait measures of its paper. Both are the paper already set: compare in pixels and
++    // in the orientation of the job setup. Otherwise every page of a print job asks the driver for the
++    // same job setup again (three times a page) and resets the printer DC.
++    const ImplJobSetup& rCurSetup = maJobSetup.ImplGetConstData();
++    const bool bSetupLandscape = rCurSetup.GetOrientation() == Orientation::Landscape;
++    Size aSetupPixSize = LogicToPixel(Size(rCurSetup.GetPaperWidth(), rCurSetup.GetPaperHeight()),
++                                      MapMode(MapUnit::Map100thMM));
++    if (bSetupLandscape)
++        aSetupPixSize = Size(aSetupPixSize.Height(), aSetupPixSize.Width());
++    bool bNeedToChange(aSetupPixSize != aPixSize);
+ 
+     if(!bNeedToChange)
+     {
+@@ -1320,7 +1330,7 @@
+         // and will replace maJobSetup.ImplGetConstData()->GetPaperFormat(). This leads to
+         // unnecessary JobSetups, e.g. when printing a multi-page fax, but also with
+         // normal print
+-        const Paper aPaper = ImplGetPaperFormat(aPageSize.Width(), aPageSize.Height());
++        const Paper aPaper = ImplGetPaperFormat(aPageSize.Width(), aPageSize.Height(), bSetupLandscape);
+ 
+         bNeedToChange = maJobSetup.ImplGetConstData().GetPaperFormat() != PAPER_USER &&
+             maJobSetup.ImplGetConstData().GetPaperFormat() != aPaper;
