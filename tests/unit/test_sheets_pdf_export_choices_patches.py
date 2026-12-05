@@ -11,6 +11,7 @@ from _paths import ROOT
 from patch_sections import added, sections
 
 BOOKLET = "hst-sheets-pdf-booklet-selected-sheets.patch"
+BOOKMARKS = "hst-sheets-pdf-no-sheet-bookmarks.patch"
 PDF_FILTER = "filter/source/pdf/pdffilter.cxx"
 
 
@@ -35,6 +36,21 @@ class SheetsPdfExportChoicesPatches(unittest.TestCase):
         self.assertIn("bSelectionOnly", code)
         self.assertIn("testCalcExportBookletExportsSelectedSheets", added(BOOKLET, "filter/qa/pdf.cxx"))
         self.assertEqual({PDF_FILTER, "filter/qa/pdf.cxx"}, set(sections(BOOKLET)))
+
+    def test_no_sheet_bookmarks_by_default(self):
+        self.assert_after(BOOKMARKS, BOOKLET)
+        dialog = added(BOOKMARKS, "filter/source/pdf/impdialog.cxx")
+        # the profile's ExportBookmarks belongs to text documents: a spreadsheet never writes it
+        self.assertIn('if ( mbIsSpreadsheet )\n        HstSheetsBookmarksThisSession() = mbExportBookmarksUserSelection;\n'
+                      '    else\n        maConfigItem.WriteBool( u"ExportBookmarks"_ustr, mbExportBookmarks );', dialog)
+        self.assertIn("HstSheetsBookmarksThisSession().value_or( false )", dialog)
+        export = added(BOOKMARKS, "filter/source/pdf/pdfexport.cxx")
+        self.assertIn("!bExportBookmarksGiven && !bPDFUACompliance", export)
+        self.assertIn("com.sun.star.sheet.SpreadsheetDocument", export)
+        self.assertIn("if (!bHstSpreadsheet)", added(BOOKMARKS, PDF_FILTER))
+        qa = added(BOOKMARKS, "filter/qa/pdf.cxx")
+        for name in ("testCalcPdfMakesNoSheetBookmarks", "testWriterPdfKeepsHeadingBookmarks"):
+            self.assertIn(name, qa)
 
 
 if __name__ == "__main__":
