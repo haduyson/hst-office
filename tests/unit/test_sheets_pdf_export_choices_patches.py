@@ -14,6 +14,7 @@ BOOKLET = "hst-sheets-pdf-booklet-selected-sheets.patch"
 BOOKMARKS = "hst-sheets-pdf-no-sheet-bookmarks.patch"
 PAGE_NUMBERS = "hst-sheets-pdf-page-numbers-this-session.patch"
 HF_SPACING = "hst-page-style-header-footer-off-keeps-spacing.patch"
+HF_EDIT = "hst-sheets-header-footer-always-editable.patch"
 PDF_FILTER = "filter/source/pdf/pdffilter.cxx"
 
 
@@ -75,6 +76,21 @@ class SheetsPdfExportChoicesPatches(unittest.TestCase):
         self.assertIn("if ( nDist > 0 && nHeight > 0 )", code)
         self.assertIn("if ( bHstDefaultSpacing )", code)
         self.assertEqual({"svx/source/dialog/hdft.cxx"}, set(sections(HF_SPACING)))
+
+    def test_header_footer_always_editable(self):
+        self.assert_after(HF_EDIT, HF_SPACING, "hst-sheets-page-number-toggle.patch")
+        removed_state = [line for line in sections(HF_EDIT)["sc/source/ui/docshell/docsh4.cxx"]
+                         if line.startswith("-") and "rSet.DisableItem( nWhich );" in line]
+        self.assertTrue(removed_state, "SID_HFEDIT is no longer disabled with both parts off")
+        docsh = added(HF_EDIT, "sc/source/ui/docshell/docsh4.cxx")
+        self.assertIn("sc::pagenumbers::SwitchOnEditedHeaderFooter", docsh)
+        self.assertIn("PageStyleModified( pStyleSheet->GetName(), false );", docsh)
+        helper = added(HF_EDIT, "sc/source/ui/docshell/hstpagenumbers.cxx")
+        # only an edited, non-empty text switches a part on
+        self.assertIn("pNew && !pNew->IsEmpty() && !(*pNew == rStyleSet.Get(nText))", helper)
+        self.assertIn("SC_DLLPUBLIC bool SwitchOnEditedHeaderFooter",
+                      added(HF_EDIT, "sc/source/ui/inc/hstpagenumbers.hxx"))
+        self.assertIn("testHstHeaderFooterAlwaysEditable", added(HF_EDIT, "sc/qa/extras/scpdfexport.cxx"))
 
 
 if __name__ == "__main__":
