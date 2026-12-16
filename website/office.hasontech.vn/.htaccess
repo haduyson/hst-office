@@ -17,14 +17,19 @@
   # Bản hiện hành: v1.0.6.
   # Bộ cài phục vụ trực tiếp từ tai/<phiên bản>/ trên site (không qua GitHub).
   # Dùng 302 để link chia sẻ không bị ghim bản cũ.
+  # Windows 10/11 mặc định: bộ cài nhỏ Microsoft ký số, tải và cài bản trên Microsoft Store (mã 9PNXXPB75WVF).
+  RewriteRule ^tai/windows-store/?$ https://get.microsoft.com/installer/download/9PNXXPB75WVF?cid=website_cta_psi [R=302,L,QSD]
+  # Bộ cài .msi trực tiếp (chưa ký số) cho quản trị viên; giữ nguyên URL này.
   RewriteRule ^tai/windows/?$ /tai/1.0.6/HSTOffice_1.0.6_Win_x86-64_en-US_vi.msi [R=302,L,QSD]
+  # Windows 7: bỏ dấu # khi đã có tệp trong tai/<phiên bản>/ và bật "windows-7" trong config.js.
+  # RewriteRule ^tai/windows-7/?$ /tai/<phiên bản>/HSTOffice_<phiên bản>_Win7_x86-64.msi [R=302,L,QSD]
   RewriteRule ^tai/macos-arm/?$ /tai/1.0.6/HSTOffice_1.0.6_macOS_arm64.dmg [R=302,L,QSD]
   RewriteRule ^tai/macos-intel/?$ /tai/1.0.6/HSTOffice_1.0.6_macOS_x86_64.dmg [R=302,L,QSD]
   RewriteRule ^tai/linux/?$ /tai/1.0.6/HSTOffice_1.0.6_Linux_x86-64.deb [R=302,L,QSD]
   RewriteRule ^tai/linux-rpm/?$ /tai/1.0.6/HSTOffice_1.0.6_Linux_x86-64.rpm [R=302,L,QSD]
   RewriteRule ^tai/linux-appimage/?$ /tai/1.0.6/HSTOffice_1.0.6_Linux_x86-64.AppImage [R=302,L,QSD]
   # SHA256SUMS phục vụ ngay trên domain (tai/SHA256SUMS, bản sao từ release) để mọi trình duyệt tải thẳng, không hiện GitHub.
-  # Ra bản mới: tải bộ cài vào tai/<phiên bản>/ (kiểm sha256sum -c), đổi đường dẫn trong 6 dòng trên, thay tai/SHA256SUMS, xóa thư mục bản cũ.
+  # Ra bản mới: tải bộ cài vào tai/<phiên bản>/ (kiểm sha256sum -c), đổi đường dẫn trong các dòng trên (trừ windows-store), thay tai/SHA256SUMS, xóa thư mục bản cũ.
   RewriteRule ^tai/sha256/?$ /tai/SHA256SUMS [L]
   # Mở thư mục /tai/ hoặc /tai/<phiên bản>/ (không có trang) thì về mục Tải về thay vì lỗi 403.
   RewriteRule ^tai(?:/[0-9][^/]*)?/?$ /#tai-ve [R=302,L,NE]

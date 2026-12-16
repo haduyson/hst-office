@@ -224,6 +224,21 @@
     link.querySelector('[data-button-label]').textContent = available
       ? link.dataset.availableLabel : link.dataset.unavailableLabel;
   });
+  // Store product pages: only https URLs of the two stores are accepted; an empty or
+  // invalid value hides the button (the Mac App Store listing is not live yet).
+  const storeHosts = { microsoftStore: /^https:\/\/apps\.microsoft\.com\//, macAppStore: /^https:\/\/apps\.apple\.com\// };
+  const storeUrl = (key) => {
+    const url = config.stores && config.stores[key];
+    return typeof url === 'string' && storeHosts[key] && storeHosts[key].test(url) ? url : null;
+  };
+  document.querySelectorAll('[data-store-link]').forEach((link) => {
+    const url = storeUrl(link.dataset.storeLink);
+    link.hidden = !url;
+    if (url) link.href = url; else link.removeAttribute('href');
+  });
+  const macStore = storeUrl('macAppStore');
+  // With the Mac App Store live, the .dmg buttons become the secondary choice.
+  if (macStore) document.querySelectorAll('.mac-downloads .button').forEach((link) => link.classList.add('button-alt'));
   document.querySelectorAll('[data-checksum]').forEach((link) => {
     if (!setAvailability(link, config.checksum)) link.textContent = 'SHA256SUMS · Sắp có';
   });
@@ -250,7 +265,7 @@
       ? `Tải miễn phí cho ${entry.label}`
       : family ? `${family} sắp có · Xem các bản tải` : 'Chọn phiên bản tải miễn phí';
     document.querySelectorAll('[data-platform-card]').forEach((card) => {
-      card.classList.toggle('is-recommended', card.dataset.platformCard === (family === 'macOS' ? 'macos' : key));
+      card.classList.toggle('is-recommended', card.dataset.platformCard === (family === 'macOS' ? 'macos' : /^windows/.test(key || '') ? 'windows' : key));
     });
   };
 
@@ -262,7 +277,13 @@
   if (mobile) {
     showRecommendation(null, null);
   } else if (/Win/i.test(platform)) {
-    showRecommendation('windows', 'Windows');
+    // Windows 7 reports "Windows NT 6.1"; the Microsoft Store needs Windows 10 or later.
+    if (/Windows NT 6\.1/.test(userAgent)) showRecommendation('windows-7', 'Windows 7');
+    else showRecommendation('windows', 'Windows');
+  } else if (/Mac/i.test(platform) && macStore) {
+    showRecommendation(null, 'macOS');
+    hero.href = macStore;
+    hero.querySelector('span').textContent = 'Tải miễn phí từ Mac App Store';
   } else if (/Mac/i.test(platform)) {
     const defaultMac = usable(config.platforms['macos-arm']) ? 'macos-arm' : 'macos-intel';
     showRecommendation(defaultMac, 'macOS');
