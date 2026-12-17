@@ -226,7 +226,7 @@
   });
   // Store product pages: only https URLs of the two stores are accepted; an empty or
   // invalid value hides the button (the Mac App Store listing is not live yet).
-  const storeHosts = { microsoftStore: /^https:\/\/apps\.microsoft\.com\//, macAppStore: /^https:\/\/apps\.apple\.com\// };
+  const storeHosts = { microsoftStore: /^https:\/\/apps\.microsoft\.com\//, macAppStore: /^https:\/\/apps\.apple\.com\//, appStore: /^https:\/\/apps\.apple\.com\//, googlePlay: /^https:\/\/play\.google\.com\/store\/apps\/details\?id=vn\.hasontech\.office$/ };
   const storeUrl = (key) => {
     const url = config.stores && config.stores[key];
     return typeof url === 'string' && storeHosts[key] && storeHosts[key].test(url) ? url : null;
@@ -237,6 +237,7 @@
     if (url) link.href = url; else link.removeAttribute('href');
   });
   const macStore = storeUrl('macAppStore');
+  document.querySelectorAll('[data-store-soon]').forEach((note) => { note.hidden = !!storeUrl(note.dataset.storeSoon); });
   // With the Mac App Store live, the .dmg buttons become the secondary choice.
   if (macStore) document.querySelectorAll('.mac-downloads .button').forEach((link) => link.classList.add('button-alt'));
   document.querySelectorAll('[data-checksum]').forEach((link) => {

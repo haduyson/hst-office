@@ -9,8 +9,6 @@ window.HST_OFFICE_CONFIG = {
   platforms: {
     /* Windows 10/11: bộ cài nhỏ của Microsoft Store (Microsoft ký số, không cảnh báo). */
     windows: { available: true, path: "/tai/windows-store", label: "Windows" },
-    /* Bộ cài .msi trực tiếp (chưa ký số) cho quản trị viên; URL /tai/windows giữ nguyên. */
-    "windows-msi": { available: true, path: "/tai/windows", label: "Windows (.msi)" },
     /* Bộ cài .msi riêng cho Windows 7: bật khi đã tải tệp *_Win7_x86-64.msi lên tai/<phiên bản>/. */
     "windows-7": { available: false, path: "/tai/windows-7", label: "Windows 7" },
     "macos-arm": { available: true, path: "/tai/macos-arm", label: "macOS Apple Silicon" },
@@ -24,7 +22,10 @@ window.HST_OFFICE_CONFIG = {
    * lên cửa hàng, dán URL dạng "https://apps.apple.com/vn/app/hst-office/id<số>" vào đây. */
   stores: {
     microsoftStore: "https://apps.microsoft.com/detail/9PNXXPB75WVF?hl=vi-VN&gl=VN",
-    macAppStore: ""
+    macAppStore: "",
+    /* Ứng dụng di động HST Office (cùng một ứng dụng cho PDF, Docs, Sheets, Slides). */
+    googlePlay: "https://play.google.com/store/apps/details?id=vn.hasontech.office",
+    appStore: "https://apps.apple.com/app/id6844093504"
   },
   linuxArchive: "HSTOffice_1.0.6_Linux_x86-64.deb"
 };
