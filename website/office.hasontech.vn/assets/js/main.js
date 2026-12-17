@@ -246,7 +246,7 @@
   document.querySelectorAll('[data-platform-card]').forEach((card) => {
     const key = card.dataset.platformCard;
     const available = key === 'macos'
-      ? usable(config.platforms['macos-arm']) || usable(config.platforms['macos-intel'])
+      ? !!macStore || usable(config.platforms['macos-arm']) || usable(config.platforms['macos-intel'])
       : usable(config.platforms[key]);
     const status = card.querySelector('.platform-status');
     status.textContent = available ? 'Sẵn sàng tải' : 'Đang chuẩn bị';
