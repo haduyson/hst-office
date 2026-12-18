@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Apply l10n/vi-overrides.jsonl to the Vietnamese .po files of the LibreOffice tree.
+"""Apply l10n/vi-overrides.jsonl to the Vietnamese .po files of the HST staging tree.
 
 Each row {file, msgctxt, msgid, msgstr, reason} replaces the msgstr of exactly that
 (file, msgctxt, msgid) entry, overwriting an existing translation. An optional "msgid_new"
@@ -8,8 +8,8 @@ renames the (single-line) msgid first, for strings whose English source text was
 a patch (the translation key follows the source); a rerun finds the new msgid and skips it. Values use the
 escaped .po form (\\n, \\") like the rows merged by merge-vi.py. Run it after merge-vi.py
 so the overrides win. Then every Vietnamese .po gets the glossary-wide replacements of
-data/l10n/vi-glossary.json "replacements" (vi_terms.py: File is "tệp tin"; lines that an HST patch adds
-or keeps as context are left to the patch), no trailing ellipsis on labels (vi_ellipsis.py, exceptions in
+data/l10n/vi-glossary.json "replacements" (vi_terms.py: File is "tệp tin"; spellings in the HST catalog
+remain as authored), no trailing ellipsis on labels (vi_ellipsis.py, exceptions in
 data/l10n/vi-ellipsis-keep.json) and new-style oa/oe/uy tones (vi_tone.py:
 Xoá -> Xóa, huỷ -> hủy). It also copies the Vietnamese tip-of-the-day images of l10n/vi-tipoftheday/
 (scripts/l10n/build-tip-images.py) over extras/source/tipoftheday and icon-themes/*/res. Idempotent; every changed file must pass `msgfmt --check`; a key that
@@ -27,7 +27,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from po_io import fill_po, parse_po  # noqa: E402
+from po_io import fill_po, parse_block, parse_po, read_blocks  # noqa: E402
 from vi_tone import normalize_po  # noqa: E402
 from vi_terms import normalize_terms  # noqa: E402
 from vi_ellipsis import normalize_ellipsis  # noqa: E402
@@ -50,13 +50,23 @@ def load_rows(path):
 
 
 def rename_msgids(path, renames):
-    """Rename single-line msgids (old, new) in the .po text; already renamed ones are skipped."""
-    with open(path, encoding="utf-8") as handle:
-        text = handle.read()
-    for old, new in renames:
-        text = text.replace(f'\nmsgid "{old}"\n', f'\nmsgid "{new}"\n', 1)
+    """Retarget overrides by complete key, also when an HST catalog supplies the new ID."""
+    blocks = read_blocks(path)
+    keys = {}
+    for i, block in enumerate(blocks):
+        entry = parse_block(block)
+        if entry:
+            keys[entry["msgctxt"], entry["msgid"]] = i
+    for ctx, old, new in renames:
+        index = keys.get((ctx, old))
+        if index is None:
+            continue
+        if (ctx, new) in keys:
+            blocks[index] = None
+        else:
+            blocks[index] = blocks[index].replace(f'\nmsgid "{old}"\n', f'\nmsgid "{new}"\n', 1)
     with open(path, "w", encoding="utf-8") as handle:
-        handle.write(text)
+        handle.write("\n\n".join(b for b in blocks if b is not None))
 
 
 def apply(tree, overrides):
@@ -65,7 +75,7 @@ def apply(tree, overrides):
     renames = collections.defaultdict(list)
     for row in load_rows(overrides):
         if row.get("msgid_new"):
-            renames[row["file"]].append((row["msgid"], row["msgid_new"]))
+            renames[row["file"]].append((row["msgctxt"], row["msgid"], row["msgid_new"]))
         by_file[row["file"]][(row["msgctxt"], row.get("msgid_new") or row["msgid"])] = row["msgstr"]
     changed = errors = 0
     for rel, translations in sorted(by_file.items()):
@@ -155,11 +165,15 @@ def main():
     parser.add_argument("--tree", default=os.path.join(ROOT, "upstream", "libreoffice"))
     parser.add_argument("--overrides", default=os.path.join(ROOT, "l10n", "vi-overrides.jsonl"))
     parser.add_argument("--tip-images", default=os.path.join(ROOT, "l10n", "vi-tipoftheday"))
-    parser.add_argument("--patches", default=os.path.join(ROOT, "patches", "libreoffice"))
+    parser.add_argument("--patches", "--catalogs", default=os.path.join(ROOT, "l10n", "hst", "vi"),
+                        help="source of explicit HST spellings preserved by normalization")
     args = parser.parse_args()
-    status = apply(args.tree, args.overrides)
-    return (status | normalize_terms(args.tree, args.patches) | normalize_ellipsis(args.tree, args.patches)
-            | normalize_tones(args.tree)
+    stage = os.path.join(args.tree, "hst", "l10n")
+    if not os.path.isdir(os.path.join(stage, "translations", "source", "vi")):
+        parser.error("prepare HST catalogs with merge-vi.py --apply first")
+    status = apply(stage, args.overrides)
+    return (status | normalize_terms(stage, args.patches) | normalize_ellipsis(stage, args.patches)
+            | normalize_tones(stage)
             | apply_tip_images(args.tree, args.tip_images))
 
 
