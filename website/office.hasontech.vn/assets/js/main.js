@@ -141,8 +141,9 @@
     fetch('/thong-ke.json').then((response) => (response.ok ? response.json() : Promise.reject()))
       .then((data) => {
         const os = data.theo_he_dieu_hanh || {};
-        const values = Object.assign({}, os, {
+        const values = Object.assign({}, os, data.chi_tiet || {}, {
           luot_tai: data.luot_tai,
+          mobile: (os.android || 0) + (os.ios || 0),
           macos: (os['macos-arm'] || 0) + (os['macos-intel'] || 0) + (os['macos-store'] || 0)
         });
         const number = new Intl.NumberFormat('vi-VN');
