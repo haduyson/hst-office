@@ -1,0 +1,72 @@
+<!--title: Tiện ích tiếng Việt-->
+<article>
+  <p class="eyebrow">Công cụ HST</p>
+  <h1>Tiện ích tiếng Việt</h1>
+<p>Các tiện ích này nằm trong menu <span class="menu">HST → Tiện ích tiếng Việt</span> và thẻ <span class="menu">Phần mở rộng</span>. Gõ <kbd>Shift</kbd>+<kbd>Esc</kbd> rồi gõ không dấu, chẳng hạn <code>doc so</code>, <code>bo dau</code>, <code>tach ten</code> hoặc <code>xoa dong trong</code>, cũng tìm được các lệnh.</p>
+<h2>Hàm tiếng Việt trong bảng tính</h2>
+<p>Các hàm sau nằm trong nhóm <span class="menu">Tiếng Việt</span> của <span class="menu">Trình hướng dẫn hàm</span> (<kbd>Ctrl</kbd>+<kbd>F2</kbd>). Dấu phân cách đối số là dấu chấm phẩy.</p>
+<table><thead><tr><th scope="col">Hàm</th><th scope="col">Ví dụ</th><th scope="col">Kết quả</th></tr></thead><tbody>
+<tr><td><code>DOCSO(số; [cách_đọc])</code></td><td><code>=DOCSO(105)</code></td><td>Một trăm lẻ năm</td></tr>
+<tr><td></td><td><code>=DOCSO(-2,5)</code></td><td>Âm hai phẩy năm</td></tr>
+<tr><td><code>DOCTIEN(số_tiền; [đơn_vị]; [đơn_vị_lẻ]; [cách_đọc])</code></td><td><code>=DOCTIEN(10000000)</code></td><td>Mười triệu đồng</td></tr>
+<tr><td></td><td><code>=DOCTIEN(A1)&amp;" chẵn"</code> (A1 = 1500000)</td><td>Một triệu năm trăm nghìn đồng chẵn</td></tr>
+<tr><td></td><td><code>=DOCTIEN(1500,75)</code></td><td>Một nghìn năm trăm lẻ một đồng</td></tr>
+<tr><td></td><td><code>=DOCTIEN(1500,75; "đồng"; "xu")</code></td><td>Một nghìn năm trăm đồng bảy mươi lăm xu</td></tr>
+<tr><td></td><td><code>=DOCTIEN(12,5; "dollar"; "cent"; "en")</code></td><td>Twelve dollars and fifty cents</td></tr>
+<tr><td><code>BODAU(văn_bản)</code></td><td><code>=BODAU("Nguyễn Văn Đức")</code></td><td>Nguyen Van Duc</td></tr>
+<tr><td><code>TACHHO(họ_tên)</code></td><td><code>=TACHHO("Nguyễn Thị Minh Khai")</code></td><td>Nguyễn Thị Minh</td></tr>
+<tr><td><code>TACHTEN(họ_tên)</code></td><td><code>=TACHTEN("Nguyễn Thị Minh Khai")</code></td><td>Khai</td></tr>
+<tr><td><code>VND(số)</code></td><td><code>=VND(1234)</code></td><td>Một nghìn hai trăm ba mươi bốn đồng</td></tr>
+<tr><td></td><td><code>=VND(1500,75)</code></td><td>Một nghìn năm trăm lẻ một đồng</td></tr>
+<tr><td><code>USD(số; [có_đơn_vị])</code></td><td><code>=USD(123,45; TRUE)</code></td><td>One hundred and twenty-three dollars and forty-five cents</td></tr>
+</tbody></table>
+<ul>
+  <li>Mặc định đọc “nghìn”, “lẻ” và “bốn”: 1.005 là “Một nghìn không trăm lẻ năm”, 24 là “Hai mươi bốn”. Đối số <code>cách_đọc</code> nhận một hoặc vài từ: <code>"ngàn"</code>, <code>"linh"</code>, <code>"tư"</code> (hai mươi tư) và <code>"en"</code> (đọc tiếng Anh), ví dụ <code>=DOCSO(1005; "ngàn linh")</code>.</li>
+  <li>DOCTIEN mặc định chỉ đọc tới “đồng”, không đọc phần “xu”: số lẻ dưới một đồng được làm tròn tới đồng gần nhất, từ 0,5 trở lên làm tròn lên (1.000,4 đọc “Một nghìn đồng”, 1.000,5 đọc “Một nghìn không trăm lẻ một đồng”; số âm làm tròn tương tự, −0,5 đọc “Âm một đồng”). Kết quả kết thúc ở “đồng”, không thêm chữ “chẵn” (từ HST Office 1.0.5).</li>
+  <li>Muốn đọc phần lẻ, ghi tên đơn vị lẻ ở đối số <code>đơn_vị_lẻ</code>, ví dụ <code>=DOCTIEN(A1; "đồng"; "xu")</code>: hai chữ số thập phân được đọc thành “xu”. Khi đọc tiếng Anh (<code>"en"</code>), mặc định vẫn đọc “dollar” và “cent”.</li>
+  <li>Hàm không còn thêm chữ “chẵn”. Muốn có chữ “chẵn” ở cuối, nối vào kết quả: <code>=DOCTIEN(A1)&amp;" chẵn"</code>, hoặc chỉ thêm khi số tiền không có phần lẻ: <code>=DOCTIEN(A1)&amp;IF(A1=INT(A1); " chẵn"; "")</code>. <code>=VND(A1)&amp;" chẵn"</code> làm tương tự. Dùng dấu <code>,</code> thay cho <code>;</code> nếu bảng tính của bạn đặt dấu phân cách đối số là dấu phẩy.</li>
+  <li>Các bảng tính đã ghi <code>=DOCTIEN(A1; "đồng"; "xu")</code> vẫn đọc phần “xu” như trước. Ô chỉ ghi <code>=DOCTIEN(A1)</code> nay đọc tròn tới đồng, không còn phần “xu”.</li>
+  <li>Bảng tính có <em>mặc định của tệp</em> (đặt bằng hộp thoại Đọc số thành chữ, xem bên dưới): đối số nào bỏ trống thì DOCSO, DOCTIEN dùng mặc định của tệp, ví dụ tệp đặt “đồng”, “xu” thì <code>=DOCTIEN(A1)</code> đọc cả phần “xu”. Đối số ghi trong hàm luôn được dùng. Mặc định riêng của bạn (trong Tùy chọn) không ảnh hưởng tới hàm, nên một tệp đọc giống nhau trên mọi máy. Đổi mặc định của tệp ngoài hộp thoại (Tệp tin → Thuộc tính) thì bấm <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F9</kbd> để tính lại.</li>
+  <li>Số có hơn 15 chữ số phần nguyên báo lỗi thay vì đọc sai: bảng tính không lưu chính xác số lớn như vậy.</li>
+</ul>
+<h3>Hàm VND và USD của các add-in Excel</h3>
+<p><code>=VND(số)</code> luôn cho đúng kết quả của <code>=DOCTIEN(số)</code> trong cùng tệp: chỉ đọc tới “đồng”, không đọc phần “xu”, số lẻ dưới một đồng được làm tròn như DOCTIEN, kết thúc ở “đồng”. Cách đọc của tệp (“ngàn”, “linh”, “tư”) cũng áp dụng cho VND. VND luôn đọc tiếng Việt với đơn vị “đồng”, kể cả khi mặc định của tệp đặt đơn vị khác, đơn vị lẻ hoặc tiếng Anh cho DOCTIEN. Các đối số sau số tiền mà add-in đọc số thành chữ cho Excel nhận (có_đơn_vị, bảng_mã, đơn_vị, đơn_vị_lẻ, hệ_số, phân_nhóm) vẫn được chấp nhận để công thức cũ không báo lỗi, nhưng không làm đổi kết quả: <code>=VND(1234; FALSE)</code> hay <code>=VND(15,79; TRUE; ; "đồng"; "xu")</code> cũng đọc tới “đồng” (“Mười sáu đồng”). Muốn đọc phần “xu”, dùng <code>=DOCTIEN(số; "đồng"; "xu")</code>.</p>
+<p><code>USD</code> đọc số tiếng Anh như hàm cùng tên của các add-in đọc số thành chữ cho Excel (tệp <code>Ufunctions.xlam</code> và <code>AccHelper.xll</code>): <code>=USD(số)</code> chỉ đọc số, <code>=USD(số; TRUE)</code> đọc kèm “dollar” và “cent”. Đối số thứ hai là chữ thì hàm theo cách viết của add-in AccHelper: <code>=USD(số; đơn_vị; đơn_vị_lẻ; hệ_số; phân_nhóm)</code>.</p>
+<p>Mở tệp .xlsx, .xls hoặc .ods có công thức gọi VND, USD qua các add-in này (Excel ghi dạng <code>'C:\…\Ufunctions.xlam'!VND(A1)</code> hoặc <code>_xll.VND(A1)</code>), HST Sheets tự đổi thành hàm có sẵn và tính ngay, không cần cài add-in, không báo <code>#NAME?</code>. Ô gọi VND khi đó đọc tới “đồng” như trên, có thể khác chữ add-in đã ghi (ví dụ phần “xu”). Liên kết tới tệp add-in không được ghi lại khi lưu; các liên kết ngoài khác giữ nguyên.</p>
+<h2>Đọc số thành chữ</h2>
+<ol>
+  <li>Chọn ô chứa số, hoặc cả một cột số (nhiều dòng), rồi mở <span class="menu">HST → Tiện ích tiếng Việt → Đọc số thành chữ</span>.</li>
+  <li>Kiểm tra <span class="menu">Ô chứa số</span> và <span class="menu">Ghi vào ô</span> (mặc định là ô bên phải), chọn đọc thành số hay số tiền, đơn vị, cách đọc và ngôn ngữ. <span class="menu">Đơn vị tiền</span> mặc định là <span class="menu">đồng</span> (đọc tròn tới đồng); muốn đọc cả phần “xu”, chọn <span class="menu">Tùy chỉnh</span> rồi ghi <code>xu</code> vào ô <span class="menu">Đơn vị lẻ</span>. Ô <span class="menu">Xem trước</span> cho thấy kết quả.</li>
+  <li>Ở <span class="menu">Ghi kết quả</span>, chọn <span class="menu">Chữ</span> để ghi kết quả cố định (mở bằng phần mềm bảng tính khác vẫn đúng), hoặc <span class="menu">Công thức</span> để ghi hàm DOCSO/DOCTIEN, tự cập nhật khi số thay đổi.</li>
+  <li>Bấm <span class="menu">Chèn</span>. Nếu ô ghi kết quả đã có dữ liệu, hộp thoại báo số ô sẽ bị thay; bấm <span class="menu">Ghi đè</span> để ghi.</li>
+</ol>
+<p>Khi chọn một cột, mỗi ô số được đọc và ghi vào ô cùng dòng ở cột bên phải; ô trống được bỏ qua, ô không phải số (hoặc có hơn 15 chữ số) cũng được bỏ qua và đếm, cuối cùng HST Office báo “Đã ghi N ô, bỏ qua M ô”. <span class="menu">Xem trước</span> cho thấy ô đầu tiên. Cả cột hoàn tác bằng một lần <kbd>Ctrl</kbd>+<kbd>Z</kbd>. Chọn nhiều cột cùng lúc thì không được, vì cột bên phải cột đầu nằm ngay trong vùng chọn.</p>
+<p>Hộp thoại mở với mặc định của bạn, đặt tại <span class="menu">Công cụ → Tùy chọn → HST Office → Đọc số và tiền</span> (cách đọc số cho DOCSO; đơn vị, đơn vị lẻ và cách đọc tiền cho DOCTIEN) và được cập nhật theo lựa chọn bạn dùng lần cuối (cả số hay số tiền, chữ hay công thức). Số và số tiền có cách đọc riêng: đổi <span class="menu">Đọc thành</span> thì các ô cách đọc đổi theo.</p>
+<p>Đánh dấu <span class="menu">Dùng làm mặc định cho tệp này</span> để lưu cách đọc đang chọn (của số, hoặc của số tiền kèm đơn vị) vào chính tệp, dưới dạng thuộc tính tệp <code>HST.DocSo.CachDoc</code>, <code>HST.DocTien.DonVi</code>, <code>HST.DocTien.DonViLe</code>, <code>HST.DocTien.CachDoc</code>, giữ được khi lưu .ods và .xlsx. Mặc định của tệp được dùng trước mặc định của bạn, kèm dòng “Đang dùng mặc định của tệp”; bỏ dấu ô này để xóa. Bảng tính được tính lại ngay để các hàm bỏ trống đối số đọc theo mặc định mới. Công thức do hộp thoại ghi chỉ bỏ các đối số mà mặc định của tệp đọc giống hệt, nên ô luôn hiện đúng như phần Xem trước.</p>
+<p>Trong văn bản, chọn (bôi đen) một số như <code>1.250.000</code> rồi dùng <span class="menu">HST → Tiện ích tiếng Việt → Đọc số thành chữ</span>: số được thay bằng chữ, với cùng các lựa chọn (cũng được nhớ cho lần sau).</p>
+<h2>Các lệnh cho bảng tính</h2>
+<table><thead><tr><th scope="col">Lệnh</th><th scope="col">Tác dụng</th></tr></thead><tbody>
+<tr><td><span class="menu">Bỏ dấu</span></td><td>Bỏ dấu các ô văn bản trong vùng chọn, ngay tại chỗ. Số và công thức giữ nguyên. Hoàn tác bằng <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</td></tr>
+<tr><td><span class="menu">Tách họ tên</span></td><td>Chọn cột họ tên (có thể kèm dòng tiêu đề). Hai cột mới “Họ đệm” và “Tên” được chèn ngay bên phải; cột cũ giữ nguyên.</td></tr>
+<tr><td><span class="menu">Sắp xếp theo tên</span></td><td>Đặt con trỏ trong bảng (hoặc chọn bảng). Các dòng được sắp theo tên, rồi theo họ đệm, theo thứ tự chữ cái tiếng Việt (a, ă, â, b, c, d, đ…). Bảng có cột tiêu đề “Họ và tên”, hoặc hai cột “Họ đệm” và “Tên”. Định dạng và công thức đi theo dòng.</td></tr>
+<tr><td><span class="menu">Xóa dòng trống</span></td><td>Xóa các dòng không có dữ liệu trong vùng chọn; khi chỉ chọn một ô, trong toàn bộ vùng dữ liệu của trang tính. Một dòng chỉ được xóa khi trống trên mọi cột. Hoàn tác bằng <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</td></tr>
+</tbody></table>
+<h2>Định dạng ngày tháng</h2>
+<p><span class="menu">HST → Tiện ích tiếng Việt → Định dạng ngày tháng</span> có bốn kiểu: <code>dd/mm/yyyy</code> (05/02/2026), <code>ngày dd tháng mm năm yyyy</code> (ngày 05 tháng 02 năm 2026), <code>tháng mm năm yyyy</code> (tháng 02 năm 2026) và <code>dd-mm-yyyy</code> (05-02-2026). Đây là định dạng số: giá trị ngày không đổi, và tệp .xlsx mở bằng phần mềm bảng tính khác cũng hiển thị đúng như vậy.</p>
+<h2 id="cong-thuc-hoa-hoc">Định dạng công thức hoá học</h2>
+<p>Trong HST Docs, HST Slides và HST PDF, gõ công thức hoá học bằng chữ và số thường rồi định dạng một lần:</p>
+<ol>
+  <li>Chọn đoạn có công thức, ví dụ <code>H2SO4 + 2NaOH -&gt; Na2SO4 + 2H2O</code>, hoặc đặt con trỏ ngay sau một công thức.</li>
+  <li>Bấm <span class="menu">Định dạng công thức hoá học</span> ở nhóm <span class="menu">Phông chữ</span> của thẻ <span class="menu">Trang đầu</span>, hoặc chọn <span class="menu">HST ▸ Định dạng công thức hoá học</span>.</li>
+</ol>
+<p>Kết quả: H₂SO₄ + 2NaOH → Na₂SO₄ + 2H₂O. Chỉ số dưới và điện tích (<code>Fe3+</code> thành Fe³⁺, <code>SO42-</code> thành SO₄²⁻) là định dạng chỉ số thật nên giữ nguyên khi lưu <code>.docx</code>; dấu chấm tinh thể (<code>CuSO4.5H2O</code>) thành “·”, <code>-&gt;</code> thành →, <code>&lt;-&gt;</code> và <code>&lt;=&gt;</code> thành ⇌. Hệ số đứng đầu (2NaOH) giữ cỡ chữ thường.</p>
+<p>Chỉ những từ trông như công thức hoá học mới được đổi; chữ thường như “Năm 2024”, “khổ A4” hay “COVID-19” giữ nguyên. Cả lần định dạng là một lần hoàn tác (<span class="keys"><kbd>Ctrl</kbd>+<kbd>Z</kbd></span>). Lệnh không tự chạy khi bạn gõ.</p>
+<h2>Lưu tệp bảng tính (.xls, .xlsx) có hàm tiếng Việt</h2>
+<p>Các phần mềm bảng tính khác không có các hàm DOCSO, DOCTIEN, BODAU, TACHHO, TACHTEN, VND và USD (VND, USD chỉ có khi máy đó cài add-in): mở tệp .xlsx hoặc .xls bằng các phần mềm đó, các ô dùng hàm này báo lỗi <code>#NAME?</code>. Vì vậy khi lưu thành tệp .xlsx hoặc .xls một bảng tính có các hàm này, HST Office hỏi trước:</p>
+<ul>
+  <li><span class="menu">Đổi thành chữ rồi lưu</span>: tệp .xlsx/.xls chứa kết quả bằng chữ, mở ở đâu cũng đúng. Bảng tính đang mở vẫn giữ công thức; nếu đánh dấu ô <span class="menu">Đổi luôn thành chữ trong bảng tính đang mở</span>, công thức cũng được đổi thành chữ ở đây (hoàn tác được bằng <kbd>Ctrl</kbd>+<kbd>Z</kbd>).</li>
+  <li><span class="menu">Vẫn lưu</span>: lưu cả công thức. HST Office mở lại tệp vẫn tính đúng; phần mềm bảng tính khác báo <code>#NAME?</code>.</li>
+  <li><span class="menu">Hủy</span>: không lưu.</li>
+</ul>
+<div class="note">Muốn gửi tệp .xlsx cho người dùng phần mềm bảng tính khác mà vẫn giữ công thức trong bản của mình, hãy lưu thêm một bản .ods (<span class="menu">Tệp tin → Lưu thành</span>), hoặc dùng chế độ <span class="menu">Chữ</span> của hộp thoại Đọc số thành chữ.</div>
+</article>
