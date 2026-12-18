@@ -38,17 +38,24 @@ PAGES = [
     {"url": "/cai-dat/tai-truc-tiep/", "src": "tai-truc-tiep.html", "out": "tai-truc-tiep/index.html",
      "title": "Tải bộ cài HST Office trực tiếp cho Windows và Linux",
      "description": "Danh sách tệp cài HST Office tải trực tiếp từ office.hasontech.vn cho Windows 10/11, Windows 7 và Linux (.deb, .rpm, AppImage), kèm dung lượng và mã SHA256; macOS cài từ Mac App Store. Dùng khi không vào được Microsoft Store.",
-     "crumb": "Tải bộ cài trực tiếp", "prev": ("Hướng dẫn cài đặt", "/cai-dat/"), "next": ("Gỡ lỗi khi cài đặt", "/cai-dat/go-loi/")},
+     "crumb": "Tải bộ cài trực tiếp", "prev": ("Hướng dẫn cài đặt", "/cai-dat/"), "next": ("Gỡ lỗi khi cài đặt", "/cai-dat/go-loi/"),
+     "alternates": {"vi": "/cai-dat/tai-truc-tiep/", "en": "/en/download/"}},
+    # Bản tiếng Anh: khung trang (menu, chân trang, thanh bên) vẫn tiếng Việt như /en/privacy/, chỉ nội dung là tiếng Anh.
+    {"url": "/en/download/", "src": "tai-truc-tiep-en.html", "out": "../en/download/index.html", "lang": "en",
+     "title": "Download HST Office installers directly for Windows and Linux",
+     "description": "Direct download links for the HST Office installers for Windows 10/11, Windows 7 and Linux (.deb, .rpm, AppImage) from office.hasontech.vn, with file sizes and SHA256 checksums; macOS installs from the Mac App Store. For computers that cannot reach the Microsoft Store.",
+     "crumb": "Direct download", "prev": None, "next": None,
+     "alternates": {"vi": "/cai-dat/tai-truc-tiep/", "en": "/en/download/"}},
 ]
 
-# Bảng tệp của /cai-dat/tai-truc-tiep/: (hệ điều hành, dành cho, mẫu tên tệp, dung lượng byte). Tên tệp thay {v}
+# Bảng tệp của /cai-dat/tai-truc-tiep/ và /en/download/: (hệ điều hành, dành cho, dành cho tiếng Anh, mẫu tên tệp, dung lượng byte). Tên tệp thay {v}
 # bằng version trong config.js; mã SHA256 lấy từ tai/SHA256SUMS (thiếu dòng thì dừng). Ra bản mới: sửa dung lượng.
 DIRECT_FILES = [
-    ("windows", "Windows 10, 11 (64-bit), khi máy chặn Microsoft Store", "HSTOffice_{v}_Win_x86-64.msi", 60661248),
-    ("windows", "Windows 7 - 64-bit", "HSTOffice_{v}_Win7_x86-64.msi", 58048000),
-    ("linux", "Ubuntu 22.04 trở lên, Debian 13, Linux Mint 21/22", "HSTOffice_{v}_Linux_x86-64.deb", 44302144),
-    ("linux", "Fedora 36 trở lên, openSUSE", "HSTOffice_{v}_Linux_x86-64.rpm", 46615986),
-    ("linux", "Mọi bản Linux 64-bit có glibc 2.35 trở lên", "HSTOffice_{v}_Linux_x86-64.AppImage", 56769016),
+    ("windows", "Windows 10, 11 (64-bit), khi máy chặn Microsoft Store", "Windows 10, 11 (64-bit), when the Microsoft Store is blocked", "HSTOffice_{v}_Win_x86-64.msi", 60661248),
+    ("windows", "Windows 7 - 64-bit", "Windows 7 (64-bit)", "HSTOffice_{v}_Win7_x86-64.msi", 58048000),
+    ("linux", "Ubuntu 22.04 trở lên, Debian 13, Linux Mint 21/22", "Ubuntu 22.04 or later, Debian 13, Linux Mint 21/22", "HSTOffice_{v}_Linux_x86-64.deb", 44302144),
+    ("linux", "Fedora 36 trở lên, openSUSE", "Fedora 36 or later, openSUSE", "HSTOffice_{v}_Linux_x86-64.rpm", 46615986),
+    ("linux", "Mọi bản Linux 64-bit có glibc 2.35 trở lên", "Any 64-bit Linux with glibc 2.35 or later", "HSTOffice_{v}_Linux_x86-64.AppImage", 56769016),
 ]
 
 SIDEBAR = [
@@ -232,7 +239,7 @@ def error_index(content):
             f'<div class="error-index-groups">{"".join(groups)}</div></nav>')
 
 
-def file_rows(version):
+def file_rows(version, lang="vi"):
     """Các dòng <tr> của bảng tải trực tiếp, theo hệ điều hành: {ROWS_WINDOWS}, {ROWS_MACOS}, {ROWS_LINUX}."""
     sums = {}
     for line in read(os.path.join(SITE, "tai", "SHA256SUMS")).splitlines():
@@ -240,15 +247,18 @@ def file_rows(version):
             digest, name = line.split(None, 1)
             sums[name.strip().lstrip("*")] = digest
     rows = {"ROWS_WINDOWS": [], "ROWS_MACOS": [], "ROWS_LINUX": []}
-    for os_key, label, pattern, size in DIRECT_FILES:
+    en = lang == "en"
+    for os_key, label_vi, label_en, pattern, size in DIRECT_FILES:
+        label = label_en if en else label_vi
         name = pattern.format(v=version)
         if name not in sums:
             raise SystemExit(f"tai/SHA256SUMS thiếu dòng của {name}")
-        mb = f"{size / 1_000_000:.0f}".replace(".", ",") + "&nbsp;MB"
+        mb = f"{size / 1_000_000:.0f}&nbsp;MB"
         rows["ROWS_" + os_key.upper()].append(
             f'<tr><td>{label}</td><td><code class="file-name">{name}</code><span class="file-sha">SHA256: <code>{sums[name]}</code></span></td>'
             f'<td class="file-size">{mb}</td><td><a class="button button-small file-download" href="/tai/{version}/{name}" download '
-            f'aria-label="Tải {name}"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> Tải</a></td></tr>')
+            f'aria-label="{"Download" if en else "Tải"} {name}"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> '
+            f'{"Download" if en else "Tải"}</a></td></tr>')
     empty = {"ROWS_MACOS": 'Bộ cài .dmg cho macOS đang được chuẩn bị. Trong lúc chờ, cài HST Office từ <a href="/tai/macos-store">Mac App Store</a>.'}
     return {k: "\n".join(v) or f'<tr><td colspan="4">{empty.get(k, "Bộ cài tải trực tiếp đang được chuẩn bị.")}</td></tr>'
             for k, v in rows.items()}
@@ -262,7 +272,7 @@ def jsonld(page, version):
         crumbs.append((page["crumb"], url))
     graph = [
         {"@type": "WebPage", "@id": url + "#webpage", "url": url, "name": page["title"], "description": page["description"],
-         "inLanguage": "vi", "isPartOf": {"@id": BASE + "/#website"}, "about": {"@id": BASE + "/#software"},
+         "inLanguage": page.get("lang", "vi"), "isPartOf": {"@id": BASE + "/#website"}, "about": {"@id": BASE + "/#software"},
          "breadcrumb": {"@id": url + "#breadcrumb"}},
         {"@type": "BreadcrumbList", "@id": url + "#breadcrumb",
          "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": n, "item": u} for i, (n, u) in enumerate(crumbs)]},
@@ -283,8 +293,10 @@ def build(page, version, versions, snippets):
     for key, card in cards.items():
         content = content.replace("{" + key + "}", card)
     if "{ROWS_" in content:
-        for key, value in file_rows(version).items():
+        for key, value in file_rows(version, page.get("lang", "vi")).items():
             content = content.replace("{" + key + "}", value)
+    if page.get("lang") == "en":
+        content = f'<div lang="en">\n{content}\n</div>'
     if "{ERROR_INDEX}" in content:
         content = content.replace("{ERROR_INDEX}", error_index(content))
     content = re.sub(r"<img\s[^>]*>", lambda m: picture(m.group(0)), content)
@@ -301,6 +313,12 @@ def build(page, version, versions, snippets):
     out = HEAD.format(title=html.escape(page["title"]), description=html.escape(page["description"]), url=BASE + page["url"],
                       crumb=page["crumb"], jsonld=jsonld(page, version), breadcrumb=crumb, version=version,
                       sidebar=sidebar(page["url"]), content=content.rstrip(), page_nav=nav, symbols=symbols, **versions)
+    if page.get("alternates"):
+        links = "".join(f'\n  <link rel="alternate" hreflang="{lg}" href="{BASE + u}">' for lg, u in page["alternates"].items())
+        out = out.replace(f'<link rel="canonical" href="{BASE + page["url"]}">', f'<link rel="canonical" href="{BASE + page["url"]}">' + links, 1)
+    if page.get("lang") == "en":
+        out = out.replace('<meta property="og:locale" content="vi_VN">', '<meta property="og:locale" content="en_US">', 1)
+        out = out.replace(f'<span aria-current="page">{page["crumb"]}</span>', f'<span aria-current="page" lang="en">{page["crumb"]}</span>', 1)
     out = apply_chrome(out, "install")
     path = os.path.join(OUT, page["out"])
     out = apply_og(out, os.path.relpath(path, SITE))  # ảnh chia sẻ riêng: scripts/og/pages.json
