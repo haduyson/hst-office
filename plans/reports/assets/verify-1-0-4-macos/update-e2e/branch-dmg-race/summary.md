@@ -1,0 +1,2 @@
+- scenario shipped on macOS 15.8.2 arm64: installed 1.0.3 (10000) owner runner:staff
+- shipped driver exit 0; version after: 1.0.3

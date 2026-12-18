@@ -1,0 +1,1726 @@
+diff --git a/.github/workflows/windows-smoke.yml b/.github/workflows/windows-smoke.yml
+index d8412fe..5e35b31 100644
+--- a/.github/workflows/windows-smoke.yml
++++ b/.github/workflows/windows-smoke.yml
+@@ -23,6 +23,15 @@ on:
+         description: 'Also install next to LibreOffice and over HST beta.4 (needs an MSI with HST Office''s own UpgradeCode, beta.5 on)'
+         type: boolean
+         default: true
++      msi_edit:
++        description: 'Install a copy of the MSI with these table edits (tries an installer rule without a build; see scripts/windows/smoke-edit-msi.ps1)'
++        type: choice
++        options: [none, legacy-reinstall]
++        default: none
++      scenarios:
++        description: 'Run only these scenarios, as a JSON list such as ["commands","hst-first"] (empty: all of install_paths)'
++        type: string
++        default: ''
+ permissions:
+   contents: read
+ concurrency:
+@@ -41,18 +50,23 @@ jobs:
+         # commands: the MSI alone, every HST command and the update helper.
+         # libreoffice-first / hst-first: the official LibreOffice MSI and HST Office in either order; both keep their own
+         # ProgIDs, open commands and UNO install path and both start; uninstalling the second leaves the first intact.
+-        # uninstall-beta4-then-install: HST beta.4 installed, uninstalled (msiexec /x), then the new MSI: the path
+-        # beta 1-4 users follow. upgrade-from-beta4: informational, expected to fail (installing over beta.4 drops the
+-        # executables whose beta.4 version is higher); it records every missing file and never fails the run on that, but
+-        # its recovery leg (uninstall the broken install, install again) must pass.
++        # uninstall-beta4-then-install: HST beta.4 installed, uninstalled (msiexec /x), then the new MSI.
++        # upgrade-from-beta4: the new MSI installed over beta.4 (beta 1-4 users, silent installs, the updater): every file
++        # present, no C++ runtime component installed and no component disallowed in the log, one entry left.
++        # upgrade-from-beta5: the new MSI installed over beta.5 (HST Office's own code): one entry, every file, own ProgIDs.
+         # Each scenario runs on a fresh runner.
+-        scenario: ${{ fromJSON(inputs.install_paths && '["commands","libreoffice-first","hst-first","uninstall-beta4-then-install","upgrade-from-beta4"]' || '["commands"]') }}
++        scenario: ${{ fromJSON(inputs.scenarios != '' && inputs.scenarios || (inputs.install_paths && '["commands","libreoffice-first","hst-first","uninstall-beta4-then-install","upgrade-from-beta4","upgrade-from-beta5"]' || '["commands"]')) }}
+     env:
+       # Current LibreOffice stable for Windows x64 (26.8.2.2), GPG-signed by the LibreOffice build key
+       # C2839ECAD9408FBE9531C3E9F434A1EFAFEEAEA3; the archive keeps the same file after stable/ moves on.
+       LO_MSI_URL: https://download.documentfoundation.org/libreoffice/stable/26.8.2/win/x86_64/LibreOffice_26.8.2_Win_x86-64.msi
+       LO_MSI_ARCHIVE_URL: https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.2.2/win/x86_64/LibreOffice_26.8.2.2_Win_x86-64.msi
+       LO_MSI_SHA256: ff4b911403b67ee9e6249f820f9782c44bb32c94fdaa45b0da53a8e419e5307a
++      # HST beta.5 for upgrade-from-beta5: the copy kept on HST's download site, pinned by its SHA256.
++      BETA5_MSI_URL: https://office.hasontech.vn/tai/1.0.0-beta.5/HSTOffice_1.0.0-beta.5_Win_x86-64_en-US_vi.msi
++      BETA5_MSI_SHA256: 645f605aafc6999e4c29ca5c3f64cf44ffddfd11a06e74b4e0540cf3c1fdf219
++      # HST beta.4 (GitHub pre-release v1.0.0-beta.4, no longer on the download site), pinned by its SHA256.
++      BETA4_MSI_SHA256: 4b3d7dcf0715c0afd3b594393f9c0ae3b12cca11f82a1089b7fa22e8fe72bc29
+     steps:
+       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+         with:
+@@ -60,6 +74,16 @@ jobs:
+       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+         with:
+           python-version: '3.12'
++      - name: Parse the PowerShell smoke scripts
++        shell: pwsh
++        run: |
++          $bad = 0
++          foreach ($f in Get-ChildItem scripts/windows/*.ps1) {
++            $errors = $null
++            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors)
++            foreach ($e in $errors) { Write-Host "$($f.Name):$($e.Extent.StartLineNumber): $($e.Message)"; $bad++ }
++          }
++          if ($bad) { throw "$bad PowerShell parse errors" }
+       - name: Download the MSI and verify its checksum
+         shell: bash
+         env:
+@@ -69,6 +93,18 @@ jobs:
+         run: |
+           set -euo pipefail
+           bash scripts/windows/download-smoke-msi.sh "$RUNNER_TEMP/msi" HST_MSI
++      - name: Edit the MSI tables (installer rule trial)
++        if: ${{ inputs.msi_edit != 'none' }}
++        shell: bash
++        env:
++          MSI_EDIT: ${{ inputs.msi_edit }}
++        run: |
++          set -euo pipefail
++          edited="$(cygpath -w "$RUNNER_TEMP/msi-edited")"
++          mkdir -p "$(cygpath -u "$edited")"
++          out="$edited\\$(basename "$(cygpath -u "$HST_MSI")")"
++          pwsh -NoProfile -File scripts/windows/smoke-edit-msi.ps1 -Edit "$MSI_EDIT" -Msi "$HST_MSI" -OutMsi "$out"
++          echo "HST_MSI=$out" >> "$GITHUB_ENV"
+       - name: Install the MSI silently
+         if: ${{ matrix.scenario == 'commands' }}
+         shell: bash
+@@ -76,7 +112,10 @@ jobs:
+           set -euo pipefail
+           mkdir -p "$RUNNER_TEMP/out"
+           log="$(cygpath -w "$RUNNER_TEMP/out/msi-install.log")"
+-          MSYS2_ARG_CONV_EXCL='*' msiexec.exe /i "$HST_MSI" /qn /norestart /l*v "$log"
++          # HSTDEFAULTAPPS=1: the silent form of the ticked "Dùng HST Office để mở tài liệu văn phòng" box
++          MSYS2_ARG_CONV_EXCL='*' msiexec.exe /i "$HST_MSI" /qn /norestart HSTDEFAULTAPPS=1 /l*v "$log"
++          MSYS2_ARG_CONV_EXCL='*' reg.exe query 'HKLM\SOFTWARE\HASON TECH\HST Office\DefaultApps' /v ChosenAtInstall | grep -E 'ChosenAtInstall +REG_DWORD +0x1[[:space:]]*$' \
++            || { echo "the ticked default-apps box did not write ChosenAtInstall=1" >&2; exit 1; }
+           soffice="$(find '/c/Program Files' -maxdepth 4 -iname soffice.exe | head -n 1)"
+           [ -n "$soffice" ] || { echo "soffice.exe not found after install" >&2; exit 1; }
+           install_dir="$(dirname "$(dirname "$soffice")")"
+@@ -148,6 +187,12 @@ jobs:
+           export PATH="$install/program:$PATH"
+           export UNO_PATH="$HST_INSTALL\\program"
+           timeout 900 "$install/program/python.exe" tests/runtime/check-windows-smoke.py --install "$HST_INSTALL" --out "$RUNNER_TEMP/out/smoke" --screenshots "$RUNNER_TEMP/out/screens"
++      - name: COM automation - HST Office's own ProgIDs, none of LibreOffice's
++        if: ${{ matrix.scenario == 'commands' && !inputs.update_policy_only }}
++        shell: bash
++        run: |
++          set -euo pipefail
++          timeout 900 pwsh -NoProfile -File scripts/windows/smoke-com-automation.ps1 -Out "$(cygpath -w "$RUNNER_TEMP/out/com")"
+       - name: Update now - download, verify and dry-run the msiexec helper
+         if: ${{ matrix.scenario == 'commands' && !inputs.update_policy_only }}
+         shell: bash
+@@ -187,7 +232,7 @@ jobs:
+           python -I -W ignore::DeprecationWarning scripts/check-msi-upgrade.py --msi "$HST_MSI" | tee "$RUNNER_TEMP/out/msi-upgrade-rules.txt"
+           # Registry table: no App Paths, LibreOffice URI scheme, ProgID, Explorer class id or Software\LibreOffice key.
+           python -I -W ignore::DeprecationWarning scripts/check-msi-coexist.py --msi "$HST_MSI" | tee "$RUNNER_TEMP/out/msi-coexist-rules.txt"
+-      - name: Download the other installer (LibreOffice or HST beta.4)
++      - name: Download the other installer (LibreOffice, HST beta.4 or beta.5)
+         if: ${{ matrix.scenario != 'commands' }}
+         shell: bash
+         env:
+@@ -202,8 +247,17 @@ jobs:
+             curl -fsSL --retry 3 -o "$msi" "$LO_MSI_URL" || curl -fsSL --retry 3 -o "$msi" "$LO_MSI_ARCHIVE_URL"
+             echo "$LO_MSI_SHA256  $msi" | sha256sum -c
+             echo "OTHER_MSI=$(cygpath -w "$PWD/$msi")" >> "$GITHUB_ENV"
++          elif [ "$SCENARIO" = upgrade-from-beta5 ]; then
++            mkdir -p "$RUNNER_TEMP/first"
++            cd "$RUNNER_TEMP/first"
++            msi=HSTOffice_1.0.0-beta.5_Win_x86-64_en-US_vi.msi
++            curl -fsSL --retry 3 -o "$msi" "$BETA5_MSI_URL"
++            echo "$BETA5_MSI_SHA256  $msi" | sha256sum -c
++            echo "OTHER_MSI=$(cygpath -w "$PWD/$msi")" >> "$GITHUB_ENV"
+           else
+             RUN_ID='' RELEASE_TAG=v1.0.0-beta.4 bash scripts/windows/download-smoke-msi.sh "$RUNNER_TEMP/first" OTHER_MSI
++            # independent of the release's own SHA256SUMS: the pinned hash of the beta.4 MSI
++            echo "$BETA4_MSI_SHA256  $(cygpath -u "$(grep '^OTHER_MSI=' "$GITHUB_ENV" | tail -n 1 | cut -d= -f2-)")" | sha256sum -c
+           fi
+       - name: Install both and check them
+         if: ${{ matrix.scenario != 'commands' }}
+diff --git a/patches/libreoffice/hst-msi-default-apps-checkbox.patch b/patches/libreoffice/hst-msi-default-apps-checkbox.patch
+new file mode 100644
+index 0000000..db5146b
+--- /dev/null
++++ b/patches/libreoffice/hst-msi-default-apps-checkbox.patch
+@@ -0,0 +1,160 @@
++HST Office: "Dùng HST Office để mở tài liệu văn phòng" on the Typical setup path.
++
++A checkbox on the setup-type page, shown only for Typical (the Custom path keeps its per-type
++file-type page). Ticked (HSTDEFAULTAPPS=1):
++- SELECT_WORD, SELECT_EXCEL and SELECT_POWERPOINT are set before Regallmsdocdll, so the Office
++  file types are registered to HST Office even where another program had them; the
++  Capabilities entries are registered as before;
++- the DWORD ChosenAtInstall = 1 is written under Software\HASON TECH\HST Office\DefaultApps
++  (HKLM for a per-machine install, HKCU per user), which the first start reads so that it
++  does not ask again. Unticked, the value is absent.
++
++Windows keeps each user's own choice of default app (UserChoice), which no installer may set;
++the first-start prompt then opens Settings at HST Office. The checkbox text promises no more.
++
++Whether the box starts ticked is one switch, HSTDEFAULTAPPSUI in Property.idt (0 = unticked, the
++current default; 1 = ticked). HSTDEFAULTAPPS itself stays unset by default, because a checkbox
++shows ticked whenever its property has any value; when the switch is 1, HstDefaultAppsOn (UI
++sequence only) sets it. Silent installs and the updater change nothing unless HSTDEFAULTAPPS=1
++is passed on the command line. Choosing Custom clears it (its NewDialog event moves after the
++clearing event).
++
++License: modified upstream files keep their license (MPL-2.0).
++
++--- a/instsetoo_native/inc_openoffice/windows/msi_languages/Control.ulf
+++++ b/instsetoo_native/inc_openoffice/windows/msi_languages/Control.ulf
++@@ -711,3 +711,6 @@ en-US = "Continue"
++ 
++ [OOO_CONTROL_HST_LEGACY_EXIT]
++ en-US = "Exit"
+++
+++[OOO_CONTROL_HST_DEFAULT_APPS]
+++en-US = "Use HST Office to open office documents"
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/CheckBox.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/CheckBox.idt
++@@ -3,3 +3,4 @@ s72	S64
++ CheckBox	Property
++ CREATEDESKTOPLINK	1
++ QUICKSTART	1
+++HSTDEFAULTAPPS	1
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/Control.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/Control.idt
++@@ -315,7 +315,7 @@ SetupType	DlgLine	Line	0	234	474	0	1
++ SetupType	DlgText	Text	21	51	426	15	3		OOO_CONTROL_258		
++ SetupType	DlgTitle	Text	13	6	380	25	65539		OOO_CONTROL_259		
++ SetupType	Next	PushButton	330	243	66	17	3		OOO_CONTROL_260	Cancel	
++-SetupType	RadioGroup	RadioButtonGroup	21	79	364	120	3	_IsSetupTypeMin		Back	
+++SetupType	RadioGroup	RadioButtonGroup	21	79	364	120	3	_IsSetupTypeMin		DefaultApps	
++ SplashBitmap	Back	PushButton	264	243	66	17	1		OOO_CONTROL_262	Next	
++ SplashBitmap	Cancel	PushButton	401	243	66	17	3		OOO_CONTROL_265	Back	
++ SplashBitmap	DlgLine	Line	0	234	474	0	1				
++@@ -325,3 +325,4 @@ HstLegacyBeta	Icon	Icon	15	15	24	24	5242881		CautionIco
++ HstLegacyBeta	Text	Text	48	15	194	49	3		OOO_CONTROL_HST_LEGACY_BETA		
++ HstLegacyBeta	Continue	PushButton	62	76	66	17	3		OOO_CONTROL_HST_LEGACY_CONTINUE	Exit	
++ HstLegacyBeta	Exit	PushButton	135	76	66	17	3		OOO_CONTROL_HST_LEGACY_EXIT	Continue	
+++SetupType	DefaultApps	CheckBox	21	208	426	15	3	HSTDEFAULTAPPS	OOO_CONTROL_HST_DEFAULT_APPS	Back	
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/ControlC.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/ControlC.idt
++@@ -65,3 +65,5 @@ SetupResume	PreselectedText	Hide	RESUME
++ SetupResume	PreselectedText	Show	NOT RESUME
++ SetupResume	ResumeText	Hide	NOT RESUME
++ SetupResume	ResumeText	Show	RESUME
+++SetupType	DefaultApps	Show	_IsSetupTypeMin <> "Custom"
+++SetupType	DefaultApps	Hide	_IsSetupTypeMin = "Custom"
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/ControlE.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/ControlE.idt
++@@ -133,10 +133,11 @@ SetupResume	Next	NewDialog	OutOfSpace	OutOfNoRbDiskSpace = 1	0
++ SetupType	Back	NewDialog	LicenseAgreement	HIDEEULA <> 1	1
++ SetupType	Back	NewDialog	InstallWelcome	HIDEEULA = 1	1
++ SetupType	Cancel	SpawnDialog	CancelSetup	1	0
++-SetupType	Next	NewDialog	CustomSetup	_IsSetupTypeMin = "Custom"	0
+++SetupType	Next	NewDialog	CustomSetup	_IsSetupTypeMin = "Custom"	2
++ SetupType	Next	[FILETYPEDIALOGUSED]	0	_IsSetupTypeMin <> "Custom"	5
++ SetupType	Next	NewDialog	ReadyToInstall	_IsSetupTypeMin <> "Custom"	6
++ SplashBitmap	Cancel	SpawnDialog	CancelSetup	1	0
++ SplashBitmap	Next	NewDialog	InstallWelcome	1	0
++ HstLegacyBeta	Continue	EndDialog	Return	1	0
++ HstLegacyBeta	Exit	EndDialog	Exit	1	0
+++SetupType	Next	[HSTDEFAULTAPPS]	{}	_IsSetupTypeMin = "Custom"	1
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/CustomAc.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/CustomAc.idt
++@@ -14,3 +14,7 @@ ResetApplicationSelected	51	APP_SELECTED	0
++ SetAdminInstallProperty	51	ADMININSTALL	1	
++ HstLegacyReinstallMode	51	REINSTALLMODE	amus	
++ HstLegacyNoVcRedist	51	VC_REDIST	0	
+++HstDefaultAppsOn	51	HSTDEFAULTAPPS	1	
+++HstDefaultAppsWord	51	SELECT_WORD	1	
+++HstDefaultAppsExcel	51	SELECT_EXCEL	1	
+++HstDefaultAppsPowerPoint	51	SELECT_POWERPOINT	1	
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/InstallE.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/InstallE.idt
++@@ -71,3 +71,6 @@ WriteIniValues		2450
++ WriteRegistryValues		2400
++ HstLegacyReinstallMode	HSTLEGACYPRODUCTS	101
++ HstLegacyNoVcRedist	HSTLEGACYPRODUCTS	102
+++HstDefaultAppsWord	HSTDEFAULTAPPS=1 And Not REMOVE="ALL"	490
+++HstDefaultAppsExcel	HSTDEFAULTAPPS=1 And Not REMOVE="ALL"	491
+++HstDefaultAppsPowerPoint	HSTDEFAULTAPPS=1 And Not REMOVE="ALL"	492
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/InstallU.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/InstallU.idt
++@@ -31,3 +31,4 @@ ValidateProductID		350
++ HstLegacyReinstallMode	HSTLEGACYPRODUCTS	151
++ HstLegacyNoVcRedist	HSTLEGACYPRODUCTS	152
++ HstLegacyBeta	HSTLEGACYPRODUCTS And Not Installed	640
+++HstDefaultAppsOn	Not Installed And Not HSTDEFAULTAPPS And HSTDEFAULTAPPSUI=1	645
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/Property.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/Property.idt
++@@ -44,7 +44,7 @@ ProgressType3	installs
++ Quickstarterlinkname	QUICKSTARTERLINKNAMETEMPLATE
++ RebootYesNo	Yes
++ ReinstallModeText	omus
++-SecureCustomProperties	NEWPRODUCTS;OLDPRODUCTS;WINMAJORVER;INSTALLLOCATION;TARGETDIR;COMPANYNAME;USERNAME;ALLUSERSPROFILE;USERPROFILE;LANG_SELECTED;APP_SELECTED;FILETYPEDIALOGUSED;SOURCEDIR;ROOTDRIVE;REGISTER_XLW;REGISTER_PDF;REGISTER_VST;REGISTER_VSD;CREATEDESKTOPLINK;SELECT_WORD;SELECT_EXCEL;SELECT_POWERPOINT;SELECT_VISIO;HSTLEGACYPRODUCTS
+++SecureCustomProperties	NEWPRODUCTS;OLDPRODUCTS;WINMAJORVER;INSTALLLOCATION;TARGETDIR;COMPANYNAME;USERNAME;ALLUSERSPROFILE;USERPROFILE;LANG_SELECTED;APP_SELECTED;FILETYPEDIALOGUSED;SOURCEDIR;ROOTDRIVE;REGISTER_XLW;REGISTER_PDF;REGISTER_VST;REGISTER_VSD;CREATEDESKTOPLINK;SELECT_WORD;SELECT_EXCEL;SELECT_POWERPOINT;SELECT_VISIO;HSTLEGACYPRODUCTS;HSTDEFAULTAPPS
++ SetupType	Typical
++ SELECT_WORD	0
++ SELECT_EXCEL	0
++@@ -65,3 +65,4 @@ VC_REDIST	1
++ WindowsMinVersionText	WINDOWSMINVERSIONTEXTTEMPLATE
++ WinMajorVerMin	WINMAJORVERMINTEMPLATE
++ REGISTER_PDF	1
+++HSTDEFAULTAPPSUI	0
++--- a/scp2/source/ooo/registryitem_ooo.scp
+++++ b/scp2/source/ooo/registryitem_ooo.scp
++@@ -214,6 +214,19 @@ RegistryItem gid_Regitem_Software_Microsoft_Windows_Currentversion_Uninstall_Sta
++     Value = "https://hasontech.vn/?utm_source=hst-office&utm_medium=installer&utm_campaign=hst-office-1-0";
++ End
++ 
+++// Written when "Use HST Office to open office documents" is ticked (HSTDEFAULTAPPS=1): the first
+++// start does not ask again. Its own hidden module, so that only this key carries the condition.
+++CONDITIONAL_MODULE_ENTRY(DefaultApps, gid_Module_Root)
+++
+++RegistryItem gid_Regitem_Software_Manufacturer_Productname_DefaultApps_ChosenAtInstall
+++    ParentID = PREDEFINED_HKEY_LOCAL_MACHINE;
+++    Subkey = "Software\%MANUFACTURER\%PRODUCTNAME\DefaultApps";
+++    ModuleID = gid_Module_Root_Reg_DefaultApps;
+++    Name = "ChosenAtInstall";
+++    Value = "#1";
+++    ComponentCondition = "HSTDEFAULTAPPS=1";
+++End
+++
++ RegistryItem gid_Regitem_Software_Openoffice_Productname_Productversion_Path
++ 	ParentID = PREDEFINED_HKEY_LOCAL_MACHINE;
++     Subkey = "Software\%MANUFACTURER\%PRODUCTNAME\%PRODUCTVERSION";
++--- a/translations/source/vi/instsetoo_native/inc_openoffice/windows/msi_languages.po
+++++ b/translations/source/vi/instsetoo_native/inc_openoffice/windows/msi_languages.po
++@@ -16,6 +16,15 @@ msgstr ""
++ "X-Generator: LibreOffice\n"
++ "X-POOTLE-MTIME: 1542025425.000000\n"
++ 
+++#. hstMSI
+++#: Control.ulf
+++msgctxt ""
+++"Control.ulf\n"
+++"OOO_CONTROL_HST_DEFAULT_APPS\n"
+++"LngText.text"
+++msgid "Use HST Office to open office documents"
+++msgstr "Dùng HST Office để mở tài liệu văn phòng"
+++
++ #. hstMSI
++ #: Control.ulf
++ msgctxt ""
+diff --git a/patches/libreoffice/hst-msi-replace-old-betas.patch b/patches/libreoffice/hst-msi-replace-old-betas.patch
+new file mode 100644
+index 0000000..5fd950c
+--- /dev/null
++++ b/patches/libreoffice/hst-msi-replace-old-betas.patch
+@@ -0,0 +1,155 @@
++HST Office: install cleanly over the 1.0.0 betas 1-4 that were installed under LibreOffice's UpgradeCode.
++
++Betas 1-4 stamped HST's executables 26.8.1.1; the new files carry their real version (1.0.0.x).
++Costing skips every component whose key file on disk is newer, then RemoveExistingProducts
++deletes the old copies, so those files were missing after an over-install.
++
++- upgrade.pm: a detect-only twin of the legacy removal row (same code and range, attributes 258)
++  sets HSTLEGACYPRODUCTS when such a beta is installed. It is a secure property, so it reaches
++  the execute sequence of a full-UI install.
++- HstLegacyReinstallMode / HstLegacyNoVcRedist (type 51), right after FindRelatedProducts in the
++  execute and UI sequences and before any costing, run only when HSTLEGACYPRODUCTS is set:
++  REINSTALLMODE=amus makes costing install the files whatever the version on disk, and
++  VC_REDIST=0 leaves the C++ runtime merge-module components (condition VC_REDIST=1, permanent)
++  out of costing, so the forced reinstall can never replace the runtime in System32; the betas
++  installed it permanently, so it stays. A fresh install or an upgrade from beta.5 on sets
++  neither. Everything runs in the execute sequence, so silent installs (/qn) and the updater
++  (/passive) work the same.
++- HstLegacyBeta: in an interactive install, a Vietnamese notice before the welcome page that the
++  old test version will be removed and documents are not affected (Continue / Exit). The install
++  never depends on it.
++
++Side effects: in-use files of the old beta (the Explorer shell extension) are replaced too, so
++msiexec returns 3010 (restart needed) more often. Fonts installed to the Fonts folder are
++rewritten with the same files.
++
++License: modified upstream files keep their license (MPL-2.0).
++
++--- a/instsetoo_native/inc_openoffice/windows/msi_languages/Control.ulf
+++++ b/instsetoo_native/inc_openoffice/windows/msi_languages/Control.ulf
++@@ -702,3 +702,12 @@ en-US = "{&DialogDefaultBold}Attention!"
++ 
++ [OOO_CONTROL_328]
++ en-US = "The [ProductName] Help must be installed in the same directory as the program."
+++
+++[OOO_CONTROL_HST_LEGACY_BETA]
+++en-US = "An earlier HST Office test version is installed on this computer. Setup will remove it and then install the new version. Your documents are not affected."
+++
+++[OOO_CONTROL_HST_LEGACY_CONTINUE]
+++en-US = "Continue"
+++
+++[OOO_CONTROL_HST_LEGACY_EXIT]
+++en-US = "Exit"
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/Control.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/Control.idt
++@@ -321,3 +321,7 @@ SplashBitmap	Cancel	PushButton	401	243	66	17	3		OOO_CONTROL_265	Back
++ SplashBitmap	DlgLine	Line	0	234	474	0	1				
++ SplashBitmap	Image	Bitmap	13	12	114	211	1		ImageBmp		
++ SplashBitmap	Next	PushButton	330	243	66	17	3		OOO_CONTROL_266	Cancel	
+++HstLegacyBeta	Icon	Icon	15	15	24	24	5242881		CautionIco		
+++HstLegacyBeta	Text	Text	48	15	194	49	3		OOO_CONTROL_HST_LEGACY_BETA		
+++HstLegacyBeta	Continue	PushButton	62	76	66	17	3		OOO_CONTROL_HST_LEGACY_CONTINUE	Exit	
+++HstLegacyBeta	Exit	PushButton	135	76	66	17	3		OOO_CONTROL_HST_LEGACY_EXIT	Continue	
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/ControlE.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/ControlE.idt
++@@ -138,3 +138,5 @@ SetupType	Next	[FILETYPEDIALOGUSED]	0	_IsSetupTypeMin <> "Custom"	5
++ SetupType	Next	NewDialog	ReadyToInstall	_IsSetupTypeMin <> "Custom"	6
++ SplashBitmap	Cancel	SpawnDialog	CancelSetup	1	0
++ SplashBitmap	Next	NewDialog	InstallWelcome	1	0
+++HstLegacyBeta	Continue	EndDialog	Return	1	0
+++HstLegacyBeta	Exit	EndDialog	Exit	1	0
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/CustomAc.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/CustomAc.idt
++@@ -12,3 +12,5 @@ ResetLanguageSelected	51	LANG_SELECTED	0
++ SetApplicationSelected	51	APP_SELECTED	1	
++ ResetApplicationSelected	51	APP_SELECTED	0	
++ SetAdminInstallProperty	51	ADMININSTALL	1	
+++HstLegacyReinstallMode	51	REINSTALLMODE	amus	
+++HstLegacyNoVcRedist	51	VC_REDIST	0	
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/Dialog.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/Dialog.idt
++@@ -32,3 +32,4 @@ SetupProgress	50	50	474	266	5	[ProductName] - [STR_INSTALLATION_WIZARD]	Cancel	C
++ SetupResume	50	50	474	266	3	[ProductName] - [STR_INSTALLATION_WIZARD]	Next	Next	Cancel
++ SetupType	50	50	474	266	3	[ProductName] - [STR_INSTALLATION_WIZARD]	RadioGroup	Next	Cancel
++ SplashBitmap	50	50	474	266	3	[ProductName] - [STR_INSTALLATION_WIZARD]	Next	Next	Cancel
+++HstLegacyBeta	50	50	260	104	3	[ProductName] [Setup]	Continue	Continue	Exit
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/InstallE.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/InstallE.idt
++@@ -69,3 +69,5 @@ ValidateProductID		300
++ WriteEnvironmentStrings		2500
++ WriteIniValues		2450
++ WriteRegistryValues		2400
+++HstLegacyReinstallMode	HSTLEGACYPRODUCTS	101
+++HstLegacyNoVcRedist	HSTLEGACYPRODUCTS	102
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/InstallU.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/InstallU.idt
++@@ -28,3 +28,6 @@ SetupProgress		800
++ SetupResume	Installed And (RESUME Or Preselected) And Not PATCH	700
++ setUserProfile		510
++ ValidateProductID		350
+++HstLegacyReinstallMode	HSTLEGACYPRODUCTS	151
+++HstLegacyNoVcRedist	HSTLEGACYPRODUCTS	152
+++HstLegacyBeta	HSTLEGACYPRODUCTS And Not Installed	640
++--- a/instsetoo_native/inc_openoffice/windows/msi_templates/Property.idt
+++++ b/instsetoo_native/inc_openoffice/windows/msi_templates/Property.idt
++@@ -44,7 +44,7 @@ ProgressType3	installs
++ Quickstarterlinkname	QUICKSTARTERLINKNAMETEMPLATE
++ RebootYesNo	Yes
++ ReinstallModeText	omus
++-SecureCustomProperties	NEWPRODUCTS;OLDPRODUCTS;WINMAJORVER;INSTALLLOCATION;TARGETDIR;COMPANYNAME;USERNAME;ALLUSERSPROFILE;USERPROFILE;LANG_SELECTED;APP_SELECTED;FILETYPEDIALOGUSED;SOURCEDIR;ROOTDRIVE;REGISTER_XLW;REGISTER_PDF;REGISTER_VST;REGISTER_VSD;CREATEDESKTOPLINK;SELECT_WORD;SELECT_EXCEL;SELECT_POWERPOINT;SELECT_VISIO
+++SecureCustomProperties	NEWPRODUCTS;OLDPRODUCTS;WINMAJORVER;INSTALLLOCATION;TARGETDIR;COMPANYNAME;USERNAME;ALLUSERSPROFILE;USERPROFILE;LANG_SELECTED;APP_SELECTED;FILETYPEDIALOGUSED;SOURCEDIR;ROOTDRIVE;REGISTER_XLW;REGISTER_PDF;REGISTER_VST;REGISTER_VSD;CREATEDESKTOPLINK;SELECT_WORD;SELECT_EXCEL;SELECT_POWERPOINT;SELECT_VISIO;HSTLEGACYPRODUCTS
++ SetupType	Typical
++ SELECT_WORD	0
++ SELECT_EXCEL	0
++--- a/solenv/bin/modules/installer/windows/upgrade.pm
+++++ b/solenv/bin/modules/installer/windows/upgrade.pm
++@@ -62,6 +62,13 @@ sub create_upgrade_table
++         # 257 = msidbUpgradeAttributesMigrateFeatures (1) + msidbUpgradeAttributesVersionMinInclusive (256); the maximum is exclusive.
++         $newline = $legacycode . "\t" . $legacymin . "\t" . $legacymax . "\t" . "\t" . "257" . "\t" . "\t" . "OLDPRODUCTS" . "\n";
++         push(@upgradetable, $newline);
+++        # The same range, detect only (258 = msidbUpgradeAttributesOnlyDetect (2) + VersionMinInclusive (256)):
+++        # HSTLEGACYPRODUCTS tells the installer it is replacing such a build. Their files may carry a
+++        # higher version than ours, so costing would skip them before RemoveExistingProducts deletes the
+++        # old copies; when it is set, the HstLegacy* actions (CustomAc.idt) force the files in
+++        # (REINSTALLMODE=amus) and leave the system C++ runtime out of costing (VC_REDIST=0).
+++        $newline = $legacycode . "\t" . $legacymin . "\t" . $legacymax . "\t" . "\t" . "258" . "\t" . "\t" . "HSTLEGACYPRODUCTS" . "\n";
+++        push(@upgradetable, $newline);
++     }
++ 
++     # Saving the file
++--- a/translations/source/vi/instsetoo_native/inc_openoffice/windows/msi_languages.po
+++++ b/translations/source/vi/instsetoo_native/inc_openoffice/windows/msi_languages.po
++@@ -16,6 +16,33 @@ msgstr ""
++ "X-Generator: LibreOffice\n"
++ "X-POOTLE-MTIME: 1542025425.000000\n"
++ 
+++#. hstMSI
+++#: Control.ulf
+++msgctxt ""
+++"Control.ulf\n"
+++"OOO_CONTROL_HST_LEGACY_BETA\n"
+++"LngText.text"
+++msgid "An earlier HST Office test version is installed on this computer. Setup will remove it and then install the new version. Your documents are not affected."
+++msgstr "Máy đang có bản HST Office thử nghiệm cũ. Bộ cài sẽ gỡ bản cũ rồi cài bản mới. Tài liệu của bạn không bị ảnh hưởng."
+++
+++#. hstMSI
+++#: Control.ulf
+++msgctxt ""
+++"Control.ulf\n"
+++"OOO_CONTROL_HST_LEGACY_CONTINUE\n"
+++"LngText.text"
+++msgid "Continue"
+++msgstr "Tiếp tục"
+++
+++#. hstMSI
+++#: Control.ulf
+++msgctxt ""
+++"Control.ulf\n"
+++"OOO_CONTROL_HST_LEGACY_EXIT\n"
+++"LngText.text"
+++msgid "Exit"
+++msgstr "Thoát"
+++
++ #. tBfTE
++ #: ActionTe.ulf
++ msgctxt ""
+diff --git a/patches/libreoffice/hst-windows-own-automation-names.patch b/patches/libreoffice/hst-windows-own-automation-names.patch
+new file mode 100644
+index 0000000..e92f1a4
+--- /dev/null
++++ b/patches/libreoffice/hst-windows-own-automation-names.patch
+@@ -0,0 +1,274 @@
++HST Office: its own Windows automation names; no LibreOffice automation name is shared.
++
++HST Office registered LibreOffice's automation class objects and ProgIDs, so with both suites
++installed the last installer served com.sun.star.ServiceManager, Writer.Application and
++Calc.Application for both, and uninstalling one broke the other's automation clients.
++
++New class ids, generated once for HST Office and never changed:
++- HSTOffice.ServiceManager (and .1): {BAB2DE94-F543-4763-B27C-C88CA8B1E606}, also its AppID
++  (was com.sun.star.ServiceManager, {82154420-0FBF-11d4-8313-005004526AB4});
++- HSTOffice.Writer.Application: {46108D44-89EA-4AC1-8190-DF4362FBAFCC} (was Writer.Application,
++  {82154421-...});
++- HSTOffice.Sheets.Application: {EE151D41-E628-4D5C-BD96-9BD4B596C916} (was Calc.Application,
++  {82154425-...}); its LocalServer32 key now belongs to the Sheets module, as its ProgID does.
++
++The old names are not kept: external scripts use the new ProgIDs. The class objects are
++registered at run time in extensions/source/ole/servprov.cxx; the sw/sc vbaapplication.cxx
++coclass ids (IProvideClassInfo) and the ActiveX control's CoCreateInstance follow. The
++AppID\soffice.exe key is dropped: it maps an executable name, which every suite with a
++soffice.exe shares, and it carried no AppID value. The interface ids of the VBA objects stay.
++
++License: modified upstream files keep their license (MPL-2.0).
++
++--- a/extensions/source/activex/SOActiveX.cxx
+++++ b/extensions/source/activex/SOActiveX.cxx
++@@ -145,7 +145,8 @@ CSOActiveX::CSOActiveX()
++ , mbReadyForActivation( FALSE )
++ , mbDrawLocked( false )
++ {
++-    CLSID const clsFactory = {0x82154420,0x0FBF,0x11d4,{0x83, 0x13,0x00,0x50,0x04,0x52,0x6A,0xB4}};
+++    // HSTOffice.ServiceManager (extensions/source/ole/servprov.cxx)
+++    CLSID const clsFactory = {0xBAB2DE94,0xF543,0x4763,{0xB2,0x7C,0xC8,0x8C,0xA8,0xB1,0xE6,0x06}};
++     HRESULT hr = CoCreateInstance(clsFactory, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&mpDispFactory));
++     if( !SUCCEEDED( hr ) )
++         OutputError_Impl( nullptr, hr );
++--- a/extensions/source/ole/servprov.cxx
+++++ b/extensions/source/ole/servprov.cxx
++@@ -46,18 +46,18 @@ using namespace com::sun::star::bridge::ModelDependent;
++ 
++ #include <initguid.h>
++ 
++-// GUID used since 5.2 ( src569 m)
++-// {82154420-0FBF-11d4-8313-005004526AB4}
++-DEFINE_GUID(OID_ServiceManager, 0x82154420, 0xfbf, 0x11d4, 0x83, 0x13, 0x0, 0x50, 0x4, 0x52, 0x6a, 0xb4);
++-
++-// FIXME: This GUID is just the above OID_ServiceManager with the
++-// initial part bumped by one. Is that good enough?
++-// {82154421-0FBF-11d4-8313-005004526AB4}
++-DEFINE_GUID(OID_LibreOfficeWriterApplication, 0x82154421, 0xfbf, 0x11d4, 0x83, 0x13, 0x0, 0x50, 0x4, 0x52, 0x6a, 0xb4);
++-
++-// For Calc
++-// {82154425-0FBF-11d4-8313-005004526AB4}
++-DEFINE_GUID(OID_LibreOfficeCalcApplication, 0x82154425, 0xfbf, 0x11d4, 0x83, 0x13, 0x0, 0x50, 0x4, 0x52, 0x6a, 0xb4);
+++// HST Office's own class objects, so that an installed LibreOffice and HST Office never serve each
+++// other's automation clients. They match scp2 registryitem_ooo/_writer/_calc.scp (ProgIDs
+++// HSTOffice.ServiceManager, HSTOffice.Writer.Application, HSTOffice.Sheets.Application) and the
+++// coclass IIDs in sw/sc vbaapplication.cxx.
+++// {BAB2DE94-F543-4763-B27C-C88CA8B1E606}
+++DEFINE_GUID(OID_ServiceManager, 0xbab2de94, 0xf543, 0x4763, 0xb2, 0x7c, 0xc8, 0x8c, 0xa8, 0xb1, 0xe6, 0x06);
+++
+++// {46108D44-89EA-4AC1-8190-DF4362FBAFCC}
+++DEFINE_GUID(OID_LibreOfficeWriterApplication, 0x46108d44, 0x89ea, 0x4ac1, 0x81, 0x90, 0xdf, 0x43, 0x62, 0xfb, 0xaf, 0xcc);
+++
+++// {EE151D41-E628-4D5C-BD96-9BD4B596C916}
+++DEFINE_GUID(OID_LibreOfficeCalcApplication, 0xee151d41, 0xe628, 0x4d5c, 0xbd, 0x96, 0x9b, 0xd4, 0xb5, 0x96, 0xc9, 0x16);
++ 
++ OneInstanceOleWrapper::OneInstanceOleWrapper(  const Reference<XMultiServiceFactory>& smgr,
++                                                std::function<const Reference<XInterface>()> xInstFunction )
++--- a/sc/source/ui/vba/vbaapplication.cxx
+++++ b/sc/source/ui/vba/vbaapplication.cxx
++@@ -1509,7 +1509,7 @@ void SAL_CALL ScVbaApplication::Undo()
++ OUString SAL_CALL
++ ScVbaApplication::getIID()
++ {
++-    return u"{82154425-0FBF-11d4-8313-005004526AB4}"_ustr;
+++    return u"{EE151D41-E628-4D5C-BD96-9BD4B596C916}"_ustr; // HSTOffice.Sheets.Application
++ }
++ 
++ // XConnectable
++--- a/scp2/source/calc/registryitem_calc.scp
+++++ b/scp2/source/calc/registryitem_calc.scp
++@@ -809,15 +809,15 @@ End
++ RegistryItem gid_Regitem_CalcApplication
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++     ModuleID = gid_Module_Prg_Calc_Bin;
++-    Subkey = "Calc.Application\CLSID";
++-    Value = "{82154425-0FBF-11d4-8313-005004526AB4}";
+++    Subkey = "HSTOffice.Sheets.Application\CLSID";
+++    Value = "{EE151D41-E628-4D5C-BD96-9BD4B596C916}";
++     Styles = ();
++ End
++ 
++-RegistryItem gid_Regitem_Clsid__82154425_0FBF_11d4_8313_005004526AB4__Localserver32
+++RegistryItem gid_Regitem_Clsid_HstSheetsApplication_Localserver32
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    ModuleID = gid_Module_Prg_Wrt_Bin;
++-    Subkey = "CLSID\{82154425-0FBF-11d4-8313-005004526AB4}\LocalServer32";
+++    ModuleID = gid_Module_Prg_Calc_Bin;
+++    Subkey = "CLSID\{EE151D41-E628-4D5C-BD96-9BD4B596C916}\LocalServer32";
++     Value = "<progpath>\program\soffice.exe --nodefault --nologo";
++ End
++ 
++--- a/scp2/source/ooo/registryitem_ooo.scp
+++++ b/scp2/source/ooo/registryitem_ooo.scp
++@@ -27,66 +27,59 @@ End
++ 
++ RegistryItem gid_Regitem_AppID__df595024_3257_41b3_bcf1_a51515ad205e_
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "AppID\{82154420-0FBF-11d4-8313-005004526AB4}";
++-    ModuleID = gid_Module_Root;
++-    Value = "%PRODUCTNAME Service Manager (Ver 1.0)";
++-End
++-
++-RegistryItem gid_Regitem_AppID__df595024_3257_41b3_bcf1_a51515ad205e_soffice
++-    ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "AppID\soffice.exe";
+++    Subkey = "AppID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}";
++     ModuleID = gid_Module_Root;
++     Value = "%PRODUCTNAME Service Manager (Ver 1.0)";
++ End
++ 
++ RegistryItem gid_Regitem_Clsid__3ecf78f0_B1_11d2_8ebe_005ad848af_
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "CLSID\{82154420-0FBF-11d4-8313-005004526AB4}";
+++    Subkey = "CLSID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}";
++     ModuleID = gid_Module_Root;
++     Value = "%PRODUCTNAME Service Manager (Ver 1.0)";
++ End
++ 
++ RegistryItem gid_Regitem_Clsid__3ecf78f0_B1_11d2_8ebe_005ad848af_AppID
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "CLSID\{82154420-0FBF-11d4-8313-005004526AB4}";
+++    Subkey = "CLSID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}";
++     ModuleID = gid_Module_Root;
++     Name = "AppID";
++-    Value = "{82154420-0FBF-11d4-8313-005004526AB4}";
+++    Value = "{BAB2DE94-F543-4763-B27C-C88CA8B1E606}";
++ End
++ 
++ RegistryItem gid_Regitem_Clsid__3ecf78f0_B1_11d2_8ebe_005ad848af__Localserver32
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "CLSID\{82154420-0FBF-11d4-8313-005004526AB4}\LocalServer32";
+++    Subkey = "CLSID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}\LocalServer32";
++     ModuleID = gid_Module_Root;
++     Value = "<progpath>\program\soffice.exe --nodefault --nologo";
++ End
++ 
++ RegistryItem gid_Regitem_Clsid__3ecf78f0_B1_11d2_8ebe_005ad848af__Notinsertable
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "CLSID\{82154420-0FBF-11d4-8313-005004526AB4}\NotInsertable";
+++    Subkey = "CLSID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}\NotInsertable";
++     ModuleID = gid_Module_Root;
++     Value = "";
++ End
++ 
++ RegistryItem gid_Regitem_Clsid__3ecf78f0_B1_11d2_8ebe_005ad848af__Progid
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "CLSID\{82154420-0FBF-11d4-8313-005004526AB4}\ProgID";
+++    Subkey = "CLSID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}\ProgID";
++     ModuleID = gid_Module_Root;
++-    Value = "com.sun.star.ServiceManager.1";
+++    Value = "HSTOffice.ServiceManager.1";
++ End
++ 
++ RegistryItem gid_Regitem_Clsid__3ecf78f0_B1_11d2_8ebe_005ad848af__Programmable
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "CLSID\{82154420-0FBF-11d4-8313-005004526AB4}\Programmable";
+++    Subkey = "CLSID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}\Programmable";
++     ModuleID = gid_Module_Root;
++     Value = "";
++ End
++ 
++ RegistryItem gid_Regitem_Clsid__3ecf78f0_B1_11d2_8ebe_005ad848af__Versionindependentprogid
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "CLSID\{82154420-0FBF-11d4-8313-005004526AB4}\VersionIndependentProgID";
+++    Subkey = "CLSID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}\VersionIndependentProgID";
++     ModuleID = gid_Module_Root;
++-    Value = "com.sun.star.ServiceManager";
+++    Value = "HSTOffice.ServiceManager";
++ End
++ 
++ RegistryItem gid_Regitem_Sdg
++@@ -389,49 +382,49 @@ End
++ 
++ RegistryItem gid_Regitem_Stardiv_Uno_Servicemanager
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "com.sun.star.ServiceManager";
+++    Subkey = "HSTOffice.ServiceManager";
++     ModuleID = gid_Module_Root;
++     Value = "%PRODUCTNAME Service Manager";
++ End
++ 
++ RegistryItem gid_Regitem_Stardiv_Uno_Servicemanager_1
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "com.sun.star.ServiceManager.1";
+++    Subkey = "HSTOffice.ServiceManager.1";
++     ModuleID = gid_Module_Root;
++     Value = "%PRODUCTNAME Service Manager (Ver 1.0)";
++ End
++ 
++ RegistryItem gid_Regitem_Stardiv_Uno_Servicemanager_1_Clsid
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "com.sun.star.ServiceManager.1\CLSID";
+++    Subkey = "HSTOffice.ServiceManager.1\CLSID";
++     ModuleID = gid_Module_Root;
++-    Value = "{82154420-0FBF-11d4-8313-005004526AB4}";
+++    Value = "{BAB2DE94-F543-4763-B27C-C88CA8B1E606}";
++ End
++ 
++ RegistryItem gid_Regitem_Stardiv_Uno_Servicemanager_1_Notinsertable
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "com.sun.star.ServiceManager.1\NotInsertable";
+++    Subkey = "HSTOffice.ServiceManager.1\NotInsertable";
++     ModuleID = gid_Module_Root;
++     Value = "";
++ End
++ 
++ RegistryItem gid_Regitem_Stardiv_Uno_Servicemanager_Clsid
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "com.sun.star.ServiceManager\CLSID";
+++    Subkey = "HSTOffice.ServiceManager\CLSID";
++     ModuleID = gid_Module_Root;
++-    Value = "{82154420-0FBF-11d4-8313-005004526AB4}";
+++    Value = "{BAB2DE94-F543-4763-B27C-C88CA8B1E606}";
++ End
++ 
++ RegistryItem gid_Regitem_Stardiv_Uno_Servicemanager_Curver
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "com.sun.star.ServiceManager\CurVer";
+++    Subkey = "HSTOffice.ServiceManager\CurVer";
++     ModuleID = gid_Module_Root;
++-    Value = "com.sun.star.ServiceManager.1";
+++    Value = "HSTOffice.ServiceManager.1";
++ End
++ 
++ RegistryItem gid_Regitem_Stardiv_Uno_Servicemanager_Notinsertable
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++-    Subkey = "com.sun.star.ServiceManager\NotInsertable";
+++    Subkey = "HSTOffice.ServiceManager\NotInsertable";
++     ModuleID = gid_Module_Root;
++     Value = "";
++ End
++--- a/scp2/source/writer/registryitem_writer.scp
+++++ b/scp2/source/writer/registryitem_writer.scp
++@@ -979,15 +979,15 @@ End
++ RegistryItem gid_Regitem_WriterApplication
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++     ModuleID = gid_Module_Prg_Wrt_Bin;
++-    Subkey = "Writer.Application\CLSID";
++-    Value = "{82154421-0FBF-11d4-8313-005004526AB4}";
+++    Subkey = "HSTOffice.Writer.Application\CLSID";
+++    Value = "{46108D44-89EA-4AC1-8190-DF4362FBAFCC}";
++     Styles = ();
++ End
++ 
++-RegistryItem gid_Regitem_Clsid__82154421_0FBF_11d4_8313_005004526AB4__Localserver32
+++RegistryItem gid_Regitem_Clsid_HstWriterApplication_Localserver32
++     ParentID = PREDEFINED_HKEY_CLASSES_ROOT;
++     ModuleID = gid_Module_Prg_Wrt_Bin;
++-    Subkey = "CLSID\{82154421-0FBF-11d4-8313-005004526AB4}\LocalServer32";
+++    Subkey = "CLSID\{46108D44-89EA-4AC1-8190-DF4362FBAFCC}\LocalServer32";
++     Value = "<progpath>\program\soffice.exe --nodefault --nologo";
++ End
++ 
++--- a/sw/source/ui/vba/vbaapplication.cxx
+++++ b/sw/source/ui/vba/vbaapplication.cxx
++@@ -445,7 +445,7 @@ void SAL_CALL SwVbaApplication::Move( sal_Int32 Left, sal_Int32 Top )
++ OUString SAL_CALL
++ SwVbaApplication::getIID()
++ {
++-    return u"{82154421-0FBF-11d4-8313-005004526AB4}"_ustr;
+++    return u"{46108D44-89EA-4AC1-8190-DF4362FBAFCC}"_ustr; // HSTOffice.Writer.Application
++ }
++ 
++ // XConnectable
+diff --git a/patches/libreoffice/hst-windows-own-sharepoint-support.patch b/patches/libreoffice/hst-windows-own-sharepoint-support.patch
+new file mode 100644
+index 0000000..8a7b12e
+--- /dev/null
++++ b/patches/libreoffice/hst-windows-own-sharepoint-support.patch
+@@ -0,0 +1,83 @@
++HST Office: its own SharePoint support class, type library and ProgID.
++
++spsupp_x86/x64.dll registered LibreOffice's LOSPSupport.OpenDocuments ProgID, class id
++{F1924D0C-9B35-4A46-BCDE-CFEF2CE67A17} and type library {580411ED-80EC-4834-BA1F-2EB07A49C80B},
++so installing or removing either suite replaced or deleted the other's registration.
++
++- Class id {28290BF3-5BD8-46EB-8DE2-F579F43C84F5} (also the coclass id in the type library),
++  type library {4911128C-9CD7-417C-A187-792464493057}, ProgIDs HSTOffice.SPSupport.OpenDocuments
++  and .1 to .5. Generated once for HST Office and never changed.
++- The interfaces keep Microsoft's ids (IOWSNewDocument*): SharePoint calls them.
++- The optional "replace the Office SharePoint handler" feature still points Microsoft's
++  SharePoint.OpenDocuments at the HST class, as it is meant to.
++- The start-up error message names HST Office, in Vietnamese.
++
++License: modified upstream files keep their license (MPL-2.0).
++
++--- a/shell/source/win32/spsupp/spsupp.idl
+++++ b/shell/source/win32/spsupp/spsupp.idl
++@@ -8,9 +8,9 @@
++ */
++ 
++ [
++-  uuid(580411ED-80EC-4834-BA1F-2EB07A49C80B),
+++  uuid(4911128C-9CD7-417C-A187-792464493057),
++   version(0.1),
++-  helpstring("LibreOffice SharePoint Client Support Type Library v.0.1")
+++  helpstring("HST Office SharePoint Client Support Type Library v.0.1")
++ ]
++ library spsupp
++ {
++@@ -134,7 +134,7 @@ library spsupp
++     };
++ 
++     [
++-      uuid(4AD14812-2807-48B1-A27F-BA836D874E45),
+++      uuid(28290BF3-5BD8-46EB-8DE2-F579F43C84F5),
++       helpstring("COMOpenDocuments Class")
++     ]
++     coclass COMOpenDocuments {
++--- a/shell/source/win32/spsupp/spsuppHelper.cxx
+++++ b/shell/source/win32/spsupp/spsuppHelper.cxx
++@@ -131,7 +131,7 @@ DWORD LOStart(const wchar_t* sModeArg, const wchar_t* sFilePath)
++     if (!CreateProcessW(nullptr, pCmdLine, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
++     {
++         DWORD dwError = GetLastError();
++-        const OUString sErrorMsg = "Could not start LibreOffice. Error is 0x"
+++        const OUString sErrorMsg = u"Không khởi động được HST Office. Mã lỗi 0x"_ustr
++                                    + OUString::number(dwError, 16) + ":\n\n"
++                                    + comphelper::WindowsErrorString(dwError);
++ 
++--- a/shell/source/win32/spsupp/spsuppServ.cxx
+++++ b/shell/source/win32/spsupp/spsuppServ.cxx
++@@ -80,9 +80,10 @@ BOOL APIENTRY DllMain( HANDLE hinstDLL,
++ }
++ 
++ namespace {
++-    // {F1924D0C-9B35-4A46-BCDE-CFEF2CE67A17}
+++    // {28290BF3-5BD8-46EB-8DE2-F579F43C84F5}: HST Office's own class (ProgID HSTOffice.SPSupport.OpenDocuments), so that an
+++    // installed LibreOffice and HST Office never replace each other's SharePoint registration.
++     const IID CLSID_spsupp =
++-    { 0xf1924d0c, 0x9b35, 0x4a46, { 0xbc, 0xde, 0xcf, 0xef, 0x2c, 0xe6, 0x7a, 0x17 } };
+++    { 0x28290bf3, 0x5bd8, 0x46eb, { 0x8d, 0xe2, 0xf5, 0x79, 0xf4, 0x3c, 0x84, 0xf5 } };
++ }
++ 
++ STDAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppvOut)
++@@ -124,7 +125,7 @@ STDAPI DllRegisterServer(void)
++ 
++     // Default is v.5
++     return Registrar(CLSID_spsupp)
++-        .RegisterObject(LIBID_spsupp, L"LOSPSupport", L"OpenDocuments", { 5, 1, 2, 3, 4 }, szFile);
+++        .RegisterObject(LIBID_spsupp, L"HSTOffice.SPSupport", L"OpenDocuments", { 5, 1, 2, 3, 4 }, szFile);
++ }
++ 
++ STDAPI DllUnregisterServer(void)
++@@ -145,7 +146,7 @@ STDAPI DllUnregisterServer(void)
++         return hr;
++ 
++     return Registrar(CLSID_spsupp)
++-        .UnRegisterObject(L"LOSPSupport", L"OpenDocuments", { 1, 2, 3, 4, 5 });
+++        .UnRegisterObject(L"HSTOffice.SPSupport", L"OpenDocuments", { 1, 2, 3, 4, 5 });
++ }
++ 
++ // This is called when regsvr32.exe is called with "/i" flag
+diff --git a/scripts/check-msi-coexist.py b/scripts/check-msi-coexist.py
+index 6ecc9e5..64243ac 100644
+--- a/scripts/check-msi-coexist.py
++++ b/scripts/check-msi-coexist.py
+@@ -6,9 +6,11 @@
+ 
+ No argument (Quality CI): the registry lines the patch series adds to scp2. --msi FILE reads the Registry table (msiinfo, or msilib on Windows Python <= 3.12) and fails on: App Paths entries, the
+ vnd.libreoffice.* / vnd.sun.star.* URI schemes, LibreOffice's Explorer extension class IDs, ProgIDs named
+-LibreOffice.*, soffice.Star* or office.Extension*, keys under Software\\LibreOffice, and The Document Foundation
+-as publisher. Kept on purpose (see docs/BUILD_MATRIX.md): OLE embedding class IDs and the automation names
+-com.sun.star.ServiceManager, Writer.Application, Calc.Application and AppID\\soffice.exe."""
++LibreOffice.*, soffice.Star* or office.Extension*, keys under Software\\LibreOffice, The Document Foundation
++as publisher, and LibreOffice's automation names: com.sun.star.ServiceManager, Writer.Application,
++Calc.Application, AppID\\soffice.exe, their class ids and the SharePoint support ProgID LOSPSupport.* (HST
++Office has its own: HSTOffice.ServiceManager, HSTOffice.Writer.Application, HSTOffice.Sheets.Application,
++HSTOffice.SPSupport.*). Kept on purpose (see docs/BUILD_MATRIX.md): OLE embedding class IDs."""
+ import argparse
+ from pathlib import Path
+ import re
+@@ -25,6 +27,13 @@ LIBREOFFICE_CLSIDS = (
+     "AE424E85-F6DF-4910-A6A9-438797986431", "7BC0E710-5703-45BE-A29D-5D46D8B39262",
+     "7BC0E713-5703-45BE-A29D-5D46D8B39262",
+ )
++# LibreOffice's automation class ids: ServiceManager, Writer.Application, Calc.Application (extensions/source/ole/servprov.cxx)
++# and the SharePoint support class and type library (shell/source/win32/spsupp)
++LIBREOFFICE_AUTOMATION_CLSIDS = (
++    "82154420-0FBF-11D4-8313-005004526AB4", "82154421-0FBF-11D4-8313-005004526AB4", "82154425-0FBF-11D4-8313-005004526AB4",
++    "F1924D0C-9B35-4A46-BCDE-CFEF2CE67A17", "580411ED-80EC-4834-BA1F-2EB07A49C80B",
++)
++AUTOMATION_NAME = re.compile(r"(com\.sun\.star\.ServiceManager|Writer\.Application|Calc\.Application|LOSPSupport\.)", re.I)
+ RULES = (
+     ("App Paths entry", lambda key, value: re.search(r"\\App Paths\\", key, re.I)),
+     ("LibreOffice URI scheme", lambda key, value: re.match(r"(vnd\.libreoffice\.|vnd\.sun\.star\.)", key, re.I)),
+@@ -33,6 +42,9 @@ RULES = (
+     ("LibreOffice Explorer extension class id", lambda key, value: any(g in (key + value).upper() for g in LIBREOFFICE_CLSIDS)),
+     ("key under Software\\LibreOffice", lambda key, value: re.match(r"Software\\LibreOffice(\\|$)", key, re.I)),
+     ("LibreOffice publisher or link", lambda key, value: re.search(r"Document Foundation|libreoffice\.org", value, re.I)),
++    ("LibreOffice automation name", lambda key, value: any(AUTOMATION_NAME.match(s) for s in (key, value))
++                                                       or re.fullmatch(r"AppID\\soffice\.exe", key, re.I)),
++    ("LibreOffice automation class id", lambda key, value: any(g in (key + value).upper() for g in LIBREOFFICE_AUTOMATION_CLSIDS)),
+ )
+ 
+ 
+diff --git a/scripts/check-msi-upgrade.py b/scripts/check-msi-upgrade.py
+index 2e1b8f4..3b5f70f 100644
+--- a/scripts/check-msi-upgrade.py
++++ b/scripts/check-msi-upgrade.py
+@@ -4,18 +4,24 @@
+ (msiinfo, or msilib on Windows Python <= 3.12). The UpgradeCode is HST's permanent code and the only one with
+ NEWPRODUCTS; a row on another code only removes, stays below 3.0 (LibreOffice for Windows starts at 3.3) and
+ covers the 1.0.0.1 betas installed under LibreOffice's code (only three version fields count); no component
+-keeps a beta 1-4 GUID."""
++keeps a beta 1-4 GUID. Installing over those betas: a detect-only row on the same range sets HSTLEGACYPRODUCTS, and
++then two property actions between FindRelatedProducts and CostInitialize (execute and UI sequence) set
++REINSTALLMODE=amus (the betas' files carry a higher version, 26.8.1.1, and would otherwise be skipped) and VC_REDIST=0
++(the system C++ runtime is never costed, so the forced reinstall cannot replace it). Nothing else forces a reinstall."""
+ import argparse
+ import hashlib
+ import re
+-import shutil
+ import subprocess
+ import sys
+ from pathlib import Path
+ 
+ ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT / "scripts"))
++from msi_forced_reinstall import (LEGACY_DETECTED, SEQUENCES, forced_reinstall_errors,  # noqa: E402
++                                  from_legacy_patch, parse_idt, read_tables)
+ PATCH = ROOT / "patches/libreoffice/hst-msi-upgradecode.patch"
+ SEED_PATCH = ROOT / "patches/libreoffice/hst-msi-component-guids.patch"
++LEGACY_PATCH = ROOT / "patches/libreoffice/hst-msi-replace-old-betas.patch"
+ LEGACY_GUID_SEED = "1.0"  # beta 1-4: GUID = MD5(component name + "_1.0")
+ HST_UPGRADE_CODE = "{A1751BCB-2603-4428-A5DE-419B438ECFBC}"  # permanent, see docs/BUILD_MATRIX.md
+ LIBREOFFICE_UPGRADE_CODE = "{4B17E523-5D91-4E69-BD96-7FD81CFA81BB}"  # upstream msi_templates/codes.txt
+@@ -66,12 +72,15 @@ def validate(rows, properties):
+         if secure and row["ActionProperty"] not in secure:
+             errors.append(f"{where}: {row['ActionProperty']} is not in SecureCustomProperties")
+         detects = bool(row["Attributes"] & ONLY_DETECT)
+-        if (detects or row["ActionProperty"] == "NEWPRODUCTS") and row["UpgradeCode"] != HST_UPGRADE_CODE:
++        legacy_detect = detects and row["ActionProperty"] == LEGACY_DETECTED
++        if (detects or row["ActionProperty"] == "NEWPRODUCTS") and row["UpgradeCode"] != HST_UPGRADE_CODE and not legacy_detect:
+             errors.append(f"{where}: newer-version detection on a code that is not HST Office's own")
+         if row["UpgradeCode"] == HST_UPGRADE_CODE:
++            if row["ActionProperty"] == LEGACY_DETECTED:
++                errors.append(f"{where}: {LEGACY_DETECTED} must detect the betas under LibreOffice's code only")
+             continue
+-        if detects or row["ActionProperty"] != "OLDPRODUCTS":
+-            errors.append(f"{where}: a row on another product's code must only remove (OLDPRODUCTS)")
++        if not legacy_detect and (detects or row["ActionProperty"] != "OLDPRODUCTS"):
++            errors.append(f"{where}: a row on another product's code must only remove (OLDPRODUCTS) or detect the old betas ({LEGACY_DETECTED})")
+         if not row["VersionMin"] or not row["VersionMax"]:
+             errors.append(f"{where}: a row on another product's code needs both VersionMin and VersionMax")
+         elif three(row["VersionMax"]) >= (3, 0, 0) or three(row["VersionMin"]) > three(row["VersionMax"]):
+@@ -83,6 +92,11 @@ def validate(rows, properties):
+     if not any(r["UpgradeCode"] == LIBREOFFICE_UPGRADE_CODE and r["ActionProperty"] == "OLDPRODUCTS"
+                and not r["Attributes"] & ONLY_DETECT and matches(r, LEGACY_BETA_VERSION) for r in rows):
+         errors.append(f"no row removes the betas installed under LibreOffice's code (ProductVersion {LEGACY_BETA_VERSION})")
++    if not any(r["UpgradeCode"] == LIBREOFFICE_UPGRADE_CODE and r["ActionProperty"] == LEGACY_DETECTED
++               and r["Attributes"] & ONLY_DETECT and matches(r, LEGACY_BETA_VERSION) for r in rows):
++        errors.append(f"no detect-only row sets {LEGACY_DETECTED} for the betas under LibreOffice's code: installing over them drops files")
++    if "a" in properties.get("REINSTALLMODE", "").lower():
++        errors.append(f"REINSTALLMODE {properties['REINSTALLMODE']} forces every install to overwrite files, the system C++ runtime included")
+     return errors
+ 
+ 
+@@ -101,13 +115,6 @@ def seed_errors(patch_text):  # beta 1-4 key files are numbered 26.8.1.1: shared
+     return [] if len(seeds) == 1 and seeds[0] != LEGACY_GUID_SEED else ["the patch series must set one COMPONENTGUIDSEED other than 1.0"]
+ 
+ 
+-def parse_idt(text):
+-    """Rows of an exported table (msiinfo export / .idt): names, types, key line, then data."""
+-    lines = text.replace("\r\n", "\n").split("\n")
+-    names = lines[0].split("\t")
+-    return [dict(zip(names, line.split("\t") + [""] * len(names))) for line in lines[3:] if line]
+-
+-
+ def upgrade_rows(raw):
+     bad = [r for r in raw if not re.fullmatch(r"\d*", r.get("Attributes") or "")]
+     if bad:
+@@ -117,38 +124,22 @@ def upgrade_rows(raw):
+ 
+ 
+ def read_msi(path):
+-    """Upgrade rows, Property dict and component GUID errors of an MSI file."""
+-    if shutil.which("msiinfo"):
+-        def export(table):
+-            done = subprocess.run(["msiinfo", "export", str(path), table], capture_output=True, text=True, check=False)
+-            if done.returncode != 0:
+-                raise RuntimeError(f"msiinfo export {table} failed: {done.stderr.strip()}")
+-            return parse_idt(done.stdout)
+-        upgrade, prop, comp = export("Upgrade"), export("Property"), export("Component")
+-    else:
+-        try:
+-            import msilib  # Windows Python <= 3.12 only
+-        except ImportError as exc:
+-            raise RuntimeError("neither msiinfo (msitools) nor msilib is available") from exc
+-        db = msilib.OpenDatabase(str(path), msilib.MSIDBOPEN_READONLY)
+-
+-        def query(sql, count):
+-            view, out = db.OpenView(sql), []
+-            view.Execute(None)
+-            while (rec := view.Fetch()) is not None:
+-                out.append([rec.GetString(i + 1) for i in range(count)])
+-            view.Close()
+-            return out
+-        names = ("UpgradeCode", "VersionMin", "VersionMax", "Language", "Attributes", "Remove", "ActionProperty")
+-        upgrade = [dict(zip(names, r)) for r in query("SELECT " + ", ".join(f"`{n}`" for n in names) + " FROM `Upgrade`", 7)]
+-        prop = [{"Property": k, "Value": v} for k, v in query("SELECT `Property`, `Value` FROM `Property`", 2)]
+-        comp = [{"Component": k, "ComponentId": v} for k, v in query("SELECT `Component`, `ComponentId` FROM `Component`", 2)]
+-    components = [(r["Component"], r.get("ComponentId", "")) for r in comp]
+-    return upgrade_rows(upgrade), {r["Property"]: r["Value"] for r in prop}, component_errors(components)
+-
+-
+-def from_patch(patch_text, msi_version):
+-    """The Upgrade rows and properties the patched installer generates (rows as in upgrade.pm)."""
++    """Upgrade rows, Property dict, and the errors of the component GUIDs and of the forced-reinstall actions."""
++    columns = {"Upgrade": ("UpgradeCode", "VersionMin", "VersionMax", "Language", "Attributes", "Remove", "ActionProperty"),
++               "Property": ("Property", "Value"), "Component": ("Component", "ComponentId"),
++               "CustomAction": ("Action", "Type", "Source", "Target")} | {t: ("Action", "Condition", "Sequence") for t in SEQUENCES}
++    tables = read_tables(path, columns)
++    components = [(r["Component"], r.get("ComponentId", "")) for r in tables["Component"]]
++    actions = {r["Action"]: (int(r.get("Type") or 0), r.get("Source", ""), r.get("Target", "")) for r in tables["CustomAction"]}
++    sequences = {t: [(r["Action"], r.get("Condition", ""), int(r.get("Sequence") or 0)) for r in tables[t]
++                     if re.fullmatch(r"-?\d*", r.get("Sequence") or "")] for t in SEQUENCES}
++    extra = component_errors(components) + forced_reinstall_errors(actions, sequences)
++    return upgrade_rows(tables["Upgrade"]), {r["Property"]: r["Value"] for r in tables["Property"]}, extra
++
++
++def from_patch(patch_text, msi_version, legacy_detect=False):
++    """The Upgrade rows and properties the patched installer generates (rows as in upgrade.pm); legacy_detect: the
++    legacy patch adds the detect-only row on the same legacy code and range."""
+     added = [line[1:] for line in patch_text.splitlines() if line.startswith("+") and not line.startswith("+++")]
+     codes = [m.group(1) for line in added if (m := re.fullmatch(r'en-US = "(\{[^"]+\})"', line.strip()))]
+     variables = dict(line.split(None, 1) for line in added if re.fullmatch(r"\s+(CODEFILENAME|LEGACY\w+) \S+", line))
+@@ -160,8 +151,11 @@ def from_patch(patch_text, msi_version):
+     rows = [{"UpgradeCode": code, "VersionMin": "", "VersionMax": msi_version, "Attributes": 513, "ActionProperty": "OLDPRODUCTS"},
+             {"UpgradeCode": code, "VersionMin": msi_version, "VersionMax": "", "Attributes": 2, "ActionProperty": "NEWPRODUCTS"}]
+     if "LEGACYUPGRADECODE" in variables:
+-        rows.append({"UpgradeCode": variables["LEGACYUPGRADECODE"], "VersionMin": variables.get("LEGACYUPGRADEVERSIONMIN", ""),
+-                     "VersionMax": variables.get("LEGACYUPGRADEVERSIONMAX", ""), "Attributes": 257, "ActionProperty": "OLDPRODUCTS"})
++        legacy = {"UpgradeCode": variables["LEGACYUPGRADECODE"], "VersionMin": variables.get("LEGACYUPGRADEVERSIONMIN", ""),
++                  "VersionMax": variables.get("LEGACYUPGRADEVERSIONMAX", "")}
++        rows.append(legacy | {"Attributes": 257, "ActionProperty": "OLDPRODUCTS"})
++        if legacy_detect:
++            rows.append(legacy | {"Attributes": 258, "ActionProperty": LEGACY_DETECTED})
+     return rows, {"UpgradeCode": code}
+ 
+ 
+@@ -180,8 +174,12 @@ def main(argv=None):
+         if args.msi:
+             rows, properties, extra = read_msi(args.msi)
+         else:
+-            rows, properties = from_patch(PATCH.read_text(encoding="utf-8"), repo_msi_version())
+-            extra = seed_errors(SEED_PATCH.read_text(encoding="utf-8"))
++            rows, properties = from_patch(PATCH.read_text(encoding="utf-8"), repo_msi_version(), legacy_detect=True)
++            secure, actions, sequences = from_legacy_patch(LEGACY_PATCH.read_text(encoding="utf-8"))
++            properties |= secure
++            extra = seed_errors(SEED_PATCH.read_text(encoding="utf-8")) + forced_reinstall_errors(actions, sequences)
++            series = (ROOT / "patches/libreoffice/series").read_text(encoding="utf-8").split()
++            extra += [f"{p.name} is not in the patch series" for p in (PATCH, SEED_PATCH, LEGACY_PATCH) if p.name not in series]
+     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
+         print(f"FAIL: {exc}")
+         return 1
+diff --git a/scripts/msi_forced_reinstall.py b/scripts/msi_forced_reinstall.py
+new file mode 100644
+index 0000000..12460b3
+--- /dev/null
++++ b/scripts/msi_forced_reinstall.py
+@@ -0,0 +1,114 @@
++# SPDX-License-Identifier: AGPL-3.0-only
++"""MSI table reading and the forced reinstall over the 1.0.0 betas 1-4 (hst-msi-replace-old-betas.patch), for
++check-msi-upgrade.py.
++
++Betas 1-4 stamped HST's files 26.8.1.1, above the real 1.0.0.x versions, so costing would skip them. A detect-only
++Upgrade row sets HSTLEGACYPRODUCTS; then, only when it is set and before costing, property actions set
++REINSTALLMODE=amus (files go in whatever the version on disk) and VC_REDIST=0 (the C++ runtime merge-module
++components are not costed, so System32's runtime is never replaced)."""
++import re
++import shutil
++import subprocess
++from pathlib import Path
++
++LEGACY_DETECTED = "HSTLEGACYPRODUCTS"  # set by the detect-only row on the betas' range
++LEGACY_FORCED = {"REINSTALLMODE": "amus", "VC_REDIST": "0"}  # what the property actions set when it is set
++SEQUENCES = ("InstallExecuteSequence", "InstallUISequence")
++# upstream msi_templates InstallE.idt / InstallU.idt: (FindRelatedProducts, CostInitialize); patch mode only
++TEMPLATE_SEQUENCE = {"InstallExecuteSequence": (100, 350), "InstallUISequence": (150, 400)}
++SET_PROPERTY = 51  # custom action type: set a property from a formatted text
++def forced_reinstall_errors(actions, sequences):
++    """Errors for the actions that force the old betas' files in. actions: {name: (type, source, target)};
++    sequences: {table: [(action, condition, number)]}. In both sequences, each LEGACY_FORCED property is set by a
++    type-51 action conditioned on LEGACY_DETECTED between FindRelatedProducts and CostInitialize, and no other
++    sequenced action sets REINSTALLMODE or VC_REDIST."""
++    errors = []
++    for table in SEQUENCES:
++        rows = sequences.get(table, [])
++        number = {action: seq for action, _, seq in rows}
++        find, cost = number.get("FindRelatedProducts"), number.get("CostInitialize")
++        if find is None or cost is None:
++            errors.append(f"{table}: FindRelatedProducts or CostInitialize is missing")
++            continue
++        for prop, value in LEGACY_FORCED.items():
++            setters = [(a, c, n) for a, c, n in rows if a in actions and actions[a][0] & 0x3F == SET_PROPERTY and actions[a][1] == prop]
++            good = [a for a, c, n in setters if actions[a][2] == value and c.strip() == LEGACY_DETECTED and find < n < cost]
++            if len(setters) != 1 or not good:
++                found = ", ".join(f"{a}={actions[a][2]!r} if {c or 'always'} at {n}" for a, c, n in setters) or "none"
++                errors.append(f"{table}: {prop} must be set to {value} only when {LEGACY_DETECTED} is set, between "
++                              f"FindRelatedProducts ({find}) and CostInitialize ({cost}); found: {found}")
++    return errors
++
++
++
++def added_lines(patch_text):
++    """Lines a patch adds, per target file (the b/ path of each diff)."""
++    out, current = {}, None
++    for line in patch_text.splitlines():
++        if line.startswith("+++ "):
++            current = re.sub(r"^b/", "", line[4:].split("\t")[0].strip())
++            out.setdefault(current, [])
++        elif line.startswith("+") and current is not None:
++            out[current].append(line[1:])
++    return out
++
++
++def from_legacy_patch(patch_text):
++    """The detect-only Upgrade row, SecureCustomProperties and the forced-reinstall actions the patch adds."""
++    added = added_lines(patch_text)
++    files = {Path(name).name: lines for name, lines in added.items()}
++    upgrade = files.get("upgrade.pm", [])
++    if not any('"258"' in line and f'"{LEGACY_DETECTED}"' in line and "$legacycode" in line for line in upgrade):
++        raise ValueError(f"the legacy patch no longer writes the detect row as (LEGACYUPGRADECODE, min, max, 258, {LEGACY_DETECTED})")
++    secure = [line.split("\t", 1)[1] for line in files.get("Property.idt", []) if line.startswith("SecureCustomProperties\t")]
++    if len(secure) != 1:
++        raise ValueError("the legacy patch must add one SecureCustomProperties line to Property.idt")
++    actions = {}
++    for line in files.get("CustomAc.idt", []):
++        f = line.split("\t")
++        if len(f) >= 4 and f[1].isdigit():
++            actions[f[0]] = (int(f[1]), f[2], f[3])
++    sequences = {}
++    for table, name in (("InstallExecuteSequence", "InstallE.idt"), ("InstallUISequence", "InstallU.idt")):
++        find, cost = TEMPLATE_SEQUENCE[table]
++        rows = [("FindRelatedProducts", "", find), ("CostInitialize", "", cost)]
++        for line in files.get(name, []):
++            f = line.split("\t")
++            if len(f) == 3 and re.fullmatch(r"\d+", f[2]):
++                rows.append((f[0], f[1], int(f[2])))
++        sequences[table] = rows
++    return {"SecureCustomProperties": secure[0]}, actions, sequences
++
++
++def parse_idt(text):
++    """Rows of an exported table (msiinfo export / .idt): names, types, key line, then data."""
++    lines = text.replace("\r\n", "\n").split("\n")
++    names = lines[0].split("\t")
++    return [dict(zip(names, line.split("\t") + [""] * len(names))) for line in lines[3:] if line]
++
++
++def read_tables(path, columns):
++    """{table: [row dict]} of an MSI file for the tables in columns ({table: column names}): msiinfo (msitools),
++    or msilib on Windows Python <= 3.12."""
++    if shutil.which("msiinfo"):
++        def export(table):
++            done = subprocess.run(["msiinfo", "export", str(path), table], capture_output=True, text=True, check=False)
++            if done.returncode != 0:
++                raise RuntimeError(f"msiinfo export {table} failed: {done.stderr.strip()}")
++            return parse_idt(done.stdout)
++    else:
++        try:
++            import msilib  # Windows Python <= 3.12 only
++        except ImportError as exc:
++            raise RuntimeError("neither msiinfo (msitools) nor msilib is available") from exc
++        db = msilib.OpenDatabase(str(path), msilib.MSIDBOPEN_READONLY)
++
++        def export(table):
++            names = columns[table]
++            view, out = db.OpenView("SELECT " + ", ".join(f"`{n}`" for n in names) + f" FROM `{table}`"), []
++            view.Execute(None)
++            while (rec := view.Fetch()) is not None:
++                out.append(dict(zip(names, (rec.GetString(i + 1) for i in range(len(names))))))
++            view.Close()
++            return out
++    return {table: export(table) for table in columns}
+diff --git a/scripts/windows/smoke-coexist-registry.ps1 b/scripts/windows/smoke-coexist-registry.ps1
+index 5f71bde..a5ffcdd 100644
+--- a/scripts/windows/smoke-coexist-registry.ps1
++++ b/scripts/windows/smoke-coexist-registry.ps1
+@@ -1,8 +1,9 @@
+ # SPDX-License-Identifier: AGPL-3.0-only
+ # Dot-sourced by smoke-install-paths.ps1 (uses its Get-RegDefault and Assert). The registry names LibreOffice
+ # registers that HST Office used to share: App Paths of the common program names, the vnd.libreoffice.command
+-# URI scheme, the Explorer extension class IDs, the legacy StarOffice ProgIDs and keys under Software\LibreOffice. HST Office must write none of
+-# them, and installing or removing either suite must leave the other's entries as they were.
++# URI scheme, the Explorer extension class IDs, the legacy StarOffice ProgIDs, keys under Software\LibreOffice and the automation
++# names (com.sun.star.ServiceManager, Writer.Application, Calc.Application, AppID\soffice.exe, LOSPSupport). HST Office must write
++# none of them, and installing or removing either suite must leave the other's entries as they were.
+ 
+ $LoClsids = [ordered]@{   # LibreOffice's class ids (upstream shell/inc/shlxthdl.hxx, propertyhdl.hxx, ooofilt.hxx)
+     infotip = '{087B3AE3-E237-4467-B8DB-5A38AB959AC9}'; column = '{C52AF81D-F7A0-4AAB-8E87-F80A60CCD396}'
+@@ -14,6 +15,12 @@ $HstClsids = [ordered]@{  # hst-windows-own-shell-extension-clsids.patch
+     propsheet = '{9A9E8777-D20C-40AD-826C-085F05B40FA6}'; thumbnail = '{BC84498F-C467-4BD6-9876-D44924DA54D0}'
+     property = '{A5B95EEC-7757-43B4-A663-634CF2E9A67A}'; filter = '{A0914CEA-1A1D-4B82-A200-FE2818319A03}'
+ }
++$HstAutomation = [ordered]@{  # hst-windows-own-automation-names.patch, hst-windows-own-sharepoint-support.patch
++    servicemanager = @('HSTOffice.ServiceManager', '{BAB2DE94-F543-4763-B27C-C88CA8B1E606}')
++    writer_app = @('HSTOffice.Writer.Application', '{46108D44-89EA-4AC1-8190-DF4362FBAFCC}')
++    sheets_app = @('HSTOffice.Sheets.Application', '{EE151D41-E628-4D5C-BD96-9BD4B596C916}')
++    spsupport = @('HSTOffice.SPSupport.OpenDocuments', '{28290BF3-5BD8-46EB-8DE2-F579F43C84F5}')
++}
+ $AppNames = 'soffice', 'swriter', 'scalc', 'simpress', 'sdraw', 'smath', 'sbase', 'unopkg'
+ $ExtractImage = '{BB2E617C-0920-11D1-9A0B-00C04FC2D6C1}'
+ 
+@@ -29,6 +36,16 @@ function Get-CoexistRegistry {
+     $r.lo_layer_ure = if ($ure) { $ure.GetValue('UREINSTALLLOCATION') } else { $null }
+     $r.lo_software_key = if (Test-Path -LiteralPath 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\LibreOffice') { 'present' } else { $null }
+     $r.lo_classes_software_key = if (Test-Path -LiteralPath 'Registry::HKEY_CLASSES_ROOT\Software\LibreOffice') { 'present' } else { $null }
++    $r.lo_servicemanager = Get-RegDefault 'HKEY_CLASSES_ROOT\com.sun.star.ServiceManager\CLSID'
++    $r.lo_writer_app = Get-RegDefault 'HKEY_CLASSES_ROOT\Writer.Application\CLSID'
++    $r.lo_calc_app = Get-RegDefault 'HKEY_CLASSES_ROOT\Calc.Application\CLSID'
++    $r.lo_appid_soffice = if (Test-Path -LiteralPath 'Registry::HKEY_CLASSES_ROOT\AppID\soffice.exe') { 'present' } else { $null }
++    $r.lo_spsupport = Get-RegDefault 'HKEY_CLASSES_ROOT\LOSPSupport.OpenDocuments\CLSID'
++    foreach ($k in $HstAutomation.Keys) { $r["hst_$k"] = Get-RegDefault "HKEY_CLASSES_ROOT\$($HstAutomation[$k][0])\CLSID" }
++    foreach ($k in 'servicemanager', 'writer_app', 'sheets_app') {
++        $r["hst_$($k)_server"] = Get-RegDefault "HKEY_CLASSES_ROOT\CLSID\$($HstAutomation[$k][1])\LocalServer32"
++    }
++    $r.hst_spsupport_server = Get-RegDefault "HKEY_CLASSES_ROOT\CLSID\$($HstAutomation.spsupport[1])\InProcServer32"
+     $r.hst_sxw_open = Get-RegDefault 'HKEY_CLASSES_ROOT\HSTOffice.StarWriterDocument.6\shell\open\command'
+     $r.hst_office_uri_open = Get-RegDefault 'HKEY_CLASSES_ROOT\HSTOffice.OfficeURI\shell\open\command'
+     $r.hst_oxt_open = Get-RegDefault 'HKEY_CLASSES_ROOT\HSTOffice.Extension.1\shell\open\command'
+@@ -45,13 +62,18 @@ function Assert-HstCoexistKeys([System.Collections.IDictionary]$Reg, [string]$Lo
+     foreach ($k in @('hst_sxw_open', 'hst_office_uri_open', 'hst_oxt_open') + @($HstClsids.Keys | ForEach-Object { "hst_clsid_$_" })) {
+         Assert ($Reg[$k] -and $Reg[$k].IndexOf($program, [StringComparison]::OrdinalIgnoreCase) -ge 0) "$k is in $program ($($Reg[$k]))"
+     }
++    foreach ($k in $HstAutomation.Keys) {
++        Assert ($Reg["hst_$k"] -eq $HstAutomation[$k][1]) "$($HstAutomation[$k][0]) is HST Office's class $($HstAutomation[$k][1]) ($($Reg["hst_$k"]))"
++        $server = $Reg["hst_$($k)_server"]
++        Assert ($server -and $server.IndexOf($program, [StringComparison]::OrdinalIgnoreCase) -ge 0) "$($HstAutomation[$k][0]) runs from $program ($server)"
++    }
+     Assert ($Reg.hst_odt_thumbnail -eq $HstClsids.thumbnail) "HSTOffice.WriterDocument.1 has HST Office's thumbnail handler ($($Reg.hst_odt_thumbnail))"
+ }
+ 
+ function Assert-NoLibreOfficeNames([System.Collections.IDictionary]$Reg, [string[]]$Except = @()) {
+     # With HST Office alone, none of LibreOffice's names exists (Except: entries not checked).
+     $written = @($Reg.Keys | Where-Object { $_ -like 'lo_*' -and $Except -notcontains $_ -and $Reg[$_] })
+-    Assert ($written.Count -eq 0) "HST Office alone writes no App Paths, vnd.libreoffice.command, LibreOffice class id, soffice.Star ProgID or Software\LibreOffice key ($($written -join ', '))"
++    Assert ($written.Count -eq 0) "HST Office alone writes no App Paths, vnd.libreoffice.command, LibreOffice class id, soffice.Star ProgID, Software\LibreOffice key or LibreOffice automation name ($($written -join ', '))"
+ }
+ 
+ function Assert-Kept([System.Collections.IDictionary]$Before, [System.Collections.IDictionary]$After, [string]$Prefix, [string]$Label) {
+diff --git a/scripts/windows/smoke-com-automation.ps1 b/scripts/windows/smoke-com-automation.ps1
+new file mode 100644
+index 0000000..48d4c64
+--- /dev/null
++++ b/scripts/windows/smoke-com-automation.ps1
+@@ -0,0 +1,84 @@
++# SPDX-License-Identifier: AGPL-3.0-only
++# Windows smoke: HST Office's own automation names, with HST Office installed and no LibreOffice.
++#   smoke-com-automation.ps1 -Out <dir>
++# LibreOffice's ProgIDs (com.sun.star.ServiceManager, Writer.Application, Calc.Application) do not resolve.
++# HSTOffice.ServiceManager creates the Desktop, writes a .docx and an .xlsx and loads them back;
++# HSTOffice.Writer.Application opens the .docx and HSTOffice.Sheets.Application the .xlsx (VBA object model).
++# Calls go through IDispatch by name (InvokeMember), which needs no type information from the UNO bridge.
++param([Parameter(Mandatory=$true)][string]$Out)
++$ErrorActionPreference = 'Stop'
++New-Item -ItemType Directory -Force -Path $Out | Out-Null
++
++function Assert([bool]$Condition, [string]$Message) {
++    if (-not $Condition) { throw "FAIL: $Message" }
++    Write-Host "ok: $Message"
++}
++
++function Invoke-Com($Object, [string]$Name, [object[]]$Arguments = @()) {
++    , ($Object.GetType().InvokeMember($Name, [Reflection.BindingFlags]::InvokeMethod, $null, $Object, $Arguments))
++}
++
++function Get-Com($Object, [string]$Name, [object[]]$Arguments = @()) {
++    , ($Object.GetType().InvokeMember($Name, [Reflection.BindingFlags]::GetProperty, $null, $Object, $Arguments))
++}
++
++function Set-Com($Object, [string]$Name, $Value) {
++    $Object.GetType().InvokeMember($Name, [Reflection.BindingFlags]::SetProperty, $null, $Object, @($Value)) | Out-Null
++}
++
++function New-Prop($Manager, [string]$Name, $Value) {
++    $p = Invoke-Com $Manager 'Bridge_GetStruct' @('com.sun.star.beans.PropertyValue')
++    Set-Com $p 'Name' $Name
++    Set-Com $p 'Value' $Value
++    return $p
++}
++
++function ConvertTo-FileUrl([string]$Path) { 'file:///' + ($Path -replace '\\', '/') }
++
++foreach ($old in 'com.sun.star.ServiceManager', 'Writer.Application', 'Calc.Application') {
++    Assert ($null -eq [type]::GetTypeFromProgID($old)) "$old is not registered (LibreOffice's automation name)"
++}
++foreach ($new in 'HSTOffice.ServiceManager', 'HSTOffice.Writer.Application', 'HSTOffice.Sheets.Application') {
++    Assert ($null -ne [type]::GetTypeFromProgID($new)) "$new is registered"
++}
++
++$text = 'HST Office COM'
++$docx = Join-Path $Out 'com-automation.docx'
++$xlsx = Join-Path $Out 'com-automation.xlsx'
++Remove-Item -LiteralPath $docx, $xlsx -Force -ErrorAction SilentlyContinue
++
++$sm = New-Object -ComObject HSTOffice.ServiceManager
++$desktop = Invoke-Com $sm 'createInstance' @('com.sun.star.frame.Desktop')
++Assert ($null -ne $desktop) 'HSTOffice.ServiceManager creates com.sun.star.frame.Desktop'
++$hidden = [object[]]@(New-Prop $sm 'Hidden' $true)
++
++$doc = Invoke-Com $desktop 'loadComponentFromURL' @('private:factory/swriter', '_blank', 0, $hidden)
++Invoke-Com (Invoke-Com $doc 'getText') 'setString' @($text) | Out-Null
++Invoke-Com $doc 'storeToURL' @((ConvertTo-FileUrl $docx), [object[]]@(New-Prop $sm 'FilterName' 'MS Word 2007 XML')) | Out-Null
++Invoke-Com $doc 'close' @($true) | Out-Null
++$doc = Invoke-Com $desktop 'loadComponentFromURL' @((ConvertTo-FileUrl $docx), '_blank', 0, $hidden)
++$read = "$(Invoke-Com (Invoke-Com $doc 'getText') 'getString')"
++Invoke-Com $doc 'close' @($true) | Out-Null
++Assert ($read.Trim() -eq $text) "HSTOffice.ServiceManager writes and loads back a .docx ('$($read.Trim())')"
++
++$sheet = Invoke-Com $desktop 'loadComponentFromURL' @('private:factory/scalc', '_blank', 0, $hidden)
++$cell = Invoke-Com (Invoke-Com (Invoke-Com $sheet 'getSheets') 'getByIndex' @([int]0)) 'getCellByPosition' @([int]0, [int]0)
++Invoke-Com $cell 'setString' @($text) | Out-Null
++Invoke-Com $sheet 'storeToURL' @((ConvertTo-FileUrl $xlsx), [object[]]@(New-Prop $sm 'FilterName' 'Calc MS Excel 2007 XML')) | Out-Null
++Invoke-Com $sheet 'close' @($true) | Out-Null
++Assert (Test-Path -LiteralPath $xlsx) 'HSTOffice.ServiceManager writes an .xlsx'
++
++$writer = New-Object -ComObject HSTOffice.Writer.Application
++$wdoc = Invoke-Com (Get-Com $writer 'Documents') 'Open' @($docx)
++$name = "$(Get-Com $wdoc 'Name')"
++Invoke-Com $wdoc 'Close' @() | Out-Null
++Assert ($name -eq 'com-automation.docx') "HSTOffice.Writer.Application opens the .docx ($name)"
++
++$sheets = New-Object -ComObject HSTOffice.Sheets.Application
++$book = Invoke-Com (Get-Com $sheets 'Workbooks') 'Open' @($xlsx)
++$name = "$(Get-Com $book 'Name')"
++Invoke-Com $book 'Close' @($false) | Out-Null
++Assert ($name -eq 'com-automation.xlsx') "HSTOffice.Sheets.Application opens the .xlsx ($name)"
++
++try { Invoke-Com $desktop 'terminate' | Out-Null } catch { Write-Host "terminate: $($_.Exception.Message)" }
++Write-Host 'COM automation passed'
+diff --git a/scripts/windows/smoke-edit-msi.ps1 b/scripts/windows/smoke-edit-msi.ps1
+new file mode 100644
+index 0000000..8f4d340
+--- /dev/null
++++ b/scripts/windows/smoke-edit-msi.ps1
+@@ -0,0 +1,66 @@
++# SPDX-License-Identifier: AGPL-3.0-only
++# Windows smoke: write a copy of an HST Office MSI with table edits, to try an installer rule without a full build.
++#   smoke-edit-msi.ps1 -Edit legacy-reinstall -Msi <in.msi> -OutMsi <out.msi>
++#   legacy-reinstall: a detect-only Upgrade row on LibreOffice's code (the 1.0.0.x betas 1-4) sets HSTLEGACYPRODUCTS;
++#                     when it is set, two property actions right after FindRelatedProducts (execute and UI sequence,
++#                     before costing) set REINSTALLMODE=amus, so files the betas stamped with a higher version are
++#                     still copied, and VC_REDIST=0, so the system C++ runtime components are not costed at all.
++# Only table logic can be tried this way (Upgrade, Property, CustomAction, sequences), not code changes.
++param(
++    [Parameter(Mandatory=$true)][ValidateSet('legacy-reinstall')][string]$Edit,
++    [Parameter(Mandatory=$true)][string]$Msi,
++    [Parameter(Mandatory=$true)][string]$OutMsi
++)
++$ErrorActionPreference = 'Stop'
++$LibreOfficeCode = '{4B17E523-5D91-4E69-BD96-7FD81CFA81BB}'
++$installer = New-Object -ComObject WindowsInstaller.Installer
++
++function Invoke-Com($Object, [string]$Name, [object[]]$Arguments, [string]$Kind = 'InvokeMethod') {
++    , ($Object.GetType().InvokeMember($Name, [Reflection.BindingFlags]::$Kind, $null, $Object, $Arguments))
++}
++
++function Invoke-Sql($Db, [string]$Sql) {
++    Write-Host "sql: $Sql"
++    $view = Invoke-Com $Db 'OpenView' @($Sql)
++    Invoke-Com $view 'Execute' @() | Out-Null
++    Invoke-Com $view 'Close' @() | Out-Null
++}
++
++function Get-Value($Db, [string]$Sql) {
++    # First column of the first row, or $null.
++    $view = Invoke-Com $Db 'OpenView' @($Sql)
++    Invoke-Com $view 'Execute' @() | Out-Null
++    $rec = Invoke-Com $view 'Fetch' @()
++    $value = if ($rec) { "$(Invoke-Com $rec 'StringData' @([int]1) 'GetProperty')" } else { $null }
++    Invoke-Com $view 'Close' @() | Out-Null
++    return $value
++}
++
++Copy-Item -LiteralPath $Msi -Destination $OutMsi -Force
++$db = Invoke-Com $installer 'OpenDatabase' @($OutMsi, 1)   # msiOpenDatabaseModeTransact
++$secure = Get-Value $db "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='SecureCustomProperties'"
++if (-not $secure) { throw 'the MSI has no SecureCustomProperties' }
++if (($secure -split ';') -contains 'HSTLEGACYPRODUCTS') { throw 'the MSI already has HSTLEGACYPRODUCTS' }
++Invoke-Sql $db ("INSERT INTO ``Upgrade`` (``UpgradeCode``, ``VersionMin``, ``VersionMax``, ``Attributes``, ``ActionProperty``) " +
++    "VALUES ('$LibreOfficeCode', '1.0.0.0', '1.0.1.0', 258, 'HSTLEGACYPRODUCTS')")
++Invoke-Sql $db "UPDATE ``Property`` SET ``Value``='$secure;HSTLEGACYPRODUCTS' WHERE ``Property``='SecureCustomProperties'"
++$actions = [ordered]@{ HstLegacyReinstallMode = @('REINSTALLMODE', 'amus'); HstLegacyNoVcRedist = @('VC_REDIST', '0') }
++foreach ($a in $actions.Keys) {
++    Invoke-Sql $db "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('$a', 51, '$($actions[$a][0])', '$($actions[$a][1])')"
++}
++foreach ($table in 'InstallExecuteSequence', 'InstallUISequence') {
++    $find = [int](Get-Value $db "SELECT ``Sequence`` FROM ``$table`` WHERE ``Action``='FindRelatedProducts'")
++    $cost = [int](Get-Value $db "SELECT ``Sequence`` FROM ``$table`` WHERE ``Action``='CostInitialize'")
++    if (-not $find -or -not $cost) { throw "$table lacks FindRelatedProducts or CostInitialize" }
++    $next = Get-Value $db "SELECT ``Sequence`` FROM ``$table`` WHERE ``Sequence`` > $find AND ``Sequence`` <= $($find + $actions.Count)"
++    if ($next) { throw "$table has no free sequence numbers right after FindRelatedProducts ($find; $next is taken)" }
++    if ($find + $actions.Count -ge $cost) { throw "$table runs CostInitialize ($cost) too early" }
++    $seq = $find
++    foreach ($a in $actions.Keys) {
++        $seq++
++        Invoke-Sql $db "INSERT INTO ``$table`` (``Action``, ``Condition``, ``Sequence``) VALUES ('$a', 'HSTLEGACYPRODUCTS', $seq)"
++    }
++}
++Invoke-Com $db 'Commit' @() | Out-Null
++[System.Runtime.InteropServices.Marshal]::ReleaseComObject($db) | Out-Null
++Write-Host "edited ($Edit): $OutMsi"
+diff --git a/scripts/windows/smoke-install-paths.ps1 b/scripts/windows/smoke-install-paths.ps1
+index ab8d5a6..617e4a0 100644
+--- a/scripts/windows/smoke-install-paths.ps1
++++ b/scripts/windows/smoke-install-paths.ps1
+@@ -9,18 +9,22 @@
+ #                       and legacy ProgIDs are unchanged by HST Office's install and uninstall
+ #                       (smoke-coexist-registry.ps1).
+ #   hst-first:          the same with HST Office first; LibreOffice is uninstalled and HST Office keeps its own;
+-#                       HST Office alone writes none of LibreOffice's names.
++#                       HST Office alone writes none of LibreOffice's names, and a fresh install forces no reinstall.
+ #   uninstall-beta4-then-install: OtherMsi is the HST Office beta.4 MSI (LibreOffice's UpgradeCode). It is
+ #                       installed, then uninstalled with msiexec /x (the documented path for beta 1-4 users);
+ #                       leftovers are listed and fail the run only when they would break the new install. Then
+ #                       the new MSI installs: every file present, own UpgradeCode, keys, taskbar ids, it starts.
+-#   upgrade-from-beta4: informational, expected to fail: the new MSI installed over beta.4. Beta.4's files carry
+-#                       a higher version (26.8.1.1) than the new ones (1.0.0.x), so Windows Installer skips them
+-#                       and then removes beta.4's copies. The result and every missing file are recorded without
+-#                       failing the run. Then the recovery users are told to follow, which must pass: uninstall the
+-#                       broken install (msiexec /x), list leftovers, install again, every file present, it starts.
++#   upgrade-from-beta4: the new MSI installed over beta.4 (users of beta 1-4, silent installs and the updater). Beta.4's
++#                       executables carry a higher version (26.8.1.1) than the new ones (1.0.0.x); the new MSI detects
++#                       the old beta (HSTLEGACYPRODUCTS) and forces its files in (REINSTALLMODE=amus) with the system
++#                       C++ runtime left out (VC_REDIST=0). Beta.4 is removed, one HST Office entry is left, every file
++#                       is present, the install log shows no C++ runtime component installed and no component
++#                       disallowed, and it starts. Uninstalling it afterwards leaves no product and no program file.
++#   upgrade-from-beta5: OtherMsi is beta.5 (HST Office's own UpgradeCode, 1.0.0.500). The new MSI replaces it
++#                       without forcing a reinstall: one product and one Programs and Features entry, the new
++#                       version, every file, its own keys, ProgIDs and automation names, and it starts.
+ param(
+-    [Parameter(Mandatory=$true)][ValidateSet('libreoffice-first', 'hst-first', 'uninstall-beta4-then-install', 'upgrade-from-beta4')][string]$Scenario,
++    [Parameter(Mandatory=$true)][ValidateSet('libreoffice-first', 'hst-first', 'uninstall-beta4-then-install', 'upgrade-from-beta4', 'upgrade-from-beta5')][string]$Scenario,
+     [Parameter(Mandatory=$true)][string]$HstMsi,
+     [Parameter(Mandatory=$true)][string]$OtherMsi,
+     [Parameter(Mandatory=$true)][string]$Out
+@@ -193,6 +197,42 @@ function Assert-AllFiles([string]$Msi, [string]$ProductCode, [string]$Name) {
+     Assert ($missing.Count -eq 0) "$Name has all $checked files under $root ($unregistered of them in unregistered components; $skipped files outside the folder, in the GAC or not selected)"
+ }
+ 
++function Assert-InstallLog([string]$Msi, [string]$Name, [bool]$Legacy) {
++    # The verbose install log of $Name. Over a beta 1-4 ($Legacy): the old beta was detected, REINSTALLMODE became
++    # amus, no component of the C++ runtime merge modules was installed (it must never replace System32's) and no
++    # component was disallowed because a higher-versioned key file is on disk. A fresh install changes neither.
++    $log = Get-Content -LiteralPath (Join-Path $Out "$Name-install.log")
++    $db = Invoke-Com $installer 'OpenDatabase' @($Msi, 0)
++    $runtime = @{}
++    foreach ($m in (Get-MsiRows $db 'SELECT `Component`, `ModuleID` FROM `ModuleComponents`' 2)) {
++        if ($m[1] -like 'Microsoft_VC*') { $runtime[$m[0]] = $true }
++    }
++    $installed = @($log | ForEach-Object { if ($_ -match 'Component: (\S+); +Installed: \S+; +Request: \S+; +Action: Local') { $Matches[1] } } |
++        Where-Object { $runtime.ContainsKey($_) })
++    $disallowed = @($log | Where-Object { $_ -match 'Disallowing installation of component' })
++    $forced = @($log | Where-Object { $_ -match "REINSTALLMODE property.*'amus'" })
++    $detected = @($log | Where-Object { $_ -match 'HSTLEGACYPRODUCTS property' })
++    Set-Content -LiteralPath (Join-Path $Out "$Name-log-findings.txt") -Encoding UTF8 -Value (
++        @("runtime components installed: $($installed.Count)") + $installed + @("disallowed: $($disallowed.Count)") + $disallowed +
++        @("reinstall mode: $($forced.Count)") + $forced + @("legacy detected: $($detected.Count)") + $detected)
++    Write-Host "$Name log: $($runtime.Count) C++ runtime components in the MSI, $($installed.Count) installed, $($disallowed.Count) disallowed"
++    $disallowed | Select-Object -First 20 | ForEach-Object { Write-Host "  $_" }
++    if ($Legacy) {
++        Assert ($detected.Count -gt 0) "$Name detected the old beta (HSTLEGACYPRODUCTS set)"
++        Assert ($forced.Count -gt 0) "$Name forced its files in (REINSTALLMODE=amus)"
++        Assert ($runtime.Count -gt 0 -and $installed.Count -eq 0) "$Name installed none of the $($runtime.Count) C++ runtime components ($($installed -join ', '))"
++        Assert ($disallowed.Count -eq 0) "$Name disallowed no component ($($disallowed.Count) Disallowing lines)"
++    } else {
++        Assert ($detected.Count -eq 0 -and $forced.Count -eq 0) "$Name (fresh install) detected no old beta and forced no reinstall"
++    }
++}
++
++function Get-ChosenAtInstall {
++    # The "Dùng HST Office để mở tài liệu văn phòng" hint the first start reads (per-machine install), or $null.
++    $key = Get-Item -LiteralPath 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\HASON TECH\HST Office\DefaultApps' -ErrorAction SilentlyContinue
++    if ($key) { $key.GetValue('ChosenAtInstall') } else { $null }
++}
++
+ function Show-Leftovers([string]$Location, [string]$Label) {
+     # Files left in the install folder and HST registry keys left after an uninstall; returns the files.
+     $files = @(if ($Location -and (Test-Path -LiteralPath $Location)) { Get-ChildItem -LiteralPath $Location -Recurse -File -Force | ForEach-Object FullName })
+@@ -205,12 +245,11 @@ function Show-Leftovers([string]$Location, [string]$Label) {
+     return , $files
+ }
+ 
+-function Assert-BetaRemoved($State, [string]$Location) {
+-    # After msiexec /x of beta.4: list every leftover; fail only on those that would break the new install
+-    # (a product still registered, a Programs and Features entry, or executables left in the program folder,
+-    # whose higher version would keep the new ones from being installed).
+-    $files = Show-Leftovers $Location 'beta4-uninstall'
+-    Assert ($State.libreoffice_code.Count -eq 0 -and $State.hst.Count -eq 0) 'no HST Office product is registered after uninstalling beta.4'
++function Assert-BetaRemoved($State, [string]$Location, [string]$Label) {
++    # After msiexec /x: list every leftover; fail only on those that would break a new install (a product still
++    # registered, a Programs and Features entry, or executables left in the program folder).
++    $files = Show-Leftovers $Location $Label
++    Assert ($State.libreoffice_code.Count -eq 0 -and $State.hst.Count -eq 0) "no HST Office product is registered ($Label)"
+     Assert ((Get-ArpEntries 'HST Office').Count -eq 0) 'no HST Office entry is left in Programs and Features'
+     $binaries = @($files | Where-Object { $_ -match '\.(exe|dll|com|bin|pyd)$' })
+     Assert ($binaries.Count -eq 0) "no program files left in $Location ($($binaries.Count): $($binaries -join ', '))"
+@@ -243,6 +282,8 @@ if ($Scenario -in 'libreoffice-first', 'hst-first') {
+     Install-Msi $msi[$first] $first
+     $alone = Show-State "after-$first"
+     if ($first -eq 'hst-office') {
++        Assert-InstallLog $HstMsi 'hst-office' $false
++        Assert ($null -eq (Get-ChosenAtInstall)) 'a silent install without HSTDEFAULTAPPS=1 leaves DefaultApps\ChosenAtInstall absent (box unticked)'
+         Assert (-not $alone.registry.lo_odt_open -and -not $alone.registry.lo_install_path) 'HST Office alone writes no LibreOffice ProgID or install path'
+         Assert-Owns $alone.registry 'hst' $alone.hst[0].Location
+         Assert-NoLibreOfficeNames $alone.coexist
+@@ -297,7 +338,7 @@ if ($Scenario -in 'libreoffice-first', 'hst-first') {
+     $beta = $before.libreoffice_code[0]
+     Uninstall-Product $beta.ProductCode 'hst-office-beta4'
+     $clean = Show-State 'after-beta4-uninstall'
+-    Assert-BetaRemoved $clean $beta.Location
++    Assert-BetaRemoved $clean $beta.Location 'beta4-uninstall'
+     Install-Msi $HstMsi 'hst-office'
+     $after = Show-State 'after-hst-office'
+     Assert ($after.hst.Count -eq 1 -and $after.libreoffice_code.Count -eq 0) 'the new HST Office is installed under its own UpgradeCode'
+@@ -310,44 +351,44 @@ if ($Scenario -in 'libreoffice-first', 'hst-first') {
+     Assert-AllFiles $HstMsi $after.hst[0].ProductCode 'hst-office-after-beta4-uninstall'
+     & (Join-Path $PSScriptRoot 'check-app-user-model-ids.ps1') -Install $loc
+     Assert-Starts $loc 'HST Office' 'hst-office'
++} elseif ($Scenario -eq 'upgrade-from-beta5') {
++    Install-Msi $OtherMsi 'hst-office-beta5'
++    $before = Show-State 'after-beta5'
++    Assert ($before.hst.Count -eq 1 -and $before.hst[0].Version -eq '1.0.0.500' -and $before.libreoffice_code.Count -eq 0) 'beta.5 is installed under HST Office''s UpgradeCode as 1.0.0.500'
++    Install-Msi $HstMsi 'hst-office'
++    Assert-InstallLog $HstMsi 'hst-office' $false
++    $after = Show-State 'after-hst-office'
++    Assert ($after.hst.Count -eq 1 -and $after.hst[0].ProductCode -ne $before.hst[0].ProductCode) "beta.5 was replaced: one HST Office product, the new one ($($after.hst.Version -join ', '))"
++    $arp = Get-ArpEntries 'HST Office'
++    Assert ($arp.Count -eq 1 -and $arp[0].DisplayVersion -eq $after.hst[0].Version) "one HST Office entry in Programs and Features ($($arp.DisplayVersion -join ', '))"
++    $loc = $after.hst[0].Location
++    Assert ($loc.TrimEnd('\') -eq $before.hst[0].Location.TrimEnd('\')) 'installed in the beta.5 folder'
++    Assert-NoLibreOfficeNames $after.coexist
++    Assert-HstCoexistKeys $after.coexist $loc
++    Assert-Owns $after.registry 'hst' $loc
++    Assert-AllFiles $HstMsi $after.hst[0].ProductCode 'hst-office-after-beta5'
++    Assert-Starts $loc 'HST Office' 'hst-office'
+ } else {
+-    # Informational: documents what happens to users who install over beta.4; never fails the run.
+-    try {
+-        Install-Msi $OtherMsi 'hst-office-beta4'
+-        $before = Show-State 'after-beta4'
+-        Assert ($before.libreoffice_code.Count -eq 1 -and $before.libreoffice_code[0].Version -eq '1.0.0.1') 'beta.4 is installed under LibreOffice''s UpgradeCode as 1.0.0.1'
+-        Install-Msi $HstMsi 'hst-office'
+-        $after = Show-State 'after-hst-office'
+-        Assert ($after.libreoffice_code.Count -eq 0) 'beta.4 was removed by the new installer'
+-        Assert ($after.hst.Count -eq 1) 'the new HST Office is installed under its own UpgradeCode'
+-        Assert ($after.hst[0].Location.TrimEnd('\') -eq $before.libreoffice_code[0].Location.TrimEnd('\')) 'installed in the beta.4 folder'
+-        Assert-AllFiles $HstMsi $after.hst[0].ProductCode 'hst-office-after-upgrade'
+-        Assert-Starts $after.hst[0].Location 'HST Office' 'hst-office'
+-        $result = 'PASSED: installing over beta.4 left a complete HST Office'
+-    } catch {
+-        $result = "EXPECTED FAILURE (informational): $($_.Exception.Message)"
+-    }
+-    Write-Host $result
+-    Set-Content -LiteralPath (Join-Path $Out 'informational-result.txt') -Value $result -Encoding UTF8
+-    if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "upgrade-from-beta4 (informational): $result" -Encoding UTF8 }
+-    # Recovery, as users are told: uninstall the broken install from Settings > Apps (msiexec /x), then install again.
+-    # This leg must pass.
+-    $broken = Show-State 'before-recovery'
+-    Assert ($broken.hst.Count -eq 1) 'the over-installed HST Office is registered under its own UpgradeCode'
+-    $loc = $broken.hst[0].Location
+-    Uninstall-Product $broken.hst[0].ProductCode 'hst-office-broken'
+-    $gone = Show-State 'after-recovery-uninstall'
+-    Show-Leftovers $loc 'recovery-uninstall' | Out-Null
+-    Assert ($gone.libreoffice_code.Count -eq 0) "no beta.4 product is still registered ($($gone.libreoffice_code.Count))"
+-    Assert ($gone.hst.Count -eq 0 -and (Get-ArpEntries 'HST Office').Count -eq 0) 'no HST Office product or Programs and Features entry is left'
+-    Install-Msi $HstMsi 'hst-office-reinstall'
+-    $again = Show-State 'after-recovery-install'
+-    Assert ($again.hst.Count -eq 1) 'the reinstalled HST Office is registered'
+-    Assert-AllFiles $HstMsi $again.hst[0].ProductCode 'hst-office-after-recovery'
+-    Assert-Starts $again.hst[0].Location 'HST Office' 'hst-office-after-recovery'
+-    $recovery = 'PASSED: uninstall from Settings > Apps, then installing again, gives a complete HST Office'
+-    Write-Host $recovery
+-    Set-Content -LiteralPath (Join-Path $Out 'recovery-result.txt') -Value $recovery -Encoding UTF8
+-    if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "upgrade-from-beta4 recovery: $recovery" -Encoding UTF8 }
++    Install-Msi $OtherMsi 'hst-office-beta4'
++    $before = Show-State 'after-beta4'
++    Assert ($before.libreoffice_code.Count -eq 1 -and $before.libreoffice_code[0].Version -eq '1.0.0.1') 'beta.4 is installed under LibreOffice''s UpgradeCode as 1.0.0.1'
++    Install-Msi $HstMsi 'hst-office'
++    Assert-InstallLog $HstMsi 'hst-office' $true
++    $after = Show-State 'after-hst-office'
++    Assert ($after.libreoffice_code.Count -eq 0) 'beta.4 was removed by the new installer'
++    Assert ($after.hst.Count -eq 1) 'the new HST Office is installed under its own UpgradeCode'
++    $arp = Get-ArpEntries 'HST Office'
++    Assert ($arp.Count -eq 1 -and $arp[0].DisplayVersion -eq $after.hst[0].Version) "one HST Office entry in Programs and Features ($($arp.DisplayVersion -join ', '))"
++    $loc = $after.hst[0].Location
++    Assert ($loc.TrimEnd('\') -eq $before.libreoffice_code[0].Location.TrimEnd('\')) 'installed in the beta.4 folder'
++    Assert-NoLibreOfficeNames $after.coexist @('lo_software_key', 'lo_classes_software_key')
++    Assert-HstCoexistKeys $after.coexist $loc
++    Assert-Owns $after.registry 'hst' $loc
++    Assert-AllFiles $HstMsi $after.hst[0].ProductCode 'hst-office-after-upgrade'
++    Assert-Starts $loc 'HST Office' 'hst-office'
++    # Uninstalling the upgraded install removes it completely, as for a fresh install.
++    Uninstall-Product $after.hst[0].ProductCode 'hst-office-upgraded'
++    $gone = Show-State 'after-upgraded-uninstall'
++    Assert-BetaRemoved $gone $loc 'upgraded-uninstall'
+ }
+ Write-Host "Scenario $Scenario passed"
+diff --git a/tests/unit/test_check_msi_coexist.py b/tests/unit/test_check_msi_coexist.py
+index 467b86e..c970447 100644
+--- a/tests/unit/test_check_msi_coexist.py
++++ b/tests/unit/test_check_msi_coexist.py
+@@ -24,9 +24,14 @@ class Rules(unittest.TestCase):
+             row(".odt", "HSTOffice.WriterDocument.1"), row("HSTOffice.Extension.1"), row("HSTOffice.OfficeURI"),
+             row(r"CLSID\{BC84498F-C467-4BD6-9876-D44924DA54D0}\InprocServer32", r"[INSTALLLOCATION]program\shlxthdl\shlxthdl.dll"),
+             row(r"Software\HASON TECH\Layers\URE\1", r"[INSTALLLOCATION]URE\\", "UREINSTALLLOCATION"),
+-            # kept on purpose: OLE embedding class and automation names
+-            row(r"CLSID\{30A2652A-DDF7-45e7-ACA6-3EAB26FC8A4E}\LocalServer32"), row(r"AppID\soffice.exe"),
+-            row(r"com.sun.star.ServiceManager\CLSID"), row(r"Writer.Application\CLSID")), [])
++            # kept on purpose: OLE embedding class
++            row(r"CLSID\{30A2652A-DDF7-45e7-ACA6-3EAB26FC8A4E}\LocalServer32"),
++            # HST Office's own automation names
++            row(r"HSTOffice.ServiceManager\CLSID", "{BAB2DE94-F543-4763-B27C-C88CA8B1E606}"),
++            row(r"AppID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}", "HST Office Service Manager (Ver 1.0)"),
++            row(r"HSTOffice.Writer.Application\CLSID", "{46108D44-89EA-4AC1-8190-DF4362FBAFCC}"),
++            row(r"HSTOffice.Sheets.Application\CLSID", "{EE151D41-E628-4D5C-BD96-9BD4B596C916}"),
++            row(r"CLSID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}\ProgID", "HSTOffice.ServiceManager.1")), [])
+ 
+     def test_each_shared_name_fails(self):
+         cases = {
+@@ -39,6 +44,14 @@ class Rules(unittest.TestCase):
+             "LibreOffice publisher or link": row(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\x",
+                                                  "The Document Foundation for the LibreOffice Community", "Publisher"),
+         }
++        automation = (row(r"com.sun.star.ServiceManager\CLSID"), row(r"Writer.Application\CLSID"), row(r"Calc.Application\CLSID"),
++                      row(r"AppID\soffice.exe"), row(r"CLSID\{BAB2DE94-F543-4763-B27C-C88CA8B1E606}\ProgID", "com.sun.star.ServiceManager.1"),
++                      row(r"LOSPSupport.OpenDocuments\CLSID"))
++        for r in automation:
++            self.assertIn("LibreOffice automation name", self.rules(r), r)
++        for key in (r"CLSID\{82154420-0FBF-11d4-8313-005004526AB4}\LocalServer32", r"CLSID\{82154421-0FBF-11d4-8313-005004526AB4}",
++                    r"CLSID\{82154425-0FBF-11d4-8313-005004526AB4}\LocalServer32", r"TypeLib\{580411ED-80EC-4834-BA1F-2EB07A49C80B}"):
++            self.assertIn("LibreOffice automation class id", self.rules(row(key)), key)
+         for rule, r in cases.items():
+             self.assertIn(rule, self.rules(r), rule)
+         self.assertEqual(self.rules(row("office.Extension.1")), ["LibreOffice ProgID"])
+diff --git a/tests/unit/test_msi_upgrade.py b/tests/unit/test_msi_upgrade.py
+index ff18411..e56eacc 100644
+--- a/tests/unit/test_msi_upgrade.py
++++ b/tests/unit/test_msi_upgrade.py
+@@ -13,7 +13,7 @@ HEADER = "UpgradeCode\tVersionMin\tVersionMax\tLanguage\tAttributes\tRemove\tAct
+ # Upgrade table of the first beta.5 candidate (msiinfo export), built with LibreOffice's code.
+ RC_UPGRADE = HEADER + f"{LO}\t\t1.0.0.500\t\t513\t\tOLDPRODUCTS\n{LO}\t1.0.0.500\t\t\t2\t\tNEWPRODUCTS\n"
+ PROPERTIES = {"UpgradeCode": HST, "ProductCode": "{E50EE16B-3A90-40B3-BE64-CB7DB8597BCB}",
+-              "SecureCustomProperties": "NEWPRODUCTS;OLDPRODUCTS;WINMAJORVER;INSTALLLOCATION"}
++              "SecureCustomProperties": "NEWPRODUCTS;OLDPRODUCTS;WINMAJORVER;INSTALLLOCATION;HSTLEGACYPRODUCTS"}
+ 
+ 
+ def row(code, low, high, attributes, action):
+@@ -22,7 +22,20 @@ def row(code, low, high, attributes, action):
+ 
+ def good_rows():
+     return [row(HST, "", "1.0.0.500", 513, "OLDPRODUCTS"), row(HST, "1.0.0.500", "", 2, "NEWPRODUCTS"),
+-            row(LO, "1.0.0.0", "1.0.1.0", 257, "OLDPRODUCTS")]
++            row(LO, "1.0.0.0", "1.0.1.0", 257, "OLDPRODUCTS"), row(LO, "1.0.0.0", "1.0.1.0", 258, "HSTLEGACYPRODUCTS")]
++
++
++def good_actions():
++    """CustomAction and sequence rows of the beta.5 MSI around FindRelatedProducts, plus the forced-reinstall actions."""
++    actions = {"HstLegacyReinstallMode": (51, "REINSTALLMODE", "amus"), "HstLegacyNoVcRedist": (51, "VC_REDIST", "0"),
++               "SetAdminInstallProperty": (51, "ADMININSTALL", "1"), "ISInitAllUsers": (307, "ALLUSERS", "1")}
++    sequences = {
++        "InstallExecuteSequence": [("Shellextensionsdll5", "Not REMOVE=\"ALL\" And Not PATCH", 98), ("FindRelatedProducts", "", 100),
++                                   ("HstLegacyReinstallMode", "HSTLEGACYPRODUCTS", 101), ("HstLegacyNoVcRedist", "HSTLEGACYPRODUCTS", 102),
++                                   ("CheckInstallDirectory", "Not Installed", 106), ("CostInitialize", "", 350), ("ISInitAllUsers", "Not Installed And Privileged", 525)],
++        "InstallUISequence": [("FindRelatedProducts", "", 150), ("HstLegacyReinstallMode", "HSTLEGACYPRODUCTS", 151),
++                              ("HstLegacyNoVcRedist", "HSTLEGACYPRODUCTS", 152), ("CostInitialize", "", 400)]}
++    return actions, sequences
+ 
+ 
+ class Rules(unittest.TestCase):
+@@ -59,6 +72,46 @@ class Rules(unittest.TestCase):
+         errors = MOD.validate(rows, PROPERTIES)
+         self.assertTrue(any("SecureCustomProperties" in e for e in errors), errors)
+ 
++    def test_legacy_detect_row_is_required(self):
++        errors = MOD.validate(good_rows()[:3], PROPERTIES)
++        self.assertTrue(any("detect-only row sets HSTLEGACYPRODUCTS" in e for e in errors), errors)
++
++    def test_legacy_detect_row_must_stay_on_the_legacy_range(self):
++        for bad in (row(LO, "1.0.0.0", "26.8.1.1", 258, "HSTLEGACYPRODUCTS"), row(HST, "1.0.0.0", "1.0.1.0", 258, "HSTLEGACYPRODUCTS"),
++                    row(LO, "1.0.0.0", "1.0.1.0", 2, "OLDPRODUCTS")):
++            self.assertTrue(MOD.validate(good_rows() + [bad], PROPERTIES), bad)
++
++    def test_global_forced_reinstall_is_rejected(self):
++        errors = MOD.validate(good_rows(), dict(PROPERTIES, REINSTALLMODE="amus"))
++        self.assertTrue(any("C++ runtime" in e for e in errors), errors)
++
++    def test_forced_reinstall_actions_pass(self):
++        self.assertEqual(MOD.forced_reinstall_errors(*good_actions()), [])
++
++    def test_beta5_without_the_actions_fails(self):
++        actions, sequences = good_actions()
++        sequences = {t: [r for r in rows if not r[0].startswith("HstLegacy")] for t, rows in sequences.items()}
++        self.assertEqual(len(MOD.forced_reinstall_errors(actions, sequences)), 4)
++
++    def test_forced_reinstall_must_be_conditional_and_before_costing(self):
++        for table, index, change in (("InstallExecuteSequence", 2, ("HstLegacyReinstallMode", "", 101)),
++                                     ("InstallExecuteSequence", 3, ("HstLegacyNoVcRedist", "HSTLEGACYPRODUCTS", 400)),
++                                     ("InstallUISequence", 1, ("HstLegacyReinstallMode", "HSTLEGACYPRODUCTS", 149))):
++            actions, sequences = good_actions()
++            sequences[table][index] = change
++            errors = MOD.forced_reinstall_errors(actions, sequences)
++            self.assertEqual(len(errors), 1, (change, errors))
++            self.assertIn(table, errors[0])
++
++    def test_forced_reinstall_values_and_extra_setters(self):
++        actions, sequences = good_actions()
++        actions["HstLegacyReinstallMode"] = (51, "REINSTALLMODE", "omus")
++        self.assertTrue(MOD.forced_reinstall_errors(actions, sequences))
++        actions, sequences = good_actions()
++        actions["Other"] = (51, "VC_REDIST", "1")
++        sequences["InstallExecuteSequence"].append(("Other", "", 700))
++        self.assertTrue(any("VC_REDIST" in e for e in MOD.forced_reinstall_errors(actions, sequences)))
++
+     def test_bad_version_text_is_reported(self):
+         rows = good_rows()[:2] + [row(LO, "1.0.0.0", "1.0.x", 257, "OLDPRODUCTS")]
+         self.assertTrue(any("is not a version" in e for e in MOD.validate(rows, PROPERTIES)))
+@@ -71,13 +124,23 @@ class Rules(unittest.TestCase):
+ 
+ class Sources(unittest.TestCase):
+     def test_patch_series_generates_valid_rows(self):
+-        rows, properties = MOD.from_patch(MOD.PATCH.read_text(encoding="utf-8"), MOD.repo_msi_version())
+-        self.assertEqual(MOD.validate(rows, properties), [])
++        rows, properties = MOD.from_patch(MOD.PATCH.read_text(encoding="utf-8"), MOD.repo_msi_version(), legacy_detect=True)
++        secure, actions, sequences = MOD.from_legacy_patch(MOD.LEGACY_PATCH.read_text(encoding="utf-8"))
++        self.assertEqual(MOD.validate(rows, properties | secure), [])
++        self.assertEqual(MOD.forced_reinstall_errors(actions, sequences), [])
+         self.assertEqual(properties["UpgradeCode"], HST)
++        self.assertIn("HSTLEGACYPRODUCTS", secure["SecureCustomProperties"].split(";"))
+ 
+     def test_patch_is_in_the_series(self):
+         series = (ROOT / "patches/libreoffice/series").read_text(encoding="utf-8").split()
+-        self.assertIn(MOD.PATCH.name, series)
++        for patch in (MOD.PATCH, MOD.LEGACY_PATCH):
++            self.assertIn(patch.name, series)
++        self.assertLess(series.index(MOD.PATCH.name), series.index(MOD.LEGACY_PATCH.name))
++
++    def test_legacy_patch_without_the_detect_row_is_rejected(self):
++        text = MOD.LEGACY_PATCH.read_text(encoding="utf-8").replace('"258"', '"257"')
++        with self.assertRaises(ValueError):
++            MOD.from_legacy_patch(text)
+ 
+     def test_patch_without_codes_file_is_rejected(self):
+         with self.assertRaises(ValueError):

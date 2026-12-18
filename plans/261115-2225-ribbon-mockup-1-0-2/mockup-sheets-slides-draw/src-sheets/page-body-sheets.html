@@ -1,0 +1,49 @@
+
+<div class="page">
+  <header class="hdr">
+    <div>
+      <h1>Thanh công cụ HST Sheets</h1>
+      <p class="lead">Bản mô phỏng tương tác thanh công cụ của HST Sheets, theo đúng nguyên tắc và quy luật của hình mẫu HST Writer đã duyệt: cùng kích thước, cùng bốn mức L/M/S/C, cùng banner, cùng chế độ thu gọn. Thẻ, nhóm và lệnh lấy từ sản phẩm HST Sheets thật, không chép từ Writer. Chỗ nào đã sắp xếp lại cho hợp quy luật đều có ghi lý do ngay bên dưới khung mô phỏng. Biểu tượng theo kiểu mặc định “Cổ điển” (Colibre, thêm biểu tượng HST cho lệnh riêng của HST), banner là ảnh thật của HASON TECH. Mọi kích thước tính bằng pixel thật (96 DPI).</p>
+    </div>
+    <button class="btn theme-btn" id="themeBtn" type="button" aria-label="Đổi giao diện sáng hoặc tối">Giao diện: tự động</button>
+  </header>
+
+  <section class="controls" aria-label="Điều khiển bản mô phỏng">
+    <div class="ctl-group" role="group" aria-label="Bề ngang cửa sổ">
+      <span class="ctl-label">Bề ngang cửa sổ</span>
+      <button class="btn" type="button" data-w="1366" aria-pressed="false">1366</button>
+      <button class="btn" type="button" data-w="1485" aria-pressed="false">1485</button>
+      <button class="btn" type="button" data-w="1920" aria-pressed="false">1920</button>
+    </div>
+    <label class="range"><span class="ctl-label">Kéo</span><input id="wRange" type="range" min="1100" max="1920" step="1" value="1366" aria-label="Bề ngang cửa sổ theo pixel"><output id="wOut" for="wRange">1366 px</output></label>
+    <div class="ctl-group">
+      <button class="btn" type="button" id="collapseBtn" aria-pressed="false">Thu gọn <kbd>Ctrl+F1</kbd></button>
+      <button class="btn" type="button" id="fileBtn" aria-pressed="false">Trang Tệp tin</button>
+      <label class="chk"><input type="checkbox" id="badgeChk" checked> Vạch màu mức trên mỗi nhóm</label>
+    </div>
+  </section>
+
+  <div class="stage" id="stage"><div class="stage-inner" id="mainHost"></div></div>
+  <div class="readout" id="readout" aria-live="polite"></div>
+  <div class="chips" id="chips"></div>
+  <p class="hint">Thử: bấm từng thẻ (mọi thẻ đều có nhóm thật); kéo thanh bề ngang; bấm <kbd>Ctrl+F1</kbd> (hoặc nút ˄ ở góc dưới thanh công cụ, hoặc bấm đúp vào thẻ) để thu gọn; khi đang thu gọn, bấm một thẻ để thanh công cụ nổi lên bên trái banner, <kbd>Esc</kbd> để đóng; bấm <b>Tệp tin</b>; rê chuột lên một nút để xem mô tả; bấm nút của nhóm đã thu để mở nhóm. Trên điện thoại, vuốt ngang trong khung để xem hết cửa sổ.</p>
+
+  <h2>Sắp xếp lại và lý do</h2>
+  /*@NOTES@*/
+
+  <h2>Các mức co giãn của mỗi nhóm</h2>
+  <div class="legend">
+    <div class="card"><h3><span class="st st-L">L</span> Lớn</h3><p>Biểu tượng 24 px, nhãn tối đa 2 dòng, ngắt ở dấu cách gần giữa nhất, ▾ ở cuối dòng 2. Nút nhỏ của nhóm vẫn có chữ.</p></div>
+    <div class="card"><h3><span class="st st-M">M</span> Vừa</h3><p>Biểu tượng 16 px và nhãn bên phải, xếp lưới đều 3 hàng × 24 px. Ô phông (128 px), ô cỡ (46 px) và ô định dạng số (128 px) vẫn ở hàng riêng.</p></div>
+    <div class="card"><h3><span class="st st-S">S</span> Nhỏ</h3><p>Chỉ còn biểu tượng, vẫn lưới đều 3 hàng. Chữ chỉ mất khi thật hết chỗ.</p></div>
+    <div class="card"><h3><span class="st st-C">C</span> Thu nhóm</h3><p>Cả nhóm thành một nút “Tên nhóm ▾”, tên nằm đúng đường tên nhóm. Bấm để mở nhóm đầy đủ ngay bên dưới.</p></div>
+  </div>
+  <p class="hint">Vạch màu ở mép trên mỗi nhóm cho biết mức hiện tại: xanh lá L, xanh dương M, cam S, tím C. Mỗi bước chỉ đổi một nhóm, theo thứ tự cố định của từng thẻ: thư viện Kiểu ô nhỏ lại trước, nhóm định dạng cốt lõi (Phông chữ) thu sau cùng. Banner không bao giờ bị ẩn hay đổi kiểu: nó chỉ hẹp lại từ 360 px (1920) về 260 px (từ 1440 trở xuống).</p>
+
+  <h2>Trước và sau ở 1366 px, thẻ Trang đầu</h2>
+  <div class="cmp">
+    /*@BEFORE_AFTER@*/
+  </div>
+
+  <p class="foot">Nguồn: thẻ, nhóm và lệnh từ <code>notebookbar.ui</code> của HST Sheets trên nhánh <code>rc/1.0.2-batch5</code> (bản đã áp các bản vá thanh công cụ của HST), <code>office-parity.json</code> (tên nhóm tiếng Việt), <code>quick-rows.json</code> (hàng lệnh nhanh), <code>scaling-ladders.json</code> (thứ tự thu gọn gốc), <code>tooltip-descriptions.json</code> (câu mô tả), <code>shortcuts-office-parity.json</code> (phím tắt: chỉ hiện phím đã khớp bộ văn phòng quen thuộc), <code>extensions/hst-vietnamese-tools/Addons.xcu</code> (tên lệnh HST), ảnh chụp thật của bản dựng. Biểu tượng: bộ Colibre, nút lớn 24 px, nút nhỏ 16 px; lệnh nào Colibre không có thì dùng biểu tượng HST. Đây là bản mô phỏng để hình dung, các lệnh không chạy thật.</p>
+</div>

@@ -1,0 +1,9 @@
+Job c16-line-limit (small refactor; edit only the files named here plus new sibling modules you create).
+Repository: HST Office. The repo rule (scripts/check-authored-lines.py) fails authored Python files over 199 lines. These four now exceed it:
+  scripts/brand/render-banners.py
+  tests/runtime/template_layout_cases.py
+  tests/unit/test_banner_test_mode.py
+  tests/unit/test_ribbon_scaling.py
+Split each into cohesive modules (kebab-case or the existing naming convention of that directory; for tests/unit keep test discovery working: test files named test_*.py, helpers without the test_ prefix) so every authored file is <=199 lines. Pure move refactor: no behaviour change, no test removed or weakened, same command-line interface for render-banners.py (it must still be runnable as before and `python3 scripts/brand/render-banners.py --check` must give the same result), same public names importable from the original modules (re-export if other files import them; grep the repo for imports).
+Verify: python3 scripts/check-authored-lines.py (0 failures); python3 -m unittest discover -s tests/unit (note: some tests need sockets or /dev/null which your sandbox may deny — report those as sandbox limits, don't change them); python3 -m py_compile on every touched file; python3 scripts/brand/render-banners.py --check if it can run in the sandbox.
+Commit with message "refactor: keep authored files under the line limit" (no AI references). Write a short result to /home/office/plans/reports/orchestrate-261107-1130-codex/c16.md listing each split and the verification output.

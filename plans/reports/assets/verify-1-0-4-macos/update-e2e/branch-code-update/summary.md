@@ -1,0 +1,2 @@
+- scenario branch on macOS 15.8.2 arm64: installed 1.0.2 (10000) owner runner:staff
+- branch driver exit 0; version after: 1.0.3

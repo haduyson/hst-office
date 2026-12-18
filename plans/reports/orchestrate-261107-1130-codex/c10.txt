@@ -1,0 +1,38 @@
+Job c10-modern-icons-stage1-rest: continue the HST "Hiện đại (nhiều màu)" icon set. The owner has APPROVED the batch-1 style: shape-faithful to the classic glyphs, with the c8/c9 colours. Write only under /tmp/codex-c10/ and the report path below.
+
+Inputs:
+- your converted batch 1 in /tmp/codex-c9/hst-modern/: reuse its metadata/palette.json EXACTLY, and add new tokens only if truly needed, with light and dark values that meet the contrast rule;
+- the classic masters, read only, in /home/wt-s7-icons/icon-themes-src/hst/glyphs/, with families.json there.
+
+Tasks:
+1. Owner change: redraw "Xóa định dạng" (the master that batch 1 used as resetattributes) as a WHITE eraser. The eraser body is white (#FFFFFF, as a palette token "white" whose dark value is a light grey that still contrasts on #1C2B3B), with the ink outline in currentColor, instead of the two-colour body. Keep the classic silhouette.
+2. Draw modern versions of ALL remaining stage-1 masters, i.e. the stage-1 glyphs not in batch 1: about 52, including the 9 Extensions-tab glyphs. Never draw showsolutions; it stays the HASON TECH mark.
+Follow the spec exactly:
+
+# Delivery spec for the hst_modern colourful icon batches (from S7, 2026-11-07)
+1. LAYOUT. One master per glyph, named exactly as the classic master (the families.json "glyph" field, not the request names):
+   - icon-themes-src/hst-modern/glyphs/stage-1/<glyph>.svg (Home and quick access: 78 glyphs plus 9 Extensions-tab glyphs; showsolutions stays the HASON TECH mark and is not drawn)
+   - icon-themes-src/hst-modern/glyphs/stage-2/<glyph>.svg (362 glyphs)
+   - icon-themes-src/hst-modern/glyphs/integration/<glyph>.svg (the 4 command_glyphs in metadata/integration-map.json; chevron and notebookbar-menu stay classic)
+   - optional hand-tuned 16 px versions in stage-1-16/<glyph>.svg (viewBox 0 0 16 16, whole-pixel pens, 1 px lines centred on .5)
+   - metadata/palette.json, plus metadata/batch-<N>.json = {"batch": N, "glyphs": [...]}
+   The build generates aliases, links.txt, request names and sizes. Never write those, and never write PNGs.
+2. SVG FORMAT (the build rejects anything else):
+   - `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">`; the first line after the XML declaration is `<!-- SPDX-License-Identifier: CC-BY-4.0; Copyright 2026 HASON TECH -->`, then `<title>HST <glyph></title><desc>concept</desc>`.
+   - The same 24-unit grid and the same silhouette coordinates as the classic master: copy its geometry, then add colour.
+   - Allowed elements: path, rect, circle, ellipse, g. Transforms on g only.
+   - Presentation attributes inline only: fill, stroke, stroke-width, stroke-linecap="round", stroke-linejoin="round", fill-opacity, stroke-opacity, opacity.
+   - Forbidden: gradients, filters, masks, clipPath, pattern, text, use/defs, style/class/CSS, images, butt or square caps, miter or bevel joins.
+   - Outline pen 1.65 units, which snaps to 1/2/3 px at 16/24/32 px. Heavier accents keep their ratio.
+   - Colour areas are closed fills (stroke="none"), one element per colour region, drawn BEFORE the outline that sits on top, and at least 2 units wide.
+3. INK. The outline ink is currentColor (#294159 in light, #DBE7F1 in dark).
+4. COLOUR TOKENS. palette.json = {"<token>": {"light": "#RRGGBB", "dark": "#RRGGBB"}}. The SVGs use the LIGHT hex only. Any hex not in palette.json fails the build. Contrast must be at least 3:1: dark values against #1C2B3B, light values against #FFFFFF.
+5. COVERAGE. The product theme is packaged only when every glyph exists. --partial builds are for review sheets only.
+
+Output:
+- /tmp/codex-c10/hst-modern/glyphs/stage-1/<glyph>.svg (only the new ones plus the redrawn eraser);
+- /tmp/codex-c10/hst-modern/metadata/palette.json (the full merged palette);
+- /tmp/codex-c10/hst-modern/metadata/batch-2.json.
+If /home/wt-s7-icons has a validator (scripts/brand/build-hst-icon-theme.py options or hst_icon_snap.py), run it against c9 and c10 combined and iterate until it passes; do not modify /home/wt-s7-icons.
+Produce /tmp/codex-c10/review-sheet.png in the same layout as before (classic | colourful light | colourful dark at 24 and 16 px, Vietnamese command names, no thick coloured bars or one-sided borders in the layout). Put the eraser first.
+Write a short note at /home/office/plans/reports/orchestrate-261107-1130-codex/c10-modern-icons-stage1-rest.md.

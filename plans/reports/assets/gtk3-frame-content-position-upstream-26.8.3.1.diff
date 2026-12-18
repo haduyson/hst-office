@@ -1,0 +1,130 @@
+--- a/vcl/inc/unx/gtk/gtkframe.hxx
++++ b/vcl/inc/unx/gtk/gtkframe.hxx
+@@ -230,6 +230,10 @@
+     GtkInstDragSource*              m_pDragSource;
+     bool                            m_bGeometryIsProvisional;
+     bool                            m_bIconSetWhileUnmapped;
++    // gtk3: where the VCL content (the event box, below a native menu bar) starts inside the
++    // toplevel; maGeometry's position is the screen position of the content, not of the toplevel
++    int                             m_nContentOffsetX;
++    int                             m_nContentOffsetY;
+ 
+     GtkSalMenu*                     m_pSalMenu;
+ 
+@@ -430,6 +434,8 @@
+     void ListenSessionManager();
+ 
+     void UpdateGeometryFromEvent(int x_root, int y_root, int nEventX, int nEventY);
++    void GetContentOffset(int& rX, int& rY) const;
++    void UpdateContentOffset();
+ 
+ public:
+     cairo_surface_t*                m_pSurface;
+--- a/vcl/unx/gtk3/gtkframe.cxx
++++ b/vcl/unx/gtk3/gtkframe.cxx
+@@ -1209,6 +1209,8 @@
+     m_pDragSource       = nullptr;
+     m_bGeometryIsProvisional = false;
+     m_bIconSetWhileUnmapped = false;
++    m_nContentOffsetX = 0;
++    m_nContentOffsetY = 0;
+     m_bTooltipBlocked   = false;
+     m_ePointerStyle     = static_cast<PointerStyle>(0xffff);
+     m_pSalMenu          = nullptr;
+@@ -2391,7 +2393,8 @@
+         return;
+ 
+ #if !GTK_CHECK_VERSION(4, 0, 0)
+-    int nX = maGeometry.x(), nY = maGeometry.y(),
++    // gtk_window_move places the toplevel, which starts above the content by the menu bar
++    int nX = maGeometry.x() - m_nContentOffsetX, nY = maGeometry.y() - m_nContentOffsetY,
+         nWidth = maGeometry.width(), nHeight = maGeometry.height();
+     GdkScreen *pScreen = nullptr;
+     GdkRectangle aNewMonitor;
+@@ -3365,6 +3368,45 @@
+ 
+ #if !GTK_CHECK_VERSION(4, 0, 0)
+ 
++// The frame geometry is that of the VCL content: its size is the size of the drawing area, and
++// UpdateGeometryFromEvent takes its position from the event box that mouse events report
++// against. A native menu bar sits above the event box inside the toplevel, so the toplevel's
++// position from a configure event is that far above the content. This offset (0 without a menu
++// bar) turns one into the other.
++void GtkSalFrame::GetContentOffset(int& rX, int& rY) const
++{
++    rX = rY = 0;
++    if (!GTK_IS_WINDOW(m_pWindow) || (m_nStyle & SalFrameStyleFlags::SYSTEMCHILD))
++        return;
++    gint nX(0), nY(0);
++    if (gtk_widget_translate_coordinates(getMouseEventWidget(), m_pWindow, 0, 0, &nX, &nY))
++    {
++        rX = nX;
++        rY = nY;
++    }
++}
++
++// The content moved inside the toplevel without the toplevel moving (the native menu bar was
++// added, shown or hidden): move the content position and the decoration hints with it.
++void GtkSalFrame::UpdateContentOffset()
++{
++    int nX, nY;
++    GetContentOffset(nX, nY);
++    const int nDeltaX = nX - m_nContentOffsetX, nDeltaY = nY - m_nContentOffsetY;
++    if (!nDeltaX && !nDeltaY)
++        return;
++    m_nContentOffsetX = nX;
++    m_nContentOffsetY = nY;
++    if (m_bGeometryIsProvisional) // the next configure event sets the position
++        return;
++    maGeometry.setPos({ maGeometry.x() + nDeltaX, maGeometry.y() + nDeltaY });
++    maGeometry.setLeftDecoration(std::max(0, static_cast<int>(maGeometry.leftDecoration()) + nDeltaX));
++    maGeometry.setTopDecoration(std::max(0, static_cast<int>(maGeometry.topDecoration()) + nDeltaY));
++    ImplSVData* pSVData = ImplGetSVData();
++    if (pSVData->maNWFData.mbCanDetermineWindowPosition)
++        CallCallbackExc(SalEvent::Move, nullptr);
++}
++
+ void GtkSalFrame::UpdateGeometryFromEvent(int x_root, int y_root, int nEventX, int nEventY)
+ {
+     //tdf#151509 don't overwrite geometry for system children
+@@ -3869,6 +3911,9 @@
+     // ignore size-allocations that occur during configuring an embedded SalObject
+     if (m_bSalObjectSetPosSize)
+         return;
++#if !GTK_CHECK_VERSION(4, 0, 0)
++    UpdateContentOffset();
++#endif
+     maGeometry.setSize({ nWidth, nHeight });
+     bool bRealized = gtk_widget_get_realized(pWidget);
+     bool bTriggerPaintEvent = bRealized && AllocateFrame();
+@@ -3986,7 +4031,11 @@
+     GtkSalFrame* pThis = static_cast<GtkSalFrame*>(frame);
+ 
+     bool bMoved = false;
+-    int x = pEvent->x, y = pEvent->y;
++    // The event gives the toplevel; the frame geometry is that of the content below a native
++    // menu bar (as UpdateGeometryFromEvent computes it), so that accessible objects, popups
++    // and pointer warps get screen positions that match what is shown.
++    pThis->GetContentOffset(pThis->m_nContentOffsetX, pThis->m_nContentOffsetY);
++    int x = pEvent->x + pThis->m_nContentOffsetX, y = pEvent->y + pThis->m_nContentOffsetY;
+ 
+     /* #i31785# claims we cannot trust the x,y members of the event;
+      * they are e.g. not set correctly on maximize/demaximize;
+@@ -4000,13 +4049,14 @@
+         pThis->maGeometry.setPos({ x, y });
+     }
+ 
+-    // update decoration hints
++    // update decoration hints: everything between the window frame and the content, the menu
++    // bar included
+     GdkRectangle aRect;
+     gdk_window_get_frame_extents( widget_get_surface(GTK_WIDGET(pThis->m_pWindow)), &aRect );
+     pThis->maGeometry.setTopDecoration(y - aRect.y);
+-    pThis->maGeometry.setBottomDecoration(aRect.y + aRect.height - y - pEvent->height);
++    pThis->maGeometry.setBottomDecoration(aRect.y + aRect.height - pEvent->y - pEvent->height);
+     pThis->maGeometry.setLeftDecoration(x - aRect.x);
+-    pThis->maGeometry.setRightDecoration(aRect.x + aRect.width - x - pEvent->width);
++    pThis->maGeometry.setRightDecoration(aRect.x + aRect.width - pEvent->x - pEvent->width);
+     pThis->updateScreenNumber();
+ 
+     if (bMoved)

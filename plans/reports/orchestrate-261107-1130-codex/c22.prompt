@@ -1,0 +1,85 @@
+Shared rules for this job (HST Office, repo haduyson/hst-office, LibreOffice-based office suite):
+- Work ONLY in the current directory, a git worktree on its own branch. Do not commit; leave your changes uncommitted, because the coordinator reviews the diff and commits it.
+- Do not touch patches/libreoffice/series or any committed .patch file. Do not edit product C++ or the extension's Python product code unless the task says so.
+- Do not build the shared LibreOffice tree in /home/office/upstream/libreoffice. If you need to run the app, use a `cp -a` copy of an existing instdir from /tmp/claude-0/-home-office/9b7a3a59-b584-43cf-95a7-4b248497ec7a/scratchpad/rc-inst/instdir into a new folder under /tmp/codex-<job>/, run it under its own Xvfb display (pick :160 to :169), and stop every process you start.
+- User-facing text is Vietnamese with full diacritics and never names Microsoft or LibreOffice products. Never print secrets.
+- Finish with a short report saved as REPORT-<job>.md in the worktree root: what changed (files), why, the exact commands you ran to verify it and their results, and anything left open.
+
+Job c22: automated R1 checklist on Windows and macOS CI runners ("r1-auto").
+
+GOAL
+The owner tests every build by hand on a Mac M2 and a Windows PC using the checklist below. On 08/11, three
+bugs reached the owner that a machine could have caught: a blank options page on macOS, missing start-up
+questions on macOS, and the ND30 dropdown not following mouse hover on macOS. From now on, every build given to
+the owner must first pass an automated run of every machine-checkable item, on real Windows and macOS GitHub
+runners. Write that automation. The coordinator (Claude) dispatches the CI runs and verifies them; you cannot
+dispatch CI from your sandbox, so make everything runnable and reviewable without that.
+
+CHECKLIST (the owner's wording; EXPECT is the pass condition)
+See r1-items.txt in the reports dir (--add-dir). Items W1–W15 are Windows, M1–M8 are macOS.
+
+SCOPE
+1. One runtime script per item, or per small group of items, under tests/runtime/r1auto/. Use the same UNO/pyuno
+   style as tests/runtime/check-windows-smoke.py, check-startup-prompts.py, check-hst-options-pages.py and
+   check-pdf-watermark.py. Reuse their helpers; do not copy them. Each item records PASS/FAIL/SKIP with evidence
+   (measured values, window titles, and a screenshot path for every visual item) into one JSON per run:
+   {"item": "W5", "status": ..., "detail": ..., "screenshot": ...}.
+2. Two new workflows, .github/workflows/r1-auto-windows.yml and .github/workflows/r1-auto-macos.yml. Both are
+   workflow_dispatch with inputs: run_id (an existing desktop-windows / desktop-macos build run whose artifact is
+   installed) and items (optional filter).
+   - Model the install and download steps on windows-smoke.yml and on the macos-*-probe.yml workflows; read them.
+   - Upload the JSON and screenshots as artifacts.
+   - Write a one-line-per-item summary to GITHUB_STEP_SUMMARY.
+3. macOS must behave like a real user's Mac:
+   - Mark the .dmg with the com.apple.quarantine xattr, as a browser download would, before mounting it.
+   - Launch the app FROM THE MOUNTED DMG for M1, so App Translocation applies.
+   - Use a fresh user profile (no ~/Library/Application Support/<profile>).
+   - For M2/M3, after "moving", relaunch from /Applications. Check LaunchServices (for example with `duti -x` if
+     installable, or the LSCopyDefaultRoleHandlerForContentType API through python/pyobjc) for .docx, .xlsx and
+     .pptx.
+4. Windows must behave like a real install:
+   - Install the MSI with UI defaults (the default-apps checkbox ticked).
+   - For W3, check the .docx association through the registry (UserChoice / ProgID) and, where possible, by
+     ShellExecute-ing a .docx and seeing which process opens it.
+   - For W4, repeat open Writer / close / open Sheets 3 times and check the process stays alive (the toolbar crash
+     fix just landed; this item must catch a regression).
+5. Mouse and keyboard items (W5, W6, M6, the hover in W10) must use REAL OS input:
+   - SendInput on Windows (ctypes, or pyautogui if pip-installable on the runner);
+   - CGEvent / Quartz on macOS (pyobjc, or cliclick through brew).
+   - Then read the result back through UNO or the accessibility tree. A hover check must assert that the
+     highlighted row follows the pointer.
+6. PDF items W12, W13, M8:
+   - NEVER use or upload the owner's files (filekyso.pdf, 7667….pdf, anything in /home/img); they are private
+     documents.
+   - Generate synthetic PDFs in the test: a signed-looking PDF with a red stamp image and a diagonal text line at
+     /ca 0.1, plus a signature field. There may be existing generators in tests/ (grep for watermark, ca 0.1 or
+     signature fixtures); reuse one if it exists.
+   - Measure faintness the way check-pdf-watermark.py does.
+   - Include the recent-documents thumbnail check (its recent-thumbnail path).
+7. W14 needs the owner's USB token, so it is owner-only. Automate the part that doesn't need it: a synthetic PDF
+   whose permissions forbid signing (encrypted with an owner password and restricted permissions) must produce the
+   refusal message with the "Nhập mật khẩu quyền" button and leave the file unchanged. Find how signing is invoked
+   in the code (hstpdf, xmlsecurity).
+8. Not automatable as pass/fail (M4 Retina sharpness and the general look): capture screenshots at 2x scale on
+   macOS and at 100%/150% on Windows, and list them under an "owner review" section of the summary.
+9. Items already covered by another engineer on branch test/windows-r1-checks: Windows options pages (W11), the
+   Windows start-up prompts (W1/W2 prompts part) and Windows ND30 hover (W6). For these, write only a thin wrapper
+   that calls the scripts named check-hst-options-pages.py, check-startup-prompts.py and an ND30 hover check, if
+   present, and SKIPs with "pending test/windows-r1-checks" otherwise. Do NOT write your own Windows versions.
+   macOS versions of all of them ARE in your scope.
+10. Unit tests in tests/unit/ for the pure logic: JSON result schema, item filter parsing, faintness math and
+    summary rendering. python3 -m unittest discover -s tests/unit must pass.
+11. A short doc, docs/r1-auto.md: what each item checks, how to dispatch, and what stays owner-only.
+
+LIMITS
+Follow common.txt. Also:
+- Files must stay under 200 lines each (there is a line-limit check; run scripts/check-authored-lines* if present).
+- Do not modify windows-smoke.yml, desktop-*.yml or any existing check script except to import a helper you need,
+  and say so if you do.
+- Validate YAML with python yaml and run `actionlint` if available.
+- If you can run any of the scripts locally against the Linux instdir copy (see common.txt) for the
+  platform-neutral parts (UNO logic, PDF generation, faintness measurement), do so and report the results.
+
+REPORT
+REPORT-c22.md: the item → script → automatable/partial/owner-only table, the files, the verification commands
+and results, and open questions.
