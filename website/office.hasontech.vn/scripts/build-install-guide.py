@@ -36,8 +36,8 @@ PAGES = [
      "description": "Cách xử lý các lỗi khi cài HST Office: lỗi 1603 do Kiểm soát ứng dụng thông minh (Smart App Control), cảnh báo SmartScreen, máy Windows 32-bit, gói Linux và macOS.",
      "crumb": "Gỡ lỗi khi cài đặt", "prev": ("Hướng dẫn cài đặt", "/cai-dat/"), "next": ("Hướng dẫn sử dụng", "/huong-dan/")},
     {"url": "/cai-dat/tai-truc-tiep/", "src": "tai-truc-tiep.html", "out": "tai-truc-tiep/index.html",
-     "title": "Tải bộ cài HST Office trực tiếp cho Windows, macOS, Linux",
-     "description": "Danh sách tệp cài HST Office tải trực tiếp từ office.hasontech.vn cho Windows 10/11, Windows 7, macOS chip Apple và Intel, Linux (.deb, .rpm, AppImage), kèm dung lượng và mã SHA256. Dùng khi không vào được Microsoft Store hoặc Mac App Store.",
+     "title": "Tải bộ cài HST Office trực tiếp cho Windows và Linux",
+     "description": "Danh sách tệp cài HST Office tải trực tiếp từ office.hasontech.vn cho Windows 10/11, Windows 7 và Linux (.deb, .rpm, AppImage), kèm dung lượng và mã SHA256; macOS cài từ Mac App Store. Dùng khi không vào được Microsoft Store.",
      "crumb": "Tải bộ cài trực tiếp", "prev": ("Hướng dẫn cài đặt", "/cai-dat/"), "next": ("Gỡ lỗi khi cài đặt", "/cai-dat/go-loi/")},
 ]
 
