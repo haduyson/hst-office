@@ -17,6 +17,7 @@ Trang tĩnh HTML/CSS/JS, không cần bước build. `index.html` là trang chí
 - Menu **Hướng dẫn** gồm **Hướng dẫn cài đặt** (`/cai-dat/`) và **Hướng dẫn sử dụng** (`/huong-dan/`); menu và chân trang dựng từ `scripts/site_chrome.py`, áp cho các trang bằng `python3 scripts/apply-chrome.py`.
 - `/cai-dat/` và `/cai-dat/go-loi/` dựng bằng `python3 scripts/build-install-guide.py` từ nội dung trong `scripts/install-guide/` (cần Pillow). Tên bộ cài lấy theo `version` trong `config.js`, nên **khi ra bản mới phải chạy lại script này**.
 - Ảnh: ảnh gốc ở `scripts/install-guide/images/<tên>.png`, viết `<img src="images/<tên>.png" alt="…">` trong nội dung; script ghi bản thu nhỏ `.png` + `.webp` vào `cai-dat/images/` và gắn `?v=`.
+- `/cai-dat/tai-truc-tiep/` (đường dẫn ngắn `/tai-truc-tiep`) liệt kê tệp cài tải thẳng từ `tai/<phiên bản>/` cho người không vào được Microsoft Store/Mac App Store. Danh sách tệp và dung lượng nằm ở `DIRECT_FILES` trong `scripts/build-install-guide.py`, mã SHA256 lấy từ `tai/SHA256SUMS`; ra bản mới thì sửa dung lượng (và thêm dòng .dmg khi có) rồi chạy lại script.
 - Mục này nằm ngoài `/huong-dan/` vì `scripts/sync-help.py` xóa và dựng lại toàn bộ thư mục đó. Liên kết cũ `/#cai-dat-linux` được `main.js` chuyển sang `/cai-dat/#linux`.
 
 ## Manifest cập nhật
