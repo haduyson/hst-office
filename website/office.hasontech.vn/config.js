@@ -22,7 +22,7 @@ window.HST_OFFICE_CONFIG = {
    * lên cửa hàng, dán URL dạng "https://apps.apple.com/vn/app/hst-office/id<số>" vào đây. */
   stores: {
     microsoftStore: "https://apps.microsoft.com/detail/9PNXXPB75WVF?hl=vi-VN&gl=VN",
-    macAppStore: "",
+    macAppStore: "https://apps.apple.com/vn/app/hst-office/id6844093504?platform=mac",
     /* Ứng dụng di động HST Office (cùng một ứng dụng cho PDF, Docs, Sheets, Slides). */
     googlePlay: "https://play.google.com/store/apps/details?id=vn.hasontech.office",
     appStore: "https://apps.apple.com/app/id6844093504"
