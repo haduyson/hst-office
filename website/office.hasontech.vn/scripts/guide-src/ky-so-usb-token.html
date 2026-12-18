@@ -1,105 +1,85 @@
 <!--title: Ký số tài liệu bằng USB Token-->
+<!--desc: Ký số tệp Office (.docx, .xlsx, .pptx) và tệp PDF bằng chứng thư số trên USB Token: chuẩn bị, hộp thoại Ký số, dấu thời gian, kiểm tra chữ ký, xử lý sự cố.-->
 <article>
   <p class="eyebrow">Khác</p>
   <h1>Ký số tài liệu bằng USB Token</h1>
-<p class="lead">HST Office ký số văn bản (<code>.odt</code>, <code>.docx</code>), bảng tính (<code>.ods</code>, <code>.xlsx</code>), trình chiếu (<code>.odp</code>, <code>.pptx</code>) và tệp PDF bằng chứng thư số lưu trên USB Token do tổ chức cung cấp dịch vụ chữ ký số cấp (ví dụ VNPT-CA, Viettel-CA, BKAV-CA, FPT-CA, EasyCA).</p>
-<div class="note"><p>Chữ ký được tạo theo chuẩn kỹ thuật XAdES (văn bản, bảng tính, trình chiếu) và PAdES (PDF). Việc tài liệu có được chấp nhận hay không phụ thuộc chứng thư số của bạn và quy định của nơi nhận.</p></div>
+<p class="lead">HST Office ký số văn bản, bảng tính, bản trình chiếu và tệp PDF bằng chứng thư số lưu trên USB Token do nhà cung cấp chữ ký số cấp. Có hai luồng: <strong>tệp Office</strong> (<code>.docx</code>, <code>.xlsx</code>, <code>.pptx</code>) được ký ngay trong tệp; <strong>tệp PDF</strong> được ký trong HST PDF và lưu thành một bản sao có khung chữ ký.</p>
+<div class="note"><p>Việc tài liệu có được chấp nhận hay không phụ thuộc chứng thư số của bạn và quy định của nơi nhận.</p></div>
 
-<h2>1. Chuẩn bị</h2>
+<h2 id="chuan-bi">1. Chuẩn bị</h2>
 <ol>
-  <li>Cài trình điều khiển (driver) hoặc phần mềm quản lý token do nhà cung cấp chữ ký số phát hành cho hệ điều hành của bạn.</li>
+  <li>Cài driver (trình điều khiển) do nhà cung cấp chữ ký số phát hành cho hệ điều hành của bạn.</li>
   <li>Cắm USB Token và kiểm tra bằng phần mềm của nhà cung cấp rằng chứng thư số còn hiệu lực.</li>
   <li>Chuẩn bị mã PIN của token.</li>
 </ol>
-<div class="note warn"><p><strong>Cẩn thận với mã PIN.</strong> Nhập sai mã PIN nhiều lần liên tiếp, token có thể tự khóa. Khi đó cần nhà cung cấp mở khóa.</p></div>
+<div class="note warn"><p><strong>Cẩn thận với mã PIN.</strong> Nhập sai nhiều lần liên tiếp, token có thể tự khóa. Khi đó cần nhà cung cấp mở khóa.</p></div>
 
-<h2>2. Windows</h2>
-<p>Sau khi cài driver của nhà cung cấp, chứng thư số trên token tự xuất hiện trong kho chứng thư cá nhân của Windows. HST Office đọc trực tiếp kho này, không cần cấu hình thêm. Mã PIN do hộp thoại của driver token hỏi.</p>
-<p>Nếu không thấy chứng thư khi ký: rút và cắm lại token, mở phần mềm quản lý token của nhà cung cấp để đăng ký chứng thư vào Windows, rồi mở lại HST Office.</p>
+<h2 id="tim-chung-thu">2. HST Office tìm chứng thư thế nào</h2>
+<ul>
+  <li><strong>Windows:</strong> không cần thiết lập thêm. Sau khi cài driver, chứng thư trên token nằm trong kho chứng thư của Windows và HST Office đọc trực tiếp. Mã PIN do cửa sổ của driver token hỏi.</li>
+  <li><strong>Linux và macOS:</strong> hộp thoại <span class="menu">Ký số</span> tự liệt kê các token từ những driver đã cài mà HST Office nhận ra. macOS còn đọc cả chứng thư trong Keychain. Không có lệnh thiết lập riêng nào cần chạy.</li>
+</ul>
+<p>Nếu token không hiện trong danh sách, bấm <span class="menu">Chọn chứng thư khác…</span> rồi chọn tệp thư viện của driver (<code>.so</code>, <code>.dylib</code> hoặc <code>.dll</code>). HST Office ghi nhớ thư viện này cho lần sau.</p>
 
-<h2>3. Linux (Ubuntu)</h2>
-<p>Trên Linux, HST Office đọc chứng thư từ cơ sở dữ liệu chứng thư NSS và hỏi mã PIN bằng hộp thoại <span class="menu">Nhập mã PIN</span>. HST Office tự tìm cơ sở dữ liệu theo thứ tự:</p>
+<h2 id="ky-office">3. Ký văn bản, bảng tính, bản trình chiếu (.docx, .xlsx, .pptx)</h2>
+<p>HST Office ký được các tệp <code>.docx</code>, <code>.docm</code>, <code>.dotx</code>, <code>.xlsx</code>, <code>.xlsm</code>, <code>.xltx</code>, <code>.pptx</code>, <code>.pptm</code>, <code>.potx</code> (và <code>.odt</code>, <code>.ods</code>, <code>.odp</code> cùng các mẫu tương ứng). Chữ ký được ghi vào chính tệp, không tạo bản sao.</p>
 <ol>
-  <li>Đường dẫn bạn chọn trong <span class="menu">Công cụ → Tùy chọn → HST Office → Bảo mật → Chứng thư</span>;</li>
-  <li>hồ sơ Firefox hoặc Thunderbird (kể cả bản cài dạng Snap hoặc Flatpak);</li>
-  <li>thư mục dùng chung <code>~/.pki/nssdb</code>.</li>
+  <li>Hoàn tất nội dung và lưu tài liệu. Tệp phải đã lưu và không đổi kể từ lần lưu cuối, nếu không sẽ báo “Hãy lưu tài liệu trước khi ký”.</li>
+  <li>Mở hộp thoại ký:
+    <ul>
+      <li>HST Docs: <span class="menu">Xem lại › Bảo vệ › Chữ ký số</span>.</li>
+      <li>HST Sheets: <span class="menu">Xem lại › Bảo vệ › Chữ ký số</span>, hoặc <span class="menu">Tệp › Thông tin › Bảo vệ sổ làm việc › Thêm chữ ký số</span>.</li>
+      <li>HST Slides: <span class="menu">Tệp › Thông tin › Bảo vệ bản trình chiếu › Thêm chữ ký số</span>.</li>
+    </ul>
+  </li>
+  <li>Trong hộp thoại <span class="menu">Ký số</span>, chọn chứng thư trong nhóm <span class="menu">Chứng thư số</span> (các cột <span class="menu">Cấp cho</span>, <span class="menu">Nhà cung cấp</span>, <span class="menu">Hiệu lực đến</span>).</li>
+  <li>Điền <span class="menu">Mục đích ký</span>. Nếu tài liệu có dòng chữ ký, chọn dòng ở <span class="menu">Ký vào dòng</span>.</li>
+  <li>Bấm <span class="menu">Ký</span>. Nhập mã PIN khi được hỏi.</li>
 </ol>
-<p>Cài trình điều khiển Linux của nhà cung cấp chữ ký số phù hợp với token, rồi:</p>
+<div class="note warn"><p>Ký sẽ lưu chữ ký vào tệp. Sửa rồi lưu tài liệu sau khi ký sẽ gỡ bỏ chữ ký.</p></div>
+<p><strong>Dòng chữ ký:</strong> trong HST Docs và HST Sheets, chọn <span class="menu">Chèn › Dòng chữ ký</span> để đặt chỗ cho người ký trước khi ký.</p>
+
+<h2 id="ky-pdf">4. Ký tệp PDF trong HST PDF</h2>
+<p>HST Docs, HST Sheets và HST Slides không ký ngay lúc xuất PDF. Hãy xuất PDF bằng <span class="menu">Tệp › Xuất › Tạo PDF</span>, mở tệp trong HST PDF rồi ký.</p>
 <ol>
-  <li>Mở <span class="menu">HST ▸ Thiết lập USB Token</span>. Lệnh này có cả ở màn hình bắt đầu và trong tài liệu. Trong tài liệu, lệnh còn nằm ở <span class="menu">Tệp tin ▸ Thông tin</span>, nút <span class="menu">Thiết lập USB Token</span> cạnh nút <span class="menu">Chữ ký số</span>.</li>
-  <li>Đọc kết quả: thư viện đã tìm thấy, đã đăng ký và đường dẫn kho chứng thư. Lệnh chỉ kết nối driver đã cài với HST Office; không cài hoặc kèm driver.</li>
-  <li>Nếu được yêu cầu, đóng hết cửa sổ HST Office rồi mở lại. Cắm token và vào <span class="menu">Tệp tin ▸ Chữ ký số</span> để chọn chứng thư và ký.</li>
+  <li>Mở tệp PDF trong HST PDF. Nếu tệp có mật khẩu, nhập mật khẩu khi được hỏi.</li>
+  <li>Chọn <span class="menu">Trang đầu › Tài liệu › Ký PDF</span> (hoặc <span class="menu">Sửa PDF › Ký số › Ký PDF</span>).</li>
+  <li>Chọn chứng thư ở nhóm <span class="menu">Chứng thư số</span>. Trạng thái dạng “Khóa ở: … · Do … cấp · Còn hiệu lực” cho biết chứng thư nằm ở đâu. Bấm <span class="menu">Xem chứng thư</span> nếu cần kiểm tra.</li>
+  <li>Điền <span class="menu">Lý do</span>, <span class="menu">Nơi ký</span>, <span class="menu">Liên hệ</span> ở nhóm <span class="menu">Thông tin ký</span>.</li>
+  <li>Muốn có khung chữ ký nhìn thấy trên trang, đánh dấu <span class="menu">Hiện hình chữ ký trên trang</span>. Ở nhóm <span class="menu">Hình chữ ký</span> bạn chọn được <span class="menu">Ảnh chữ ký</span>, <span class="menu">Con dấu đỏ</span> (ảnh PNG hoặc JPG, tối đa 5 MB) và <span class="menu">Vị trí ảnh</span>: <span class="menu">Ảnh bên trái</span> hoặc <span class="menu">Ảnh phía trên</span>. Khung <span class="menu">Xem trước khung chữ ký</span> cho thấy các dòng Ký bởi, Cơ quan, Lý do, Thời gian ký.</li>
+  <li>Bấm <span class="menu">Ký và lưu bản sao…</span>. Bấm hoặc kéo trên trang để đặt khung chữ ký (“Bấm vào trang … để đặt khung”).</li>
+  <li>Trong hộp thoại <span class="menu">Lưu bản đã ký</span>, đặt tên khác với tệp gốc rồi lưu. Nhập mã PIN khi token hỏi.</li>
 </ol>
-<figure><img src="images/usb-token-menu.png" alt="Menu HST đang mở ở Trang bắt đầu, mục Thiết lập USB Token đang được chọn." loading="lazy" width="500" height="200"><figcaption>Menu <span class="menu">HST ▸ Thiết lập USB Token</span> ở Trang bắt đầu.</figcaption></figure>
-<figure><img src="images/usb-token-result.png" alt="Hộp thoại Thiết lập USB Token báo kho chứng thư /home/nguoidung/.pki/nssdb, đã tìm thấy và đăng ký Feitian ePass2003 tại /usr/lib/x86_64-linux-gnu/libcastle.so.1.0.0, yêu cầu khởi động lại HST Office; nút Đồng ý." loading="lazy" width="585" height="232"><figcaption>Kết quả sau khi đăng ký thành công: kho chứng thư, thư viện đã đăng ký và việc cần làm tiếp theo.</figcaption></figure>
-<p>Chạy lại lệnh không tạo bản đăng ký trùng và không xóa thư viện đã đăng ký. Thiết lập không yêu cầu mã PIN; hộp thoại ký tài liệu mới hỏi mã PIN của thiết bị.</p>
-<div class="note"><p>Nếu chưa tìm thấy thư viện, cài driver từ nhà cung cấp của bạn rồi chạy lại lệnh. Các tên thường gặp gồm Feitian ePass2003, SafeNet eToken, Bit4id và OpenSC. Chỉ dùng OpenSC nếu loại token được hỗ trợ; không phải mọi token của nhà cung cấp đều dùng được với OpenSC.</p></div>
+<figure><img src="images/pdf-ky-so-hop-thoai.png" alt="Ảnh chụp hộp thoại Ký số của HST PDF khi ký tệp hop-dong-mau.pdf: dòng chứng thư thử nghiệm NGUYỄN VĂN AN với Khóa ở USB Token, Lý do Phê duyệt hợp đồng, Nơi ký Đà Nẵng, mục Hiện hình chữ ký trên trang và Con dấu đỏ được bật, Chuẩn chữ ký B-B." loading="lazy"><figcaption>Hộp thoại <span class="menu">Ký số</span> trong HST PDF.</figcaption></figure>
+<p>Lý do, nơi ký, liên hệ và ảnh bạn đã dùng được nhớ cho những lần ký sau. Bản đã ký tự mở với ngăn <span class="menu">Chữ ký số</span>.</p>
+<figure><img src="images/pdf-chu-ky-hop-le.png" alt="Ảnh chụp cửa sổ HST PDF mở bản đã ký: thanh thông báo &quot;Tài liệu có 1 chữ ký — tất cả hợp lệ.&quot;, ngăn Chữ ký số bên cạnh và khung chữ ký nhìn thấy trên trang 2." loading="lazy" width="1366" height="768"><figcaption>Bản PDF đã ký, với ngăn <span class="menu">Chữ ký số</span>.</figcaption></figure>
+<p><strong>Chứng nhận tài liệu:</strong> đánh dấu <span class="menu">Chứng nhận tài liệu (chỉ cho điền biểu mẫu và ký thêm)</span> nếu muốn sau khi ký chỉ còn điền biểu mẫu và ký thêm được.</p>
+<p><strong>Dùng tệp chứng thư <code>.pfx</code> hoặc <code>.p12</code>:</strong> bấm <span class="menu">Chọn chứng thư khác…</span>, chọn tệp rồi nhập <span class="menu">Mật khẩu tệp chứng thư</span>.</p>
 
-<h2>4. macOS</h2>
-<p>Trên macOS, HST Office đọc chứng thư từ kho NSS. Không cần cài công cụ NSS qua Homebrew để chạy lệnh thiết lập.</p>
+<h2 id="dau-thoi-gian">5. Dấu thời gian (TSA) và chuẩn chữ ký</h2>
+<p>Dấu thời gian chỉ dùng khi ký PDF.</p>
 <ol>
-  <li>Với VNPT-CA, cài <strong>VNPT-CA Token Manager</strong> từ trang chính thức <strong>vnpt-ca.vn</strong>, chọn đúng bản Apple Silicon hoặc Intel. Với nhà cung cấp khác, cài driver macOS phù hợp với loại token và kiến trúc máy.</li>
-  <li>Mở <span class="menu">HST ▸ Thiết lập USB Token</span> hoặc <span class="menu">Tệp tin ▸ Thông tin ▸ Thiết lập USB Token</span>. HST ưu tiên tìm thư viện VNPT <code>/usr/local/lib/libvnptca_p11_v8.dylib</code> và bản trong VNPT-CA Token Manager.</li>
-  <li>Khi đăng ký thành công, khởi động lại HST Office nếu hộp thoại yêu cầu, rồi vào <span class="menu">Tệp tin ▸ Chữ ký số</span>.</li>
+  <li>Chọn <span class="menu">Tệp › Cài đặt › Trung tâm tin cậy</span> trong HST PDF (cửa sổ Cài đặt của chính ứng dụng, không phải <span class="menu">Cài đặt HST Office</span> ở Trang bắt đầu).</li>
+  <li>Ở mục <span class="menu">Máy chủ dấu thời gian (TSA)</span>, gõ <span class="menu">Địa chỉ máy chủ</span> do nhà cung cấp cho bạn rồi bấm <span class="menu">Thêm</span>. Muốn bỏ, bấm <span class="menu">Xóa</span>. Mặc định chưa có máy chủ nào.</li>
+  <li>Khi ký, ở <span class="menu">Chuẩn chữ ký (PAdES)</span> chọn <strong>B-B</strong> (chữ ký cơ bản), <strong>B-T</strong> (có dấu thời gian) hoặc <strong>B-LT</strong>, rồi chọn <span class="menu">Máy chủ dấu thời gian</span>.</li>
 </ol>
-<div class="note"><p>Token VNPT Feitian ePass2003Auto có thể không được OpenSC nhận diện. Hãy dùng VNPT-CA Token Manager cho token này.</p></div>
-<p>HST Office tự tạo và chọn kho chứng thư riêng tại <code>~/Library/Application Support/HST Office/nssdb</code>. Khi cần thêm driver vào kho đã dùng, HST tạo kho tiếp theo (<code>nssdb-2</code>, <code>nssdb-3</code>…). Mọi đăng ký mô-đun cũ, kể cả mô-đun gốc tích hợp và các driver khác, được giữ lại trong kho mới cùng các driver vừa kiểm tra. Kho cũ được giữ nguyên. Khởi động lại HST Office khi hộp thoại yêu cầu để dùng kho mới; chạy lại lệnh không tạo đăng ký trùng.</p>
-<p>Cơ chế này cũng tự áp dụng trên Linux khi không thể khóa an toàn tệp mô-đun, với kho riêng tại <code>~/.local/share/hst-office/nssdb</code>. Chứng thư đã nhập riêng vào kho cũ không được sao chép; nếu cần, cài chứng thư gốc theo hướng dẫn nhà cung cấp. Có thể chọn lại kho cũ tại <span class="menu">Bảo mật → Chứng thư</span> rồi khởi động lại.</p>
-<p>Nếu biến môi trường <code>MOZILLA_CERTIFICATE_FOLDER</code> đang cố định kho chứng thư, thay đổi lựa chọn kho không có hiệu lực. HST không tạo kho riêng trong trường hợp này. Trên Linux, hãy đóng ứng dụng đang dùng kho rồi đăng ký vào kho đã cố định khi có thể khóa an toàn; nếu không, bỏ thiết lập biến này trong môi trường khởi chạy rồi khởi động lại HST Office và thử lại. Tham số NSS nội bộ có chính sách không thể chuyển an toàn cũng được từ chối trước khi tạo kho; hãy chọn một kho NSS SQL mới tại <span class="menu">Bảo mật → Chứng thư</span> theo thông báo.</p>
+<p>Nếu máy chủ dấu thời gian không trả lời, HST PDF đề nghị <span class="menu">Ký không dấu thời gian (B-B)</span>.</p>
 
-<details>
-<summary>Nâng cao: đăng ký thủ công bằng công cụ NSS</summary>
-<p>Có thể dùng khi lệnh thiết lập chưa hỗ trợ đường dẫn driver của bạn hoặc khi cần chuẩn bị kho riêng trên macOS. Công cụ <code>modutil</code> có thể ghi lại tệp mô-đun; đăng ký thủ công không có các bảo đảm bảo toàn, sao lưu và khôi phục của lệnh HST. Các bước dưới đây chỉ dành cho một thư mục mới, trống, tách biệt với kho hiện có. Không dùng chúng để thêm driver vào kho đang có đăng ký. Cài công cụ NSS bằng trình quản lý gói của hệ điều hành nếu chưa có <code>certutil</code> và <code>modutil</code>. Không chạy các lệnh dưới đây bằng quyền quản trị.</p>
-<ol>
-  <li>Ghi lại đường dẫn kho hiện tại trong <span class="menu">Bảo mật → Chứng thư</span> để có thể chọn lại. Chọn tên thư mục riêng chưa tồn tại; ví dụ dưới đây dùng <code>$HOME/.hst-token-moi</code>, không dùng hồ sơ Firefox/Thunderbird.</li>
-  <li>Tạo và khởi tạo kho mới; nếu thư mục đã tồn tại thì dừng và chọn tên khác:<br><code>mkdir -m 700 "$HOME/.hst-token-moi" &amp;&amp; certutil -N -d "sql:$HOME/.hst-token-moi" --empty-password</code></li>
-  <li>Đăng ký đường dẫn PKCS#11 do nhà cung cấp công bố, ví dụ trên macOS:<br><code>modutil -dbdir "sql:$HOME/.hst-token-moi" -add "USB Token" -libfile /usr/local/lib/libvnptca_p11_v8.dylib -force</code></li>
-  <li>Kiểm tra:<br><code>certutil -L -d "sql:$HOME/.hst-token-moi" -h all</code></li>
-  <li>Chọn kho này tại <span class="menu">Bảo mật → Chứng thư</span> nếu cần, rồi đóng hết cửa sổ HST Office và mở lại.</li>
-</ol>
-</details>
+<h2 id="kiem-tra">6. Kiểm tra chữ ký khi mở tệp</h2>
+<ul>
+  <li><strong>Tệp PDF đã ký:</strong> thanh <span class="menu">Thông báo chữ ký số</span> cho biết “Tài liệu có N chữ ký — tất cả hợp lệ.”; bấm <span class="menu">Xem chữ ký</span> để mở ngăn <span class="menu">Chữ ký số</span>. Thanh trạng thái ghi “Đã ký: N chữ ký hợp lệ”. Trong ngăn này, mỗi chữ ký có kết luận <em>Hợp lệ</em>, <em>Không hợp lệ</em> hoặc <em>Chưa xác thực được người ký</em>, và các nút <span class="menu">Xem chi tiết chứng thư</span>, <span class="menu">Kiểm tra lại</span>, <span class="menu">Xem bản đã ký</span>. Muốn xem ngăn này bất cứ lúc nào, chọn <span class="menu">Sửa PDF › Ký số › Chữ ký số</span>.</li>
+  <li><strong>Tệp Office đã ký:</strong> thanh thông báo dưới ruy-băng có nút <span class="menu">Xem chữ ký</span> và cảnh báo “Sửa rồi lưu tài liệu sẽ gỡ bỏ các chữ ký.”</li>
+</ul>
+<p>Khi kiểm tra, HST Office tin cậy kho chứng thư gốc của hệ điều hành và danh sách tổ chức cấp chứng thư số của Việt Nam đi kèm HST Office. Nếu chứng thư gốc của bạn chưa được tin cậy, kết luận sẽ là <em>Chưa xác thực được người ký</em> dù chữ ký không bị sửa.</p>
 
-<h2>5. Ký văn bản, bảng tính, trình chiếu</h2>
-<ol>
-  <li>Hoàn tất nội dung và lưu tài liệu. Sửa tài liệu sau khi ký sẽ làm chữ ký mất hiệu lực.</li>
-  <li>Trên thẻ <span class="menu">Tệp tin</span>, bấm <span class="menu">Chữ ký số</span> (hoặc menu <span class="menu">Tệp tin → Chữ ký số → Chữ ký số</span>).</li>
-  <li>Bấm <span class="menu">Ký tài liệu</span>. Nếu được hỏi, nhập mã PIN của token.</li>
-  <li>Trong hộp thoại <span class="menu">Lựa chọn chứng thư</span>, chọn dòng có tên của bạn ở cột <span class="menu">Cấp cho</span>, có thể ghi <span class="menu">Mô tả</span>, rồi bấm <span class="menu">Ký</span>.</li>
-  <li>Bấm <span class="menu">Đóng</span>, rồi trả lời câu hỏi “Bạn có muốn ghi nhớ chữ ký đó cho mỗi lần lưu không?” (<span class="menu">Có</span> hoặc <span class="menu">Không</span>). Thanh thông báo hiện “Tài liệu này đã được ký điện tử và chữ ký hợp lệ.”</li>
-</ol>
-<p>Hình minh họa dùng chứng thư mẫu, chỉ phục vụ hướng dẫn.</p>
-<figure><img src="images/usb-token-pin.png" alt="Hộp thoại Nhập mã PIN của thiết bị ký số USB Token với ô Mã PIN đang trống, các nút Trợ giúp, Hủy và OK." loading="lazy" width="452" height="188"><figcaption>Hộp thoại <span class="menu">Nhập mã PIN</span> của token. Mã PIN không hiển thị khi nhập.</figcaption></figure>
-<figure><img src="images/usb-token-certificate.png" alt="Hộp thoại Lựa chọn chứng thư, chứng thư nạp từ /home/nguoidung/.pki/nssdb; dòng Cấp cho CÔNG TY TNHH CÔNG NGHỆ HÀ SƠN, Cấp bởi VNPT-CA SHA-256, kiểu X.509, hết hạn 31/10/2029 đang được chọn; ô Mô tả và nút Ký." loading="lazy" width="858" height="590"><figcaption>Chọn chứng thư trên token trong hộp thoại <span class="menu">Lựa chọn chứng thư</span>, rồi bấm <span class="menu">Ký</span>. Hình minh họa dùng chứng thư mẫu, chỉ phục vụ hướng dẫn.</figcaption></figure>
-<figure><img src="images/usb-token-signed.png" alt="Văn bản bao-cao-nam.odt đã ký trong HST Docs, tiêu đề thẻ ghi Đã ký, thanh thông báo xanh: Tài liệu này đã được ký điện tử và chữ ký hợp lệ, nút Hiện chữ ký." loading="lazy" width="1000" height="626"><figcaption>Tài liệu đã ký: thanh thông báo báo chữ ký hợp lệ.</figcaption></figure>
-
-<h2>6. Xuất PDF có chữ ký số</h2>
-<ol>
-  <li>Chọn <span class="menu">Tệp tin → Xuất dạng PDF</span>, mở thẻ <span class="menu">Chữ ký số</span>.</li>
-  <li>Bấm <span class="menu">Chọn</span> và chọn chứng thư trên token. Để trống ô <span class="menu">Mật khẩu chứng thư</span>: mã PIN được hỏi riêng.</li>
-  <li>Điền <span class="menu">Vị trí</span>, <span class="menu">Thông tin liên hệ</span>, <span class="menu">Lý do</span> nếu cần; chọn máy chủ cấp dấu thời gian ở <span class="menu">Tổ chức cấp dấu thời gian</span> (xem mục 8).</li>
-  <li>Bấm <span class="menu">Xuất</span>, chọn nơi lưu và nhập mã PIN khi được hỏi.</li>
-</ol>
-
-<h2>7. Ký tệp PDF có sẵn</h2>
-<ol>
-  <li>Mở tệp PDF (nhấp đúp hoặc <span class="menu">Tệp tin → Mở</span>); tệp mở trong HST PDF.</li>
-  <li>Bấm nút xanh <span class="menu">Ký số</span>, <span class="menu">Chọn chứng thư số</span>, chọn chứng thư trên token và nhập mã PIN.</li>
-  <li>Muốn khung chữ ký có ảnh chữ ký tay hoặc con dấu (không bắt buộc): bấm <span class="menu">Ảnh chữ ký…</span> và/hoặc <span class="menu">Ảnh con dấu…</span>, chọn tệp PNG (nên có nền trong suốt) hoặc JPG, tối đa 5 MB và 6000 × 6000 điểm ảnh. Mục <span class="menu">Chèn ảnh chữ ký/con dấu</span> tự bật; chọn <span class="menu">Ảnh bên trái, chữ bên phải</span> hoặc <span class="menu">Ảnh phía trên, chữ phía dưới</span>. Khi dùng cả hai ảnh, con dấu được in đè lên một phần ba bên trái của chữ ký. HST Office chỉ ghi nhớ đường dẫn tệp ảnh trong hồ sơ người dùng trên máy này, không gửi đi đâu; bấm <span class="menu">Không dùng ảnh</span> để bỏ. Ảnh chỉ để hiển thị: giá trị pháp lý nằm ở chữ ký số.</li>
-  <li>Kéo khung trên trang để đặt hình chữ ký (hoặc bỏ chọn <span class="menu">Hiện hình chữ ký trên trang</span>), rồi bấm <span class="menu">Ký và lưu bản sao</span>. Tệp gốc giữ nguyên.</li>
-</ol>
-<p>Chi tiết: <a href="/huong-dan/lam-viec-voi-pdf/">Làm việc với PDF</a>, mục 3. Lệnh cũ <span class="menu">Tệp tin → Chữ ký số → Ký tệp PDF có sẵn</span> trong HST PDF vẫn dùng được.</p>
-
-<h2>8. Dấu thời gian (TSA)</h2>
-<p>Dấu thời gian chứng minh thời điểm ký, chỉ áp dụng cho chữ ký PDF. Thêm địa chỉ máy chủ dấu thời gian do nhà cung cấp chữ ký số công bố tại <span class="menu">Công cụ → Tùy chọn → HST Office → Bảo mật → TSAs</span>, sau đó chọn nó khi xuất PDF. Máy cần kết nối Internet lúc ký.</p>
-
-<h2>9. Kiểm tra chữ ký và xử lý sự cố</h2>
-<p>Mở tài liệu đã ký: biểu tượng chữ ký ở thanh trạng thái và thanh thông báo cho biết chữ ký còn hợp lệ không. Chọn <span class="menu">Tệp tin → Chữ ký số → Chữ ký số</span> để xem người ký và thời điểm ký.</p>
-<div class="table-wrap"><table><caption>Sự cố thường gặp</caption><thead><tr><th scope="col">Hiện tượng</th><th scope="col">Cách xử lý</th></tr></thead><tbody>
-<tr><td>Danh sách chứng thư trống</td><td>Kiểm tra token đã cắm và driver đã cài; trên Linux/macOS, đăng ký thư viện token như mục 3 hoặc 4; đóng hết cửa sổ HST Office rồi mở lại.</td></tr>
-<tr><td>Hỏi mã PIN nhiều lần</td><td>Mã PIN sai. Bấm <span class="menu">Hủy</span> nếu không chắc chắn, tránh để token bị khóa.</td></tr>
-<tr><td>Chữ ký hợp lệ nhưng không thẩm tra được chứng thư</td><td>Máy chưa tin cậy chứng thư gốc của nhà cung cấp. Cài chứng thư gốc theo hướng dẫn của nhà cung cấp.</td></tr>
-<tr><td>Chữ ký báo không hợp lệ</td><td>Tài liệu đã bị sửa sau khi ký. Với tệp PDF, HST PDF ghi lý do ở thanh trạng thái và trong bảng chữ ký (xem <a href="/huong-dan/lam-viec-voi-pdf/#ky-pdf-co-mat-khau">Làm việc với PDF</a>). Ký lại bản cuối cùng, hoặc xin tệp gốc từ người gửi.</td></tr>
-<tr><td>Tệp PDF có mật khẩu báo không cho phép ký số</td><td>Người gửi đã cấm sửa đổi và thêm ô chữ ký. Bấm <span class="menu">Nhập mật khẩu quyền</span> nếu có mật khẩu quyền, hoặc xin người gửi bản cho phép ký.</td></tr>
-</tbody></table></div>
-<p>Cần hỗ trợ thêm, xem <a href="/huong-dan/lien-he/">Hỗ trợ và liên hệ</a>.</p>
+<h2 id="su-co">7. Xử lý sự cố thường gặp</h2>
+<table><thead><tr><th scope="col">Hiện tượng</th><th scope="col">Cách xử lý</th></tr></thead><tbody>
+<tr><td>Không thấy token trong hộp thoại <span class="menu">Ký số</span></td><td>Rút và cắm lại token, kiểm tra driver đã cài. Nếu vẫn không thấy, bấm <span class="menu">Chọn chứng thư khác…</span> và chọn tệp thư viện của driver.</td></tr>
+<tr><td>Báo nhập sai mã PIN</td><td>Dừng lại và kiểm tra mã PIN bằng phần mềm của nhà cung cấp trước khi thử tiếp; thử sai nhiều lần sẽ khóa token. Khi token bị khóa, liên hệ nhà cung cấp để mở khóa.</td></tr>
+<tr><td>Hộp thoại báo <span class="menu">Chứng thư có vấn đề</span> (hết hạn hoặc bị thu hồi)</td><td>Gia hạn hoặc thay chứng thư. Chỉ bấm <span class="menu">Vẫn ký</span> khi bạn hiểu rõ nơi nhận vẫn chấp nhận.</td></tr>
+<tr><td>Báo chứng thư gốc chưa được tin cậy</td><td>Cài chứng thư gốc của nhà cung cấp vào kho chứng thư của hệ điều hành rồi kiểm tra lại.</td></tr>
+<tr><td>Không ký được tệp PDF dạng biểu mẫu động (XFA)</td><td>HST PDF không ký được loại biểu mẫu này. Dùng bản PDF thường.</td></tr>
+<tr><td>Báo “Hãy lưu tài liệu trước khi ký” (tệp Office)</td><td>Lưu tài liệu rồi ký lại ngay, không sửa gì thêm.</td></tr>
+<tr><td>Tệp PDF đã ký bị sửa</td><td>HST PDF lưu bản sửa thành bản sao để giữ tệp đã ký nguyên vẹn.</td></tr>
+</tbody></table>
 </article>
