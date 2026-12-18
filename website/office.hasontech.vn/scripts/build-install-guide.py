@@ -235,7 +235,7 @@ def jsonld(page, version):
 
 def build(page, version, versions, snippets):
     mac = mac_version(version)
-    names = {"VERSION": version, "MSI": f"HSTOffice_{version}_Win_x86-64_en-US_vi.msi",
+    names = {"VERSION": version, "MSI": f"HSTOffice_{version}_Win7_x86-64.msi",
              "DMG_ARM": f"HSTOffice_{mac}_macOS_arm64.dmg", "DMG_INTEL": f"HSTOffice_{mac}_macOS_x86_64.dmg",
              "DEB": f"HSTOffice_{version}_Linux_x86-64.deb", "RPM": f"HSTOffice_{version}_Linux_x86-64.rpm",
              "APPIMAGE": f"HSTOffice_{version}_Linux_x86-64.AppImage"}

@@ -27,7 +27,7 @@ window.HST_OFFICE_CONFIG = {
     googlePlay: "https://play.google.com/store/apps/details?id=vn.hasontech.office",
     appStore: "https://apps.apple.com/app/id6844093504"
   },
-  linuxArchive: "HSTOffice_1.0.6_Linux_x86-64.deb"
+  linuxArchive: "HSTOffice_1.1.1_Linux_x86-64.deb"
 };
 
 /* Khi ra bản mới:
