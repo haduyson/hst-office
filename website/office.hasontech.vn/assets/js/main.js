@@ -144,7 +144,8 @@
         const values = Object.assign({}, os, data.chi_tiet || {}, {
           luot_tai: data.luot_tai,
           mobile: (os.android || 0) + (os.ios || 0),
-          macos: (os['macos-arm'] || 0) + (os['macos-intel'] || 0) + (os['macos-store'] || 0)
+          macos: (os['macos-arm'] || 0) + (os['macos-intel'] || 0) + (os['macos-store'] || 0),
+          'macos-dmg': (os['macos-arm'] || 0) + (os['macos-intel'] || 0)
         });
         const number = new Intl.NumberFormat('vi-VN');
         document.querySelectorAll('[data-stat]').forEach((element) => {

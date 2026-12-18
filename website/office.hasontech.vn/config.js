@@ -7,7 +7,7 @@ window.HST_OFFICE_CONFIG = {
   releaseLabel: "Bản chính thức",
   tag: "v1.1.1",
   platforms: {
-    /* Windows 10/11: bộ cài nhỏ của Microsoft Store (Microsoft ký số, không cảnh báo). */
+    /* Windows 10/11: /tai/windows-store mở trang HST Office trên Microsoft Store. */
     windows: { available: true, path: "/tai/windows-store", label: "Windows" },
     /* Bộ cài .msi riêng cho Windows 7: bật khi đã tải tệp *_Win7_x86-64.msi lên tai/<phiên bản>/. */
     "windows-7": { available: true, path: "/tai/windows-7", label: "Windows 7" },
