@@ -143,7 +143,7 @@
         const os = data.theo_he_dieu_hanh || {};
         const values = Object.assign({}, os, {
           luot_tai: data.luot_tai,
-          macos: (os['macos-arm'] || 0) + (os['macos-intel'] || 0)
+          macos: (os['macos-arm'] || 0) + (os['macos-intel'] || 0) + (os['macos-store'] || 0)
         });
         const number = new Intl.NumberFormat('vi-VN');
         document.querySelectorAll('[data-stat]').forEach((element) => {
@@ -234,7 +234,8 @@
   document.querySelectorAll('[data-store-link]').forEach((link) => {
     const url = storeUrl(link.dataset.storeLink);
     link.hidden = !url;
-    if (url) link.href = url; else link.removeAttribute('href');
+    // Mac App Store clicks go through /tai/macos-store so the download counter sees them.
+    if (url) link.href = link.dataset.storeLink === 'macAppStore' ? '/tai/macos-store' : url; else link.removeAttribute('href');
   });
   const macStore = storeUrl('macAppStore');
   document.querySelectorAll('[data-store-soon]').forEach((note) => { note.hidden = !!storeUrl(note.dataset.storeSoon); });
@@ -283,7 +284,7 @@
     else showRecommendation('windows', 'Windows');
   } else if (/Mac/i.test(platform) && macStore) {
     showRecommendation(null, 'macOS');
-    hero.href = macStore;
+    hero.href = '/tai/macos-store';
     hero.querySelector('span').textContent = 'Tải miễn phí từ Mac App Store';
   } else if (/Mac/i.test(platform)) {
     const defaultMac = usable(config.platforms['macos-arm']) ? 'macos-arm' : 'macos-intel';
