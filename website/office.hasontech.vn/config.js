@@ -3,9 +3,9 @@
  * HTML là bản dự phòng không JS của bản phát hành hiện tại.
  */
 window.HST_OFFICE_CONFIG = {
-  version: "1.1.1",
+  version: "1.1.2",
   releaseLabel: "Bản chính thức",
-  tag: "v1.1.1",
+  tag: "v1.1.2",
   platforms: {
     /* Windows 10/11: /tai/windows-store mở trang HST Office trên Microsoft Store. */
     windows: { available: true, path: "/tai/windows-store", label: "Windows" },
@@ -27,7 +27,7 @@ window.HST_OFFICE_CONFIG = {
     googlePlay: "https://play.google.com/store/apps/details?id=vn.hasontech.office",
     appStore: "https://apps.apple.com/app/id6844093504"
   },
-  linuxArchive: "HSTOffice_1.1.1_Linux_x86-64.deb"
+  linuxArchive: "HSTOffice_1.1.2_Linux_x86-64.deb"
 };
 
 /* Khi ra bản mới:

@@ -49,13 +49,13 @@ PAGES = [
 ]
 
 # Bảng tệp của /cai-dat/tai-truc-tiep/ và /en/download/: (hệ điều hành, dành cho, dành cho tiếng Anh, mẫu tên tệp, dung lượng byte). Tên tệp thay {v}
-# bằng version trong config.js; mã SHA256 lấy từ tai/SHA256SUMS (thiếu dòng thì dừng). Ra bản mới: sửa dung lượng.
+# bằng version trong config.js (mẫu ghi sẵn phiên bản thì giữ, vd. .msi Windows 10/11 chỉ có qua Store từ 1.1.2); mã SHA256 lấy từ tai/SHA256SUMS (thiếu dòng thì dừng). Ra bản mới: sửa dung lượng.
 DIRECT_FILES = [
-    ("windows", "Windows 10, 11 (64-bit), khi máy chặn Microsoft Store", "Windows 10, 11 (64-bit), when the Microsoft Store is blocked", "HSTOffice_{v}_Win_x86-64.msi", 60661248),
-    ("windows", "Windows 7 - 64-bit", "Windows 7 (64-bit)", "HSTOffice_{v}_Win7_x86-64.msi", 58048000),
-    ("linux", "Ubuntu 22.04 trở lên, Debian 13, Linux Mint 21/22", "Ubuntu 22.04 or later, Debian 13, Linux Mint 21/22", "HSTOffice_{v}_Linux_x86-64.deb", 44302144),
-    ("linux", "Fedora 36 trở lên, openSUSE", "Fedora 36 or later, openSUSE", "HSTOffice_{v}_Linux_x86-64.rpm", 46615986),
-    ("linux", "Mọi bản Linux 64-bit có glibc 2.35 trở lên", "Any 64-bit Linux with glibc 2.35 or later", "HSTOffice_{v}_Linux_x86-64.AppImage", 56769016),
+    ("windows", "Windows 10, 11 (64-bit), khi máy chặn Microsoft Store", "Windows 10, 11 (64-bit), when the Microsoft Store is blocked", "HSTOffice_1.1.1_Win_x86-64.msi", 60661248),
+    ("windows", "Windows 7 - 64-bit", "Windows 7 (64-bit)", "HSTOffice_{v}_Win7_x86-64.msi", 60881408),
+    ("linux", "Ubuntu 22.04 trở lên, Debian 13, Linux Mint 21/22", "Ubuntu 22.04 or later, Debian 13, Linux Mint 21/22", "HSTOffice_{v}_Linux_x86-64.deb", 46100072),
+    ("linux", "Fedora 36 trở lên, openSUSE", "Fedora 36 or later, openSUSE", "HSTOffice_{v}_Linux_x86-64.rpm", 48612859),
+    ("linux", "Mọi bản Linux 64-bit có glibc 2.35 trở lên", "Any 64-bit Linux with glibc 2.35 or later", "HSTOffice_{v}_Linux_x86-64.AppImage", 59349496),
 ]
 
 SIDEBAR = [
@@ -254,9 +254,10 @@ def file_rows(version, lang="vi"):
         if name not in sums:
             raise SystemExit(f"tai/SHA256SUMS thiếu dòng của {name}")
         mb = f"{size / 1_000_000:.0f}&nbsp;MB"
+        folder = name.split("_")[1]  # thư mục tai/<phiên bản>/ theo tên tệp
         rows["ROWS_" + os_key.upper()].append(
             f'<tr><td>{label}</td><td><code class="file-name">{name}</code><span class="file-sha">SHA256: <code>{sums[name]}</code></span></td>'
-            f'<td class="file-size">{mb}</td><td><a class="button button-small file-download" href="/tai/{version}/{name}" download '
+            f'<td class="file-size">{mb}</td><td><a class="button button-small file-download" href="/tai/{folder}/{name}" download '
             f'aria-label="{"Download" if en else "Tải"} {name}"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg> '
             f'{"Download" if en else "Tải"}</a></td></tr>')
     empty = {"ROWS_MACOS": 'Bộ cài .dmg cho macOS đang được chuẩn bị. Trong lúc chờ, cài HST Office từ <a href="/tai/macos-store">Mac App Store</a>.'}
