@@ -53,7 +53,7 @@ PAGES = [
 DIRECT_FILES = [
     ("windows", "Windows 10, 11 (64-bit), khi máy chặn Microsoft Store", "Windows 10, 11 (64-bit), when the Microsoft Store is blocked", "HSTOffice_{v}_Win_x86-64.msi", 63525376),
     ("windows", "Windows 7 - 64-bit", "Windows 7 (64-bit)", "HSTOffice_{v}_Win7_x86-64.msi", 60881408),
-    ("macos", "Mac chip Apple và chip Intel, tải trực tiếp", "Macs with Apple silicon or Intel, direct download", "HSTOffice_{v}_macOS.dmg", 607559010),
+    ("macos", "Mac chip Apple và chip Intel, tải trực tiếp", "Macs with Apple silicon or Intel, direct download", "HSTOffice_{v}_macOS.dmg", 91536779),
     ("linux", "Ubuntu 22.04 trở lên, Debian 13, Linux Mint 21/22", "Ubuntu 22.04 or later, Debian 13, Linux Mint 21/22", "HSTOffice_{v}_Linux_x86-64.deb", 46100072),
     ("linux", "Fedora 36 trở lên, openSUSE", "Fedora 36 or later, openSUSE", "HSTOffice_{v}_Linux_x86-64.rpm", 48612859),
     ("linux", "Mọi bản Linux 64-bit có glibc 2.35 trở lên", "Any 64-bit Linux with glibc 2.35 or later", "HSTOffice_{v}_Linux_x86-64.AppImage", 59349496),
