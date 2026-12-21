@@ -36,14 +36,14 @@ PAGES = [
      "description": "Cách xử lý các lỗi khi cài HST Office: lỗi 1603 do Kiểm soát ứng dụng thông minh (Smart App Control), cảnh báo SmartScreen, máy Windows 32-bit, gói Linux và macOS.",
      "crumb": "Gỡ lỗi khi cài đặt", "prev": ("Hướng dẫn cài đặt", "/cai-dat/"), "next": ("Hướng dẫn sử dụng", "/huong-dan/")},
     {"url": "/cai-dat/tai-truc-tiep/", "src": "tai-truc-tiep.html", "out": "tai-truc-tiep/index.html",
-     "title": "Tải bộ cài HST Office trực tiếp cho Windows và Linux",
-     "description": "Danh sách tệp cài HST Office tải trực tiếp từ office.hasontech.vn cho Windows 10/11, Windows 7 và Linux (.deb, .rpm, AppImage), kèm dung lượng và mã SHA256; macOS cài từ Mac App Store. Dùng khi không vào được Microsoft Store.",
+     "title": "Tải bộ cài HST Office trực tiếp cho Windows, macOS và Linux",
+     "description": "Danh sách tệp cài HST Office tải trực tiếp từ office.hasontech.vn cho Windows 10/11, Windows 7, macOS (.dmg) và Linux (.deb, .rpm, AppImage), kèm dung lượng và mã SHA256. Dùng khi không vào được Microsoft Store.",
      "crumb": "Tải bộ cài trực tiếp", "prev": ("Hướng dẫn cài đặt", "/cai-dat/"), "next": ("Gỡ lỗi khi cài đặt", "/cai-dat/go-loi/"),
      "alternates": {"vi": "/cai-dat/tai-truc-tiep/", "en": "/en/download/"}},
     # Bản tiếng Anh: khung trang (menu, chân trang, thanh bên) vẫn tiếng Việt như /en/privacy/, chỉ nội dung là tiếng Anh.
     {"url": "/en/download/", "src": "tai-truc-tiep-en.html", "out": "../en/download/index.html", "lang": "en",
-     "title": "Download HST Office installers directly for Windows and Linux",
-     "description": "Direct download links for the HST Office installers for Windows 10/11, Windows 7 and Linux (.deb, .rpm, AppImage) from office.hasontech.vn, with file sizes and SHA256 checksums; macOS installs from the Mac App Store. For computers that cannot reach the Microsoft Store.",
+     "title": "Download HST Office installers directly for Windows, macOS and Linux",
+     "description": "Direct download links for the HST Office installers for Windows 10/11, Windows 7, macOS (.dmg) and Linux (.deb, .rpm, AppImage) from office.hasontech.vn, with file sizes and SHA256 checksums. For computers that cannot reach the Microsoft Store.",
      "crumb": "Direct download", "prev": None, "next": None,
      "alternates": {"vi": "/cai-dat/tai-truc-tiep/", "en": "/en/download/"}},
 ]
@@ -53,6 +53,7 @@ PAGES = [
 DIRECT_FILES = [
     ("windows", "Windows 10, 11 (64-bit), khi máy chặn Microsoft Store", "Windows 10, 11 (64-bit), when the Microsoft Store is blocked", "HSTOffice_{v}_Win_x86-64.msi", 63525376),
     ("windows", "Windows 7 - 64-bit", "Windows 7 (64-bit)", "HSTOffice_{v}_Win7_x86-64.msi", 60881408),
+    ("macos", "Mac chip Apple và chip Intel, tải trực tiếp", "Macs with Apple silicon or Intel, direct download", "HSTOffice_{v}_macOS.dmg", 607559010),
     ("linux", "Ubuntu 22.04 trở lên, Debian 13, Linux Mint 21/22", "Ubuntu 22.04 or later, Debian 13, Linux Mint 21/22", "HSTOffice_{v}_Linux_x86-64.deb", 46100072),
     ("linux", "Fedora 36 trở lên, openSUSE", "Fedora 36 or later, openSUSE", "HSTOffice_{v}_Linux_x86-64.rpm", 48612859),
     ("linux", "Mọi bản Linux 64-bit có glibc 2.35 trở lên", "Any 64-bit Linux with glibc 2.35 or later", "HSTOffice_{v}_Linux_x86-64.AppImage", 59349496),
@@ -286,7 +287,8 @@ def build(page, version, versions, snippets):
     names = {"VERSION": version, "MSI": f"HSTOffice_{version}_Win7_x86-64.msi",
              "DMG_ARM": f"HSTOffice_{mac}_macOS_arm64.dmg", "DMG_INTEL": f"HSTOffice_{mac}_macOS_x86_64.dmg",
              "DEB": f"HSTOffice_{version}_Linux_x86-64.deb", "RPM": f"HSTOffice_{version}_Linux_x86-64.rpm",
-             "APPIMAGE": f"HSTOffice_{version}_Linux_x86-64.AppImage"}
+             "APPIMAGE": f"HSTOffice_{version}_Linux_x86-64.AppImage",
+             "DMG": f"HSTOffice_{version}_macOS.dmg"}
     content = read(os.path.join(SRC, page["src"]))
     for key, value in names.items():
         content = content.replace("{" + key + "}", value)
