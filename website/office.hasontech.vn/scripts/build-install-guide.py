@@ -37,13 +37,13 @@ PAGES = [
      "crumb": "Gỡ lỗi khi cài đặt", "prev": ("Hướng dẫn cài đặt", "/cai-dat/"), "next": ("Hướng dẫn sử dụng", "/huong-dan/")},
     {"url": "/cai-dat/tai-truc-tiep/", "src": "tai-truc-tiep.html", "out": "tai-truc-tiep/index.html",
      "title": "Tải bộ cài HST Office trực tiếp cho Windows, macOS và Linux",
-     "description": "Danh sách tệp cài HST Office tải trực tiếp từ office.hasontech.vn cho Windows 10/11, Windows 7, macOS (.dmg) và Linux (.deb, .rpm, AppImage), kèm dung lượng và mã SHA256. Dùng khi không vào được Microsoft Store.",
+     "description": "Danh sách tệp cài HST Office tải trực tiếp từ office.hasontech.vn cho Windows 10/11, Windows 7, macOS (.dmg) và Linux (.deb, .rpm, AppImage), kèm dung lượng và mã SHA256. Dùng khi không vào được cửa hàng ứng dụng.",
      "crumb": "Tải bộ cài trực tiếp", "prev": ("Hướng dẫn cài đặt", "/cai-dat/"), "next": ("Gỡ lỗi khi cài đặt", "/cai-dat/go-loi/"),
      "alternates": {"vi": "/cai-dat/tai-truc-tiep/", "en": "/en/download/"}},
     # Bản tiếng Anh: khung trang (menu, chân trang, thanh bên) vẫn tiếng Việt như /en/privacy/, chỉ nội dung là tiếng Anh.
     {"url": "/en/download/", "src": "tai-truc-tiep-en.html", "out": "../en/download/index.html", "lang": "en",
      "title": "Download HST Office installers directly for Windows, macOS and Linux",
-     "description": "Direct download links for the HST Office installers for Windows 10/11, Windows 7, macOS (.dmg) and Linux (.deb, .rpm, AppImage) from office.hasontech.vn, with file sizes and SHA256 checksums. For computers that cannot reach the Microsoft Store.",
+     "description": "Direct download links for the HST Office installers for Windows 10/11, Windows 7, macOS (.dmg) and Linux (.deb, .rpm, AppImage) from office.hasontech.vn, with file sizes and SHA256 checksums. For computers that cannot reach the app stores.",
      "crumb": "Direct download", "prev": None, "next": None,
      "alternates": {"vi": "/cai-dat/tai-truc-tiep/", "en": "/en/download/"}},
 ]
