@@ -49,9 +49,9 @@ PAGES = [
 ]
 
 # Bảng tệp của /cai-dat/tai-truc-tiep/ và /en/download/: (hệ điều hành, dành cho, dành cho tiếng Anh, mẫu tên tệp, dung lượng byte). Tên tệp thay {v}
-# bằng version trong config.js (mẫu ghi sẵn phiên bản thì giữ, vd. .msi Windows 10/11 chỉ có qua Store từ 1.1.2); mã SHA256 lấy từ tai/SHA256SUMS (thiếu dòng thì dừng). Ra bản mới: sửa dung lượng.
+# bằng version trong config.js (mẫu ghi sẵn phiên bản thì giữ nguyên phiên bản đó); mã SHA256 lấy từ tai/SHA256SUMS (thiếu dòng thì dừng). Ra bản mới: sửa dung lượng.
 DIRECT_FILES = [
-    ("windows", "Windows 10, 11 (64-bit), khi máy chặn Microsoft Store", "Windows 10, 11 (64-bit), when the Microsoft Store is blocked", "HSTOffice_1.1.1_Win_x86-64.msi", 60661248),
+    ("windows", "Windows 10, 11 (64-bit), khi máy chặn Microsoft Store", "Windows 10, 11 (64-bit), when the Microsoft Store is blocked", "HSTOffice_{v}_Win_x86-64.msi", 63525376),
     ("windows", "Windows 7 - 64-bit", "Windows 7 (64-bit)", "HSTOffice_{v}_Win7_x86-64.msi", 60881408),
     ("linux", "Ubuntu 22.04 trở lên, Debian 13, Linux Mint 21/22", "Ubuntu 22.04 or later, Debian 13, Linux Mint 21/22", "HSTOffice_{v}_Linux_x86-64.deb", 46100072),
     ("linux", "Fedora 36 trở lên, openSUSE", "Fedora 36 or later, openSUSE", "HSTOffice_{v}_Linux_x86-64.rpm", 48612859),
